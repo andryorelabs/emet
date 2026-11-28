@@ -13,6 +13,8 @@ import { errorMessage } from "./narrow";
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 20;
 const MAX_CONTENT_CHARS = 2000;
+const SEARCH_OVERFETCH_FACTOR = 5;
+const MIN_SEARCH_FETCH = 50;
 const MAX_NOTE_CHARS = 20_000;
 const MAX_BULLETS = 5;
 const MAX_BULLET_CHARS = 300;
@@ -187,25 +189,44 @@ export function mergeNote(existing: string, section: string, header: string): st
   return joinNote(head, kept);
 }
 
+/**
+ * Fits `content` into `max` characters keeping the preamble header and the
+ * most recent sections; older sections are dropped first.
+ */
+export function tailNote(content: string, max: number): string {
+  if (content.length <= max) return content;
+  const { preamble, sections } = splitSections(content);
+  if (sections.length === 0) return content.slice(0, max);
+  const kept: string[] = [];
+  for (const section of sections.toReversed()) {
+    if (joinNote(preamble, [section, ...kept]).length > max) break;
+    kept.unshift(section);
+  }
+  if (kept.length > 0) return joinNote(preamble, kept);
+  const latest = sections.at(-1) ?? "";
+  const room = Math.max(max - preamble.length - 2, 0);
+  return joinNote(preamble, [latest.slice(0, room)]).slice(0, max);
+}
+
 async function runSearch(
   client: EngramClient,
   query: string,
   limit: number,
   prefix: string,
 ): Promise<MemoryResult[]> {
-  const hits = await client.search(query, limit);
+  const hits = await client.search(
+    query,
+    Math.max(limit * SEARCH_OVERFETCH_FACTOR, MIN_SEARCH_FETCH),
+  );
+  const matching = hits.filter((hit) => hit.topicKey?.startsWith(prefix) === true).slice(0, limit);
   return Promise.all(
-    hits.flatMap((hit) =>
-      hit.topicKey?.startsWith(prefix) === true
-        ? [
-            client.get(hit.id).then((note): MemoryResult => ({
-              id: hit.id,
-              topicKey: hit.topicKey ?? "",
-              title: note.title === "" ? hit.title : note.title,
-              content: note.content.slice(0, MAX_CONTENT_CHARS),
-            })),
-          ]
-        : [],
+    matching.map((hit): Promise<MemoryResult> =>
+      client.get(hit.id).then((note) => ({
+        id: hit.id,
+        topicKey: hit.topicKey ?? "",
+        title: note.title === "" ? hit.title : note.title,
+        content: tailNote(note.content, MAX_CONTENT_CHARS),
+      })),
     ),
   );
 }
