@@ -1,10 +1,18 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 import type { AgentHost } from "./agenthost";
 import { claudeHost } from "./agenthost-claude";
 import { resolveLockDirectory } from "./locks";
-import { readEnv, resolveRunDir } from "./names";
+import { readEnv, resolveRunDir as resolveStateDir } from "./names";
 import { errnoCode, isObject } from "./narrow";
 import { readParent, type ProcessTreeReader, defaultProcessTreeReader } from "./proctree";
 
@@ -194,7 +202,7 @@ export function assertSafeId(label: string, value: string): void {
 
 export function runDirectory(commonDirectory: string, runId: string): string {
   assertSafeId("run id", runId);
-  return path.join(resolveRunDir(commonDirectory).path, "runs", runId);
+  return path.join(resolveStateDir(commonDirectory).path, "runs", runId);
 }
 
 export function writeJsonAtomically(filePath: string, value: unknown): void {
@@ -381,6 +389,29 @@ async function resolveCommonDirectoryFor(repoRoot: string): Promise<string | nul
   } catch {
     return null;
   }
+}
+
+/**
+ * The single resolver for a run's directory: `<git common dir>/.emet/runs/<id>`
+ * (shared by every worktree of the repo), or `<root>/.emet/runs/<id>` when the
+ * root has no resolvable git common dir.
+ */
+export async function resolveRunDir(root: string, runId: string): Promise<string> {
+  const commonDirectory = (await resolveCommonDirectoryFor(root)) ?? root;
+  return runDirectory(commonDirectory, runId);
+}
+
+/** The runs that hold a dispatch record for `ticket`, plus how many runs exist. */
+export async function findDispatchedRuns(
+  root: string,
+  ticket: string,
+): Promise<{ runsDir: string; candidates: string[]; total: number }> {
+  const runsDir = path.dirname(await resolveRunDir(root, "probe"));
+  const all = existsSync(runsDir) ? readdirSync(runsDir) : [];
+  const candidates = all.filter((id) =>
+    existsSync(path.join(runsDir, id, "dispatch", `${ticket}.json`)),
+  );
+  return { runsDir, candidates, total: all.length };
 }
 
 /**

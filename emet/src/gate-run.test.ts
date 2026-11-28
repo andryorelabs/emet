@@ -72,17 +72,28 @@ async function runGate(argv: string[]): Promise<Captured> {
 }
 
 describe("gate run() journal", () => {
-  test("a printed decision is journaled with an intervention when nothing launched the wave", async () => {
+  test("a merge decision is journaled without an intervention", async () => {
     writeJson(path.join(root, ".emet", "runs", "emet700w1111111", "verify", "CLA-1.json"), {
       ok: true,
     });
     const result = await runGate(["CLA-1", "--run", "emet700w1111111", "--ci", "pass"]);
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ decision: "merge" });
     const events = readJournalSegments().events;
-    expect(events.map((event) => event.kind)).toEqual(["gate.decision", "intervention"]);
+    expect(events.map((event) => event.kind)).toEqual(["gate.decision"]);
     expect(events[0]?.data).toMatchObject({ ticket: "CLA-1", decision: "merge", tier: "medium" });
     expect(events[0]?.runId).toBe("emet700w1111111");
-    expect(events[1]?.origin).toBe("human");
+  });
+
+  test("a stop decision with nothing launching the wave records an intervention", async () => {
+    writeJson(path.join(root, ".emet", "runs", "emet700w1111111", "verify", "CLA-1.json"), {
+      ok: true,
+    });
+    const args = ["CLA-1", "--run", "emet700w1111111", "--ci", "pass", "--integration", "fail"];
+    await runGate(args);
+    await runGate(args);
+    const kinds = readJournalSegments().events.map((event) => event.kind);
+    expect(kinds).toEqual(["gate.decision", "gate.decision", "intervention"]);
+    expect(readJournalSegments().events[2]?.origin).toBe("human");
   });
 
   test("no intervention is written once a launch.result exists for the spec", async () => {
@@ -95,12 +106,14 @@ describe("gate run() journal", () => {
     writeJson(path.join(root, ".emet", "runs", "emet700w1111111", "verify", "CLA-1.json"), {
       ok: true,
     });
-    await runGate(["CLA-1", "--run", "emet700w1111111", "--ci", "pass"]);
+    const args = ["CLA-1", "--run", "emet700w1111111", "--ci", "pass", "--integration", "fail"];
+    await runGate(args);
+    await runGate(args);
     const kinds = readJournalSegments().events.map((event) => event.kind);
-    expect(kinds).toEqual(["launch.result", "gate.decision"]);
+    expect(kinds).toEqual(["launch.result", "gate.decision", "gate.decision"]);
   });
 
-  test("a later wave continued by hand still records an intervention", async () => {
+  test("a later wave continued by hand and stopped records an intervention", async () => {
     appendEvent({
       kind: "launch.result",
       repo: root,
@@ -110,9 +123,11 @@ describe("gate run() journal", () => {
     writeJson(path.join(root, ".emet", "runs", "emet700w2111111", "verify", "CLA-1.json"), {
       ok: true,
     });
-    await runGate(["CLA-1", "--run", "emet700w2111111", "--ci", "pass"]);
+    const args = ["CLA-1", "--run", "emet700w2111111", "--ci", "pass", "--integration", "fail"];
+    await runGate(args);
+    await runGate(args);
     const kinds = readJournalSegments().events.map((event) => event.kind);
-    expect(kinds).toEqual(["launch.result", "gate.decision", "intervention"]);
+    expect(kinds).toEqual(["launch.result", "gate.decision", "gate.decision", "intervention"]);
   });
 
   test("--no-record writes no event", async () => {

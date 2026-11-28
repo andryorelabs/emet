@@ -646,7 +646,7 @@ async function nestedDispatchOnce(
   const runId = "probe-nested";
   const ticket = "NEST-1";
   const stateDir = path.join(context.workDir, `state-${attempt}`);
-  const runDir = path.join(repo, ".emet", "runs", runId);
+  const runDir = path.join(repo, ".git", ".emet", "runs", runId);
   const baseline = git(repo, "rev-parse", "HEAD");
   mkdirSync(path.join(runDir, "dispatch"), { recursive: true });
   writeFileSync(
@@ -1001,7 +1001,7 @@ async function flowWave1(
   ticket: string,
   attempt: number,
 ): Promise<FlowStep> {
-  const runDir = path.join(repo, ".emet", "runs", FLOW_RUN);
+  const runDir = path.join(repo, ".git", ".emet", "runs", FLOW_RUN);
   mkdirSync(path.join(runDir, "dispatch"), { recursive: true });
   writeFileSync(
     path.join(runDir, "dispatch", `${ticket}.json`),
@@ -1156,7 +1156,7 @@ function trunkFile(repo: string, file: string): string | undefined {
 
 /** Finds the wave 2 worker's stream under any run directory of `repo`. */
 function wave2WorkerStream(repo: string, ticket: string): string | undefined {
-  const runs = path.join(repo, ".emet", "runs");
+  const runs = path.join(repo, ".git", ".emet", "runs");
   if (!existsSync(runs)) return undefined;
   return readdirSync(runs)
     .map((run) => path.join(runs, run, "codex", `${ticket}.jsonl`))

@@ -55,7 +55,7 @@ async function invoke(argv: string[]): Promise<{ out: string[]; err: string[]; c
 }
 
 function writeDispatch(runId: string, ticket: string, record: unknown): void {
-  const directory = path.join(repo, ".emet", "runs", runId, "dispatch");
+  const directory = path.join(repo, ".git", ".emet", "runs", runId, "dispatch");
   mkdirSync(directory, { recursive: true });
   writeFileSync(path.join(directory, `${ticket}.json`), JSON.stringify(record));
 }
@@ -112,7 +112,7 @@ describe("verify run in-process", () => {
     expect(JSON.parse(result.out[0] ?? "")).toMatchObject({ ok: false });
     expect(result.out[0]).toContain('"name":"commits","ok":false');
     const saved: unknown = JSON.parse(
-      readFileSync(path.join(repo, ".emet", "runs", "r1", "verify", "T-1.json"), "utf8"),
+      readFileSync(path.join(repo, ".git", ".emet", "runs", "r1", "verify", "T-1.json"), "utf8"),
     );
     expect(saved).toMatchObject({ ticket: "T-1" });
   });

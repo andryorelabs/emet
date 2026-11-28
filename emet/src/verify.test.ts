@@ -160,7 +160,7 @@ describe("against a real git worktree", () => {
 
   test("CLI writes the verify record and exits 1 on failure", () => {
     const baseline = git("rev-parse", "HEAD");
-    const dispatchDir = path.join(repo, ".emet/runs/r1/dispatch");
+    const dispatchDir = path.join(repo, ".git/.emet/runs/r1/dispatch");
     mkdirSync(dispatchDir, { recursive: true });
     writeFileSync(
       path.join(dispatchDir, "T-1.json"),
@@ -174,7 +174,7 @@ describe("against a real git worktree", () => {
     );
     expect(result.exitCode).toBe(1);
     const record: unknown = JSON.parse(
-      readFileSync(path.join(repo, ".emet/runs/r1/verify/T-1.json"), "utf8"),
+      readFileSync(path.join(repo, ".git/.emet/runs/r1/verify/T-1.json"), "utf8"),
     );
     expect(record).toMatchObject({
       ok: false,
@@ -184,12 +184,13 @@ describe("against a real git worktree", () => {
 
   test("CLI passes the dispatch record's skills to handoff --check", () => {
     const baseline = git("rev-parse", "HEAD");
-    const dispatchDir = path.join(repo, ".emet/runs/r2/dispatch");
+    const dispatchDir = path.join(repo, ".git/.emet/runs/r2/dispatch");
     mkdirSync(dispatchDir, { recursive: true });
     writeFileSync(
       path.join(dispatchDir, "T-2.json"),
       JSON.stringify({ baseline, surfaces: ["src/a.ts"], skills: ["tdd"] }),
     );
+    mkdirSync(path.join(repo, ".emet"), { recursive: true });
     writeFileSync(
       path.join(repo, ".emet/handoff-T-2.md"),
       [
@@ -209,7 +210,7 @@ describe("against a real git worktree", () => {
     );
     expect(result.exitCode).toBe(1);
     const record: unknown = JSON.parse(
-      readFileSync(path.join(repo, ".emet/runs/r2/verify/T-2.json"), "utf8"),
+      readFileSync(path.join(repo, ".git/.emet/runs/r2/verify/T-2.json"), "utf8"),
     );
     const checks = isRecordWithChecks(record) ? record.checks : [];
     const handoffCheck = checks.find((check) => check.name === "handoff");
