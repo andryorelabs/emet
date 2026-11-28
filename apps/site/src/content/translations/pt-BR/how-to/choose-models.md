@@ -2,7 +2,7 @@
 title: Modelos e esforço
 description: Como o emet escolhe um modelo e um esforço de raciocínio para cada papel, e quais chaves de configuração os alteram.
 seoTitle: Modelos e esforço no emet
-sourceHash: 0807a288317cba93
+sourceHash: 9f3c52c50923fc8e
 ---
 
 O `/emet` escolhe automaticamente um modelo e um esforço de raciocínio por papel; não há nada para trocar manualmente no meio de uma execução. As primeiras seções descrevem o host Claude Code; o [host Codex](#host-codex) tem seus próprios padrões. Todas as chaves do Claude Code estão na [referência de configuração](../reference/configuration.md#models).
@@ -64,14 +64,14 @@ Estas são as chaves `models` do Claude Code. Toda chave é opcional, e os padr�
 
 Com `agentHost` definido como `"codex"`, cada worker e cada revisor é um processo `codex exec` próprio, com `-m` e `model_reasoning_effort` definidos por papel. Os padrões da seção [`codex`](../reference/configuration.md) são:
 
-| Papel                         | Modelo        | Esforço                       | Alternativas                  |
-| ----------------------------- | ------------- | ----------------------------- | ----------------------------- |
-| Sessão (`$emet:run`)          | `gpt-6.1-sol` | `medium` (`high` ao planejar) | nenhuma                       |
-| Worker                        | `gpt-6.1-sol` | `medium`                      | `gpt-6.1-terra`, `gpt-6-luna` |
-| Worker com uma linha `Model:` | `gpt-6.1-sol` | `xhigh`                       | `gpt-6-astra`                 |
-| Revisor, nível `medium`       | `gpt-6.1-sol` | `high`                        | nenhuma                       |
-| Revisor, nível `high`         | `gpt-6-astra` | `high`                        | `gpt-6.1-sol`                 |
-| Triagem                       | `gpt-6-luna`  | `medium`                      | `gpt-6.1-terra`               |
+| Papel                         | Modelo          | Esforço                       | Alternativas                 |
+| ----------------------------- | --------------- | ----------------------------- | ---------------------------- |
+| Sessão (`$emet:run`)          | `gpt-5.6-terra` | `medium` (`high` ao planejar) | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker                        | `gpt-5.6-terra` | `medium`                      | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker com uma linha `Model:` | `gpt-5.6-terra` | `xhigh`                       | `gpt-5.6-luna`, `gpt-6-luna` |
+| Revisor, nível `medium`       | `gpt-5.6-terra` | `high`                        | `gpt-5.6-luna`, `gpt-6-luna` |
+| Revisor, nível `high`         | `gpt-5.6-terra` | `high`                        | `gpt-5.6-luna`, `gpt-6-luna` |
+| Triagem                       | `gpt-6-luna`    | `medium`                      | `gpt-5.6-luna`               |
 
 `emet dispatch` e `emet review-run` resolvem cada slug contra o `models_cache.json`, lido do home overlay da execução e, na falta dele, do seu Codex home real (somente leitura). Eles mantêm um slug que esteja listado ali e aceite o esforço; senão seguem o upgrade do modelo, depois as alternativas, depois omitem `-m`, e registram toda substituição; quando nada é resolvido, `emet review-run` falha antes da chamada ao modelo e informa o papel e os slugs listados. O `config.toml` do overlay que a execução gera também carrega o `model` e o `model_reasoning_effort` resolvidos. O esforço `ultra` nunca é enviado. O nível `passive` não inicia nenhum revisor.
 

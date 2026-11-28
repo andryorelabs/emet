@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- `handoff.autoChain` now defaults to `true`: with no `handoff.autoChain` key, a clean, merged wave with more waves left launches the next one instead of printing `/emet:run --dispatch <spec-id>`. Set `"autoChain": false` under `handoff` to keep the old behaviour.
+- `review.dual` now defaults to `off`: a repo with no `review.dual` setting runs one reviewer, and `emet assess` prints `dualReview.run: false` with the reason "review.dual is off". With `auto`, the Dual review runs only on the Claude Code host with `codex` on PATH, `~/.codex/auth.json` present and the high reviewer's Codex model resolving; `emet assess` prints the reason when it does not.
+- The default Codex models are `gpt-5.6-terra` for every role but triage (`gpt-6-luna`), with the fallbacks `gpt-5.6-luna` and `gpt-6-luna`.
+
 ## [0.23.1] - 2026-11-28
 
 ### Fixed

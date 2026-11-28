@@ -2,7 +2,7 @@
 title: Modèles et effort
 description: Comment emet choisit un modèle et un effort de raisonnement pour chaque rôle, et quelles clés de configuration les modifient.
 seoTitle: Modèles et effort dans emet
-sourceHash: 0807a288317cba93
+sourceHash: 9f3c52c50923fc8e
 ---
 
 `/emet` choisit automatiquement un modèle et un effort de raisonnement par rôle ; il n'y a rien à changer à la main en cours d'exécution. Les premières sections décrivent l'hôte Claude Code ; l'[hôte Codex](#hôte-codex) a ses propres valeurs par défaut. Toutes les clés de Claude Code figurent dans la [référence de configuration](../reference/configuration.md#models).
@@ -64,14 +64,14 @@ Voici les clés `models` de Claude Code. Chaque clé est facultative, et les val
 
 Avec `agentHost` défini sur `"codex"`, chaque worker et chaque relecteur est son propre processus `codex exec`, avec `-m` et `model_reasoning_effort` définis par rôle. Les valeurs par défaut de la section [`codex`](../reference/configuration.md) sont :
 
-| Rôle                           | Modèle        | Effort                               | Repli                         |
-| ------------------------------ | ------------- | ------------------------------------ | ----------------------------- |
-| Session (`$emet:run`)          | `gpt-6.1-sol` | `medium` (`high` pendant la planif.) | aucun                         |
-| Worker                         | `gpt-6.1-sol` | `medium`                             | `gpt-6.1-terra`, `gpt-6-luna` |
-| Worker avec une ligne `Model:` | `gpt-6.1-sol` | `xhigh`                              | `gpt-6-astra`                 |
-| Relecteur, niveau `medium`     | `gpt-6.1-sol` | `high`                               | aucun                         |
-| Relecteur, niveau `high`       | `gpt-6-astra` | `high`                               | `gpt-6.1-sol`                 |
-| Triage                         | `gpt-6-luna`  | `medium`                             | `gpt-6.1-terra`               |
+| Rôle                           | Modèle          | Effort                               | Repli                        |
+| ------------------------------ | --------------- | ------------------------------------ | ---------------------------- |
+| Session (`$emet:run`)          | `gpt-5.6-terra` | `medium` (`high` pendant la planif.) | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker                         | `gpt-5.6-terra` | `medium`                             | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker avec une ligne `Model:` | `gpt-5.6-terra` | `xhigh`                              | `gpt-5.6-luna`, `gpt-6-luna` |
+| Relecteur, niveau `medium`     | `gpt-5.6-terra` | `high`                               | `gpt-5.6-luna`, `gpt-6-luna` |
+| Relecteur, niveau `high`       | `gpt-5.6-terra` | `high`                               | `gpt-5.6-luna`, `gpt-6-luna` |
+| Triage                         | `gpt-6-luna`    | `medium`                             | `gpt-5.6-luna`               |
 
 `emet dispatch` et `emet review-run` résolvent chaque slug à partir de `models_cache.json`, lu depuis le home de superposition du run, sinon depuis votre vrai home Codex (en lecture seule). Ils conservent un slug qui y figure et prend en charge l'effort, sinon ils suivent la mise à niveau du modèle, puis les replis, puis omettent `-m`, et journalisent chaque substitution ; quand rien ne se résout, `emet review-run` échoue avant l'appel au modèle et nomme le rôle et les slugs listés. Le `config.toml` de superposition que le run génère porte aussi les `model` et `model_reasoning_effort` résolus. L'effort `ultra` n'est jamais envoyé. Le niveau `passive` ne démarre aucun relecteur.
 

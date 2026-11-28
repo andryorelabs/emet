@@ -379,13 +379,14 @@ const DEFAULT_SUBAGENT_STOP_DEPENDENCIES: SubagentStopDependencies = {
  * Blocks a worktree worker's first stop when it has no new commit or its
  * handoff note carries no `state:` line. `stop_hook_active` means the harness
  * is already continuing because of a previous block, so that stop is allowed.
+ * A closing question or running background tasks never excuse a worker: that
+ * allowance belongs to the main-session Stop hook only.
  */
 export async function checkSubagentStop(
   input: StopHookInput,
   dependencies: SubagentStopDependencies = DEFAULT_SUBAGENT_STOP_DEPENDENCIES,
 ): Promise<StopVerdict> {
   if (input.stop_hook_active === true) return STOP_ALLOW;
-  if (isWaitingOnSomething(input)) return STOP_ALLOW;
   if (!isAgentWorktreeCwd(input.cwd)) return STOP_ALLOW;
 
   const problems: string[] = [];

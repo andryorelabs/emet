@@ -32,11 +32,11 @@ import {
   type ForgeConfig,
 } from "./config";
 import { resolveLandingUnit } from "./landing-unit";
-import { BINARY, LEGACY_PRODUCT, PRODUCT, resolveRunDir } from "./names";
+import { BINARY, LEGACY_PRODUCT, PRODUCT } from "./names";
 import { isObject } from "./narrow";
 import { optionalProperty } from "./optional";
 import { present } from "./present";
-import { classifyRun, type RunVerdict } from "./runs";
+import { classifyRun, resolveRunsDirectories, type RunVerdict } from "./runs";
 import { listOccupiedSlots } from "./slots";
 import { readSpecBranchState } from "./specbranch";
 import { findStalledTranscripts, readLastStepFor } from "./usage";
@@ -510,21 +510,28 @@ export function groupWorkers(
 }
 
 /**
- * Reads each owned worktree's Codex state under `runsRoot/<run>/codex/` and
- * judges it from its JSONL stream. Worktrees with no state are left out.
+ * Reads each owned worktree's Codex state under `<runs root>/<run>/codex/`,
+ * from the first of `runsRoots` that holds it, and judges it from its JSONL
+ * stream. Worktrees with no state are left out.
  */
 export function readCodexWorkers(
   entries: readonly WorktreeEntry[],
-  runsRoot: string,
+  runsRoots: string | readonly string[],
   probe: LivenessProbe,
 ): Map<string, CodexWorkerView> {
+  const roots = typeof runsRoots === "string" ? [runsRoots] : runsRoots;
   const workers = new Map<string, CodexWorkerView>();
   for (const entry of entries) {
     const owner = resolveWorktreeOwner(entry);
     if (!owner) continue;
-    const stateFile = path.join(runsRoot, owner.runId, "codex", `${owner.ticket}.state.json`);
-    const state = readCodexState(stateFile);
-    if (state === undefined) continue;
+    let stateFile: string | undefined;
+    let state: ReturnType<typeof readCodexState>;
+    for (const runsRoot of roots) {
+      stateFile = path.join(runsRoot, owner.runId, "codex", `${owner.ticket}.state.json`);
+      state = readCodexState(stateFile);
+      if (state !== undefined) break;
+    }
+    if (stateFile === undefined || state === undefined) continue;
     workers.set(entry.directory, {
       liveness: codexWorkerLiveness(state, probe),
       threadId: refreshThreadId(stateFile)?.threadId ?? state.threadId,
@@ -693,7 +700,7 @@ export async function run(argv: string[], overrides: Partial<StatusDeps> = {}): 
     };
     const codexWorkers =
       resolveAgentHostName(config) === "codex"
-        ? readCodexWorkers(entries, path.join(resolveRunDir(repoRoot).path, "runs"), {
+        ? readCodexWorkers(entries, await resolveRunsDirectories(repoRoot), {
             idleMs: config.usage.stalledMinutes * 60_000,
           })
         : new Map<string, CodexWorkerView>();

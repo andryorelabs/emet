@@ -447,12 +447,17 @@ describe("stop hooks", () => {
     expect((await decide({ last_assistant_message: "All done." })).decision).toBe("block");
   });
 
-  test("SubagentStop allows when the last message asks a question", async () => {
-    const verdict = await checkSubagentStop(
+  test("SubagentStop still requires commit and handoff despite a question or background tasks", async () => {
+    const asking = await checkSubagentStop(
       { cwd: worktreeCwd, last_assistant_message: "Which option do you want?" },
       subagentDeps(0, []),
     );
-    expect(verdict.decision).toBe("allow");
+    expect(asking.decision).toBe("block");
+    const backgrounded = await checkSubagentStop(
+      { cwd: worktreeCwd, background_tasks_running: true },
+      subagentDeps(0, []),
+    );
+    expect(backgrounded.decision).toBe("block");
   });
 
   test("Stop blocks on a held claim alone", async () => {

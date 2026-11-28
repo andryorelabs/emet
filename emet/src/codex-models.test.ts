@@ -44,46 +44,46 @@ function writeCache(models: readonly FakeModel[], file: string = cachePath): voi
 describe("resolveCodexModel", () => {
   test("uses the configured slug unchanged when no cache file exists", () => {
     expect(resolveCodexModel("worker", DEFAULT_FORGE_CONFIG, cachePath)).toEqual({
-      model: "gpt-6.1-sol",
+      model: "gpt-5.6-terra",
       effort: "medium",
     });
   });
 
   test("uses the configured slug when listed and the effort is supported", () => {
-    writeCache([{ slug: "gpt-6.1-sol" }]);
+    writeCache([{ slug: "gpt-5.6-terra" }]);
     expect(resolveCodexModel("worker", DEFAULT_FORGE_CONFIG, cachePath)).toEqual({
-      model: "gpt-6.1-sol",
+      model: "gpt-5.6-terra",
       effort: "medium",
     });
   });
 
-  test("falls back to terra with a reason when the configured slug is absent", () => {
-    writeCache([{ slug: "gpt-6.1-terra" }]);
+  test("falls back to luna with a reason when the configured slug is absent", () => {
+    writeCache([{ slug: "gpt-5.6-luna" }]);
     const result = resolveCodexModel("worker", DEFAULT_FORGE_CONFIG, cachePath);
-    expect(result.model).toBe("gpt-6.1-terra");
-    expect(result.substituted?.from).toBe("gpt-6.1-sol");
+    expect(result.model).toBe("gpt-5.6-luna");
+    expect(result.substituted?.from).toBe("gpt-5.6-terra");
     expect(result.substituted?.reason).toContain("not in the Codex models cache");
   });
 
   test("skips a hidden slug", () => {
-    writeCache([{ slug: "gpt-6.1-sol", visibility: "hide" }, { slug: "gpt-6-luna" }]);
+    writeCache([{ slug: "gpt-5.6-terra", visibility: "hide" }, { slug: "gpt-6-luna" }]);
     const result = resolveCodexModel("worker", DEFAULT_FORGE_CONFIG, cachePath);
     expect(result.model).toBe("gpt-6-luna");
     expect(result.substituted?.reason).toContain("hide");
   });
 
   test("skips a slug that does not support the effort", () => {
-    writeCache([{ slug: "gpt-6.1-sol", efforts: ["low", "medium"] }, { slug: "gpt-6-astra" }]);
+    writeCache([{ slug: "gpt-5.6-terra", efforts: ["low", "medium"] }, { slug: "gpt-5.6-luna" }]);
     const result = resolveCodexModel("workerOverride", DEFAULT_FORGE_CONFIG, cachePath);
-    expect(result).toMatchObject({ model: "gpt-6-astra", effort: "xhigh" });
+    expect(result).toMatchObject({ model: "gpt-5.6-luna", effort: "xhigh" });
     expect(result.substituted?.reason).toContain("effort xhigh");
   });
 
   test("follows upgrade.model before the fallbacks", () => {
     writeCache([
-      { slug: "gpt-6.1-sol", visibility: "hide", upgrade: "gpt-7" },
+      { slug: "gpt-5.6-terra", visibility: "hide", upgrade: "gpt-7" },
       { slug: "gpt-7" },
-      { slug: "gpt-6.1-terra" },
+      { slug: "gpt-5.6-luna" },
     ]);
     const result = resolveCodexModel("worker", DEFAULT_FORGE_CONFIG, cachePath);
     expect(result.model).toBe("gpt-7");
@@ -99,9 +99,9 @@ describe("resolveCodexModel", () => {
   });
 
   test("a model that also lists ultra is still resolved at the configured effort", () => {
-    writeCache([{ slug: "gpt-6.1-sol", efforts: [...ALL_EFFORTS, "ultra"] }]);
+    writeCache([{ slug: "gpt-5.6-terra", efforts: [...ALL_EFFORTS, "ultra"] }]);
     expect(resolveCodexModel("worker", DEFAULT_FORGE_CONFIG, cachePath)).toEqual({
-      model: "gpt-6.1-sol",
+      model: "gpt-5.6-terra",
       effort: "medium",
     });
   });
@@ -120,11 +120,11 @@ describe("resolveCodexModel", () => {
 
   test("reads each role from its own config entry", () => {
     expect(resolveCodexModel("reviewerHigh", DEFAULT_FORGE_CONFIG, cachePath)).toEqual({
-      model: "gpt-6-astra",
+      model: "gpt-5.6-terra",
       effort: "high",
     });
     expect(resolveCodexModel("reviewerMedium", DEFAULT_FORGE_CONFIG, cachePath).model).toBe(
-      "gpt-6.1-sol",
+      "gpt-5.6-terra",
     );
     expect(resolveCodexModel("session", DEFAULT_FORGE_CONFIG, cachePath).effort).toBe("medium");
   });

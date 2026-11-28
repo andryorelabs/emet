@@ -523,6 +523,20 @@ describe("Codex workers judged by their jsonl", () => {
       rmSync(runsRoot, { recursive: true, force: true });
     }
   });
+
+  test("finds a worker's state in any of the run directories the resolver lists", () => {
+    const sharedRoot = realpathSync(mkdtempSync(path.join(os.tmpdir(), "status-codex-shared-")));
+    const legacyRoot = realpathSync(mkdtempSync(path.join(os.tmpdir(), "status-codex-legacy-")));
+    try {
+      seedWorker(legacyRoot);
+      const probe = { idleMs: 60_000, pidNamespace: "pid:[host]", isPidAlive: () => true };
+      const workers = readCodexWorkers([entry], [sharedRoot, legacyRoot], probe);
+      expect(workers.get(entry.directory)?.threadId).toBe("th-9");
+    } finally {
+      rmSync(sharedRoot, { recursive: true, force: true });
+      rmSync(legacyRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("briefLines", () => {
