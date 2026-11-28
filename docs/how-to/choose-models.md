@@ -59,14 +59,14 @@ These are the Claude Code `models` keys. Every key is optional, and the defaults
 
 With `agentHost` set to `"codex"`, each worker and reviewer is its own `codex exec` process with `-m` and `model_reasoning_effort` set per role. The defaults of the [`codex`](../reference/configuration.md) section are:
 
-| Role                        | Model         | Effort                           | Fallbacks                     |
-| --------------------------- | ------------- | -------------------------------- | ----------------------------- |
-| Session (`$emet:run`)       | `gpt-6.1-sol` | `medium` (`high` while planning) | none                          |
-| Worker                      | `gpt-6.1-sol` | `medium`                         | `gpt-6.1-terra`, `gpt-6-luna` |
-| Worker with a `Model:` line | `gpt-6.1-sol` | `xhigh`                          | `gpt-6-astra`                 |
-| Reviewer, `medium` tier     | `gpt-6.1-sol` | `high`                           | none                          |
-| Reviewer, `high` tier       | `gpt-6-astra` | `high`                           | `gpt-6.1-sol`                 |
-| Triage                      | `gpt-6-luna`  | `medium`                         | `gpt-6.1-terra`               |
+| Role                        | Model           | Effort                           | Fallbacks                    |
+| --------------------------- | --------------- | -------------------------------- | ---------------------------- |
+| Session (`$emet:run`)       | `gpt-5.6-terra` | `medium` (`high` while planning) | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker                      | `gpt-5.6-terra` | `medium`                         | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker with a `Model:` line | `gpt-5.6-terra` | `xhigh`                          | `gpt-5.6-luna`, `gpt-6-luna` |
+| Reviewer, `medium` tier     | `gpt-5.6-terra` | `high`                           | `gpt-5.6-luna`, `gpt-6-luna` |
+| Reviewer, `high` tier       | `gpt-5.6-terra` | `high`                           | `gpt-5.6-luna`, `gpt-6-luna` |
+| Triage                      | `gpt-6-luna`    | `medium`                         | `gpt-5.6-luna`               |
 
 `emet dispatch` and `emet review-run` resolve each slug against `models_cache.json`, read from the run's overlay home and else from your real Codex home (read only). They keep a slug that is listed there and supports the effort, else follow the model's upgrade, then the fallbacks, then omit `-m`, and log every substitution; when nothing resolves, `emet review-run` fails before the model call and names the role and the listed slugs. The overlay `config.toml` the run generates also carries the resolved `model` and `model_reasoning_effort`. Effort `ultra` is never sent. The `passive` tier starts no reviewer.
 
