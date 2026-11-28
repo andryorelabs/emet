@@ -135,6 +135,10 @@ describe("edit surfaces", () => {
     expect(edit("/etc/passwd")).toBe("deny");
     expect(edit("/repo/../other/x.ts")).toBe("deny");
   });
+  test("allows the OS temp dir but still denies other outside paths", () => {
+    expect(edit(path.join(os.tmpdir(), "claude-1000", "scratchpad", "x.md"))).toBe("allow");
+    expect(edit("/home/other/x.ts")).toBe("deny");
+  });
   test("always allows .emet and legacy .forge notes", () => {
     expect(edit("/repo/.emet/handoff-CLA-30.md")).toBe("allow");
     expect(edit("/repo/.forge/handoff-CLA-30.md")).toBe("allow");
@@ -246,6 +250,14 @@ describe("review regressions", () => {
     expect(bash("gh pr create --body \"$(cat <<'EOF'\ndenies git push --force\nEOF\n)\"")).toBe(
       "allow",
     );
+  });
+  test("ignores patterns inside grep, rg and jq arguments and plain heredoc bodies", () => {
+    expect(bash('grep "git reset --hard" file')).toBe("allow");
+    expect(bash('cat f | grep "a; git reset --hard" x')).toBe("allow");
+    expect(bash("rg 'rm -rf' src | wc -l")).toBe("allow");
+    expect(bash(`jq '.x | "git reset --hard"' f.json`)).toBe("allow");
+    expect(bash("cat > notes.md <<'EOF'\nrun git reset --hard\nEOF")).toBe("allow");
+    expect(bash('echo ok; bash -c "git reset --hard"')).toBe("deny");
   });
   test("still denies destructive heredoc bodies fed to a shell", () => {
     expect(bash("sh <<EOF\ngit reset --hard\nEOF")).toBe("deny");

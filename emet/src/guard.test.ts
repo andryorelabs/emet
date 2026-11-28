@@ -432,6 +432,29 @@ describe("stop hooks", () => {
     expect(second.decision).toBe("allow");
   });
 
+  test("Stop allows with background tasks or a closing question", async () => {
+    const deps = sessionDeps({
+      listSlots: () => Promise.resolve([]),
+      listClaims: () => Promise.resolve([heldClaim]),
+    });
+    const base: StopHookInput = { session_id: "sess-1" };
+    const decide = (extra: StopHookInput) =>
+      checkSessionStop({ ...base, ...extra }, [10, 500], deps);
+    expect((await decide({ background_tasks_running: true })).decision).toBe("allow");
+    expect((await decide({ last_assistant_message: "Shall I continue?\n" })).decision).toBe(
+      "allow",
+    );
+    expect((await decide({ last_assistant_message: "All done." })).decision).toBe("block");
+  });
+
+  test("SubagentStop allows when the last message asks a question", async () => {
+    const verdict = await checkSubagentStop(
+      { cwd: worktreeCwd, last_assistant_message: "Which option do you want?" },
+      subagentDeps(0, []),
+    );
+    expect(verdict.decision).toBe("allow");
+  });
+
   test("Stop blocks on a held claim alone", async () => {
     const deps = sessionDeps({
       listSlots: () => Promise.resolve([]),

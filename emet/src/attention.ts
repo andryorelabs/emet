@@ -73,6 +73,7 @@ export interface AttentionTransition {
   from: AttentionState | null;
   to: AttentionState;
   trigger: AttentionTrigger;
+  toolName?: string;
 }
 
 /** The latest attention state of one session. */
@@ -187,7 +188,16 @@ async function transitionFor(
     ));
   const to = attentionStateFor(trigger, { ...facts, runBlocked }) ?? provisional;
   if (to === from) return null;
-  return { sessionId, repo: owner.repo, runId: owner.runId, from, to, trigger };
+  const toolName = trigger === "PermissionRequest" ? hookString(input, "tool_name") : undefined;
+  return {
+    sessionId,
+    repo: owner.repo,
+    runId: owner.runId,
+    from,
+    to,
+    trigger,
+    ...(toolName === undefined || toolName === "" ? {} : { toolName }),
+  };
 }
 
 /**
@@ -214,6 +224,7 @@ export async function recordAttention(
           state: transition.to,
           from: transition.from,
           trigger,
+          ...(transition.toolName === undefined ? {} : { toolName: transition.toolName }),
         },
       },
       deps.journal,
