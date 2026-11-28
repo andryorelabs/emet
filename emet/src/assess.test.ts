@@ -451,3 +451,62 @@ describe("detectAssessEnvironment", () => {
     expect((await detectAssessEnvironment(dualDirectory)).codexAuthPresent).toBe(true);
   });
 });
+
+describe("classifyDiff generated paths and grouped reasons", () => {
+  const generated = ["codex/skills/a.md", "emet/src/embedded-tree.generated.ts"];
+
+  test("a diff touching only generated files is passive", () => {
+    const result = classifyDiff(
+      { paths: generated, addedLines: [], generatedPaths: generated },
+      DEFAULT_FORGE_CONFIG,
+    );
+    expect(result.tier).toBe("passive");
+    expect(result.reviewer).toBeNull();
+    expect(result.reasons).toEqual(["generated-only diff"]);
+  });
+
+  test("a bun.lock change stays high even though it is generated", () => {
+    const paths = ["bun.lock", ...generated];
+    const result = classifyDiff(
+      { paths, addedLines: [], generatedPaths: paths },
+      DEFAULT_FORGE_CONFIG,
+    );
+    expect(result.tier).toBe("high");
+    expect(result.reasons).toEqual(["high-risk path (lockfile): 1 path (bun.lock)"]);
+  });
+
+  test("generated files never add sink or path reasons", () => {
+    const result = classifyDiff(
+      {
+        paths: ["emet/src/a.ts", "codex/install.md"],
+        addedLines: [{ path: "codex/install.md", line: "eval(x)" }],
+        generatedPaths: ["codex/install.md"],
+      },
+      DEFAULT_FORGE_CONFIG,
+    );
+    expect(result.tier).toBe("medium");
+  });
+
+  test("paths containing install still count as high", () => {
+    expect(classifyDiff(diffOf(["scripts/install-remote.ts"]), DEFAULT_FORGE_CONFIG).tier).toBe(
+      "high",
+    );
+  });
+
+  test("reasons group by label with a count and three sample paths", () => {
+    const paths = ["a/auth/1.ts", "a/auth/2.ts", "a/auth/3.ts", "a/auth/4.ts", "b/security/x.ts"];
+    const result = classifyDiff(diffOf(paths), DEFAULT_FORGE_CONFIG);
+    expect(result.reasons).toEqual([
+      "high-risk path (auth): 4 paths (a/auth/1.ts, a/auth/2.ts, a/auth/3.ts, ...)",
+      "high-risk path (security): 1 path (b/security/x.ts)",
+    ]);
+  });
+
+  test("dualReview reports review.dual is off for a non-high tier", () => {
+    const { dualReview } = classifyDiff(diffOf(["src/a.ts"]), DEFAULT_FORGE_CONFIG, {
+      ...NO_CODEX,
+      codexOnPath: true,
+    });
+    expect(dualReview).toEqual({ run: false, reason: "review.dual is off" });
+  });
+});
