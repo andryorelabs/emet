@@ -15,7 +15,7 @@
  * missing-input errors.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { isCompiledBinary } from "./assets";
@@ -26,11 +26,12 @@ import {
   LEGACY_CONFIG_FILE,
   LEGACY_RUN_DIR,
   RUN_DIR,
-  resolveRunDir,
+  resolveRunDir as resolveStateDir,
 } from "./names";
 import { isObject } from "./narrow";
 import { optionalProperty } from "./optional";
 import { present } from "./present";
+import { findDispatchedRuns, resolveRunDir } from "./runs";
 import { globsOverlap } from "./surfaces";
 
 const USAGE = `usage: ${BINARY} verify <ticket> [--run <id>] [--worktree <path>]`;
@@ -228,14 +229,13 @@ export function parseDispatchRecord(raw: unknown): DispatchRecord {
     : { baseline: candidate.baseline, surfaces, skills };
 }
 
-function resolveRunId(repoRoot: string, ticket: string, explicit: string | undefined): string {
+async function resolveRunId(
+  repoRoot: string,
+  ticket: string,
+  explicit: string | undefined,
+): Promise<string> {
   if (explicit) return explicit;
-  const runsDir = path.join(resolveRunDir(repoRoot).path, "runs");
-  const candidates = existsSync(runsDir)
-    ? readdirSync(runsDir).filter((candidateRun) =>
-        existsSync(path.join(runsDir, candidateRun, "dispatch", `${ticket}.json`)),
-      )
-    : [];
+  const { runsDir, candidates } = await findDispatchedRuns(repoRoot, ticket);
   if (candidates.length !== 1) {
     throw new Error(
       candidates.length === 0
@@ -316,11 +316,11 @@ export async function run(argv: string[]): Promise<void> {
       }
     }
     const repoRoot = (await resolveRepoRoot()) ?? process.cwd();
-    const runId = resolveRunId(repoRoot, ticket, explicitRun);
-    const runDir = path.join(resolveRunDir(repoRoot).path, "runs", runId);
+    const runId = await resolveRunId(repoRoot, ticket, explicitRun);
+    const runDir = await resolveRunDir(repoRoot, runId);
     const dispatch = parseDispatchRecord(readJson(path.join(runDir, "dispatch", `${ticket}.json`)));
     const workTree = path.resolve(worktree ?? process.cwd());
-    const handoffPath = path.join(resolveRunDir(workTree).path, `handoff-${ticket}.md`);
+    const handoffPath = path.join(resolveStateDir(workTree).path, `handoff-${ticket}.md`);
     const record = await verifyTicket(
       ticket,
       dispatch,

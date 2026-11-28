@@ -10,17 +10,18 @@
  * integration-suite results (flags), budgets from emet.config.json.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { loadForgeConfigWithDefaults, resolveRepoRoot } from "./config";
 import { appendEvent } from "./journal";
 import { hasLaunchResult, resolveWaveContext, type WaveContext } from "./launch";
-import { resolveRunDir } from "./names";
+import { resolveRunDir as resolveStateDir } from "./names";
 import { isObject, isOneOf } from "./narrow";
 import { writePhase } from "./phase";
 import { present } from "./present";
 import type { FindingKind } from "./review";
+import { findDispatchedRuns, resolveRunDir } from "./runs";
 
 const USAGE = `usage: emet gate <ticket> [--run <id>] [--tier passive|medium|high]
        [--ci pass|fail|pending|none|env-fault] [--integration pass|fail|pending|none]
@@ -308,14 +309,18 @@ function nextCounters(before: CheckCounters, ci: CiState, integration: CheckStat
   return { ciEnvFaults, integrationFailures };
 }
 
-function resolveRunId(runsDir: string, ticket: string, explicit: string | undefined): string {
+async function resolveRunId(
+  repoRoot: string,
+  ticket: string,
+  explicit: string | undefined,
+): Promise<string> {
   if (explicit) return explicit;
-  const candidates = existsSync(runsDir)
-    ? readdirSync(runsDir).filter((id) =>
-        existsSync(path.join(runsDir, id, "dispatch", `${ticket}.json`)),
-      )
-    : [];
-  if (candidates.length !== 1) throw new Error(`cannot infer run for ${ticket}; pass --run <id>`);
+  const { candidates, total } = await findDispatchedRuns(repoRoot, ticket);
+  if (candidates.length !== 1) {
+    throw new Error(
+      `cannot infer run for ${ticket}: found ${candidates.length}/${total} runs with a dispatch record; pass --run <id>`,
+    );
+  }
   return present(candidates[0]);
 }
 
@@ -329,8 +334,8 @@ interface GateEventInput {
 }
 
 /**
- * Journals the decision, plus an `intervention` when no `launch.result` exists
- * for the run's wave, meaning the coordinator session continued it by hand.
+ * Journals the decision, plus an `intervention` when the decision is `stop` and
+ * no `launch.result` exists for the run's wave, meaning the coordinator session continued it by hand.
  */
 function recordGateEvents(input: GateEventInput): void {
   const { repoRoot, runId, ticket, tier, result, waveContext } = input;
@@ -349,7 +354,7 @@ function recordGateEvents(input: GateEventInput): void {
       chargeAttempt: result.chargeAttempt,
     },
   });
-  if (launched) return;
+  if (launched || result.decision !== "stop") return;
   appendEvent({
     kind: "intervention",
     runId,
@@ -369,15 +374,14 @@ export async function run(argv: string[]): Promise<void> {
   try {
     const repoRoot = (await resolveRepoRoot()) ?? process.cwd();
     const { config } = await loadForgeConfigWithDefaults(repoRoot);
-    const runsDir = path.join(resolveRunDir(repoRoot).path, "runs");
-    const runId = resolveRunId(runsDir, ticket, readFlag(argv, "--run"));
+    const runId = await resolveRunId(repoRoot, ticket, readFlag(argv, "--run"));
     if (!/^[\w-]+$/.test(runId) || !/^[\w-]+$/.test(ticket))
       throw new Error("invalid run or ticket id");
-    const runDir = path.join(runsDir, runId);
+    const runDir = await resolveRunDir(repoRoot, runId);
 
     const verify = readVerifyRecord(path.join(runDir, "verify", `${ticket}.json`));
     const ledger = readReviewLedger(
-      path.join(resolveRunDir(repoRoot).path, "review", `${ticket}.json`),
+      path.join(resolveStateDir(repoRoot).path, "review", `${ticket}.json`),
     );
     const stored = readAttemptRecord(path.join(runDir, "attempts", `${ticket}.json`));
 
