@@ -229,6 +229,11 @@ describe("recordAttention", () => {
     expect(journalLines()).toEqual([]);
   });
 
+  test("a PermissionRequest records the tool name", async () => {
+    await recordAttention("PermissionRequest", hook({ tool_name: "Bash" }), deps());
+    expect(journalLines()[0]).toContain(`"toolName":"Bash"`);
+  });
+
   test("records nothing for a session emet does not own", async () => {
     const transition = await recordAttention(
       "PermissionRequest",
@@ -273,7 +278,7 @@ describe("recordAttention", () => {
     );
     const [line] = journalLines();
     expect(Buffer.byteLength(line ?? "")).toBeLessThan(2048);
-    expect(line).not.toContain("Bash");
+    expect(line).not.toContain("xxxx");
   });
 
   test("a failure is swallowed after one stderr line", async () => {

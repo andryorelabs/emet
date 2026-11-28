@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { BINARY, LEGACY_RUN_DIR, RUN_DIR } from "./names";
@@ -19,7 +20,7 @@ interface ToolHookInput {
 const ALLOW: DestructiveVerdict = { decision: "allow" };
 
 const SEGMENT_SEPARATOR = /\|\||&&|[;|&\n]/;
-const INERT_COMMANDS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "gh"]);
+const INERT_COMMANDS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "jq", "gh"]);
 const WRAPPER_COMMANDS = new Set([
   "env",
   "sudo",
@@ -35,6 +36,18 @@ const WRAPPER_COMMANDS = new Set([
   "setsid",
   "stdbuf",
   "ionice",
+]);
+const SHELL_INTERPRETERS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "fish",
+  "eval",
+  "source",
+  ".",
+  "ssh",
 ]);
 const SQL_CLIENTS = /\b(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse-client)\b/;
 
@@ -92,6 +105,41 @@ function isInertSegment(segment: string): boolean {
   return INERT_COMMANDS.has(leadingCommandWord(segment));
 }
 
+/**
+ * Splits `line` at command separators that sit outside quotes, so a quoted
+ * argument such as `grep "a; b" file` stays one segment. An unterminated quote
+ * falls back to a plain split.
+ */
+function splitSegments(line: string): string[] {
+  const segments: string[] = [];
+  let quote: string | null = null;
+  let start = 0;
+  let index = 0;
+  while (index < line.length) {
+    const char = line.charAt(index);
+    if (quote !== null) {
+      if (char === "\\" && quote === '"') index++;
+      else if (char === quote) quote = null;
+    } else if (char === "\\") {
+      index++;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (/[;|&]/.test(char)) {
+      segments.push(line.slice(start, index));
+      while (/[;|&]/.test(line.charAt(index + 1))) index++;
+      start = index + 1;
+    }
+    index++;
+  }
+  if (quote !== null) return line.split(SEGMENT_SEPARATOR);
+  segments.push(line.slice(start));
+  return segments;
+}
+
+function runsHeredocAsCode(openerSegment: string): boolean {
+  return SHELL_INTERPRETERS.has(leadingCommandWord(openerSegment));
+}
+
 const PIPED_TO_SHELL = /\|\s*(?:(?:sudo|env|doas)\s+)*(?:\S*\/)?(?:ba|z|da|k)?sh\b/;
 
 function substitutionBodies(segment: string): string[] {
@@ -119,7 +167,7 @@ export function findDestructiveOperation(command: string): string | null {
       else if (skipHeredocBody) continue;
     }
     const inBody = heredocTerminator !== null;
-    for (const segment of inBody ? [line] : line.split(SEGMENT_SEPARATOR)) {
+    for (const segment of inBody ? [line] : splitSegments(line)) {
       if (segment.trim().length === 0) continue;
       if (!inBody && isInertSegment(segment) && !pipedToShell) {
         for (const body of substitutionBodies(segment)) {
@@ -136,8 +184,8 @@ export function findDestructiveOperation(command: string): string | null {
       if (opener) {
         heredocTerminator = opener[2] ?? null;
         const openerSegment =
-          line.split(SEGMENT_SEPARATOR).find((candidate) => candidate.includes(opener[0])) ?? line;
-        skipHeredocBody = !pipedToShell && isInertSegment(openerSegment);
+          splitSegments(line).find((candidate) => candidate.includes(opener[0])) ?? line;
+        skipHeredocBody = !pipedToShell && !runsHeredocAsCode(openerSegment);
       }
     }
   }
@@ -234,6 +282,13 @@ export function matchesSurface(surface: string, relative: string): boolean {
   return new Bun.Glob(surface.replace(UNESCAPED_BRACKET, "\\$&")).match(relative);
 }
 
+function isInsideTemporaryDirectory(absolute: string): boolean {
+  return [os.tmpdir(), "/tmp"].some((directory) => {
+    const relative = path.relative(directory, absolute);
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  });
+}
+
 export function checkEditSurface(
   input: ToolHookInput,
   loadSurface: (cwd: string) => SurfaceFile | null = loadSurfaceFile,
@@ -248,6 +303,7 @@ export function checkEditSurface(
   for (const target of targets) {
     const relative = path.relative(surface.root, path.resolve(cwd, target));
     const inside = !relative.startsWith("..") && !path.isAbsolute(relative);
+    if (!inside && isInsideTemporaryDirectory(path.resolve(cwd, target))) continue;
     const allowed =
       inside &&
       (RUN_DIRECTORIES.some((runDirectory) => relative.startsWith(`${runDirectory}${path.sep}`)) ||
