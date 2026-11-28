@@ -37,18 +37,31 @@ const WRAPPER_COMMANDS = new Set([
   "stdbuf",
   "ionice",
 ]);
-const SHELL_INTERPRETERS = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "dash",
-  "ksh",
-  "fish",
-  "eval",
-  "source",
-  ".",
-  "ssh",
+/**
+ * Commands that only read a heredoc body as data. A body is skipped only when
+ * every command of the opener's pipeline is one of these (or `git commit`, or
+ * a bare redirection to a file); any other opener, including a wrapper such as
+ * `sudo -u bob`, `docker exec` or `ssh`, has its body scanned.
+ */
+const HEREDOC_DATA_COMMANDS = new Set([
+  "cat",
+  "tee",
+  "echo",
+  "printf",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "jq",
+  "gh",
+  "wc",
+  "head",
+  "tail",
+  "sort",
+  "uniq",
 ]);
+const HEREDOC_OPERATOR = /<<-?\s*(["']?)[A-Za-z_][A-Za-z0-9_]*\1/g;
+const FILE_REDIRECTION = /\d*(?:>>?|<)&?\s*(?:"[^"]*"|'[^']*'|[^\s|;&]+)/g;
 const SQL_CLIENTS = /\b(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse-client)\b/;
 
 interface DestructiveRule {
@@ -136,8 +149,58 @@ function splitSegments(line: string): string[] {
   return segments;
 }
 
-function runsHeredocAsCode(openerSegment: string): boolean {
-  return SHELL_INTERPRETERS.has(leadingCommandWord(openerSegment));
+/**
+ * The pipeline of `line` (its `|`-joined commands, outside quotes) that holds
+ * `needle`: the commands that can read the heredoc on stdin.
+ */
+function pipelineHolding(line: string, needle: string): string[] {
+  const statements: string[] = [];
+  let quote: string | null = null;
+  let start = 0;
+  let index = 0;
+  while (index < line.length) {
+    const char = line.charAt(index);
+    const next = line.charAt(index + 1);
+    if (quote !== null) {
+      if (char === "\\" && quote === '"') index++;
+      else if (char === quote) quote = null;
+    } else if (char === "\\") {
+      index++;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (
+      char === ";" ||
+      (char === "&" && next === "&") ||
+      (char === "|" && next === "|") ||
+      (char === "&" && !/[<>]/.test(line.charAt(index - 1)) && next !== ">")
+    ) {
+      statements.push(line.slice(start, index));
+      if (next === char) index++;
+      start = index + 1;
+    }
+    index++;
+  }
+  statements.push(line.slice(start));
+  const statement = statements.find((candidate) => candidate.includes(needle)) ?? line;
+  return statement.split(/(?<!\|)\|(?!\|)/);
+}
+
+function readsHeredocAsData(command: string): boolean {
+  const stripped = command
+    .replaceAll(HEREDOC_OPERATOR, " ")
+    .replaceAll(FILE_REDIRECTION, " ")
+    .trim()
+    .replace(/^[("'$]+/, "")
+    .trim();
+  if (stripped.length === 0) return true;
+  if (/^git\s+commit\b/.test(stripped)) return true;
+  const firstWord = stripped.split(/\s+/)[0] ?? "";
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(firstWord)) return false;
+  return HEREDOC_DATA_COMMANDS.has(path.basename(firstWord));
+}
+
+function heredocBodyIsData(line: string, opener: string): boolean {
+  return pipelineHolding(line, opener).every((command) => readsHeredocAsData(command));
 }
 
 const PIPED_TO_SHELL = /\|\s*(?:(?:sudo|env|doas)\s+)*(?:\S*\/)?(?:ba|z|da|k)?sh\b/;
@@ -183,9 +246,7 @@ export function findDestructiveOperation(command: string): string | null {
       const opener = /<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
       if (opener) {
         heredocTerminator = opener[2] ?? null;
-        const openerSegment =
-          splitSegments(line).find((candidate) => candidate.includes(opener[0])) ?? line;
-        skipHeredocBody = !pipedToShell && !runsHeredocAsCode(openerSegment);
+        skipHeredocBody = !pipedToShell && heredocBodyIsData(line, opener[0]);
       }
     }
   }
