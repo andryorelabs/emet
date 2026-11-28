@@ -56,6 +56,17 @@ function fakeClient(
   return client;
 }
 
+/** A fake client that, like Engram, returns at most `limit` hits and records each limit asked. */
+function limitedClient(notes: Note[], fetchedLimits: number[]): FakeClient {
+  const client = fakeClient(notes);
+  const search = client.search.bind(client);
+  client.search = async (query, limit) => {
+    fetchedLimits.push(limit);
+    return (await search(query, limit)).slice(0, limit);
+  };
+  return client;
+}
+
 const fixedDate = new Date("2026-11-22T10:00:00.000Z");
 
 function depsFor(
@@ -365,6 +376,58 @@ describe("memory search recall", () => {
       results: [expect.objectContaining({ id: 2 })],
     });
     expect(fetchedLimits[0]).toBeGreaterThan(5);
+  });
+
+  test("widens the search past the first 50 hits until enough lessons match", async () => {
+    const others = Array.from({ length: 120 }, (_, index) => ({
+      id: index + 100,
+      title: "other",
+      topicKey: `emet/other/lessons/spec-${index}`,
+      content: "no",
+    }));
+    const mine = [3, 4].map((id) => ({
+      id,
+      title: `mine ${id}`,
+      topicKey: `emet/emet/lessons/spec-${id}`,
+      content: "yes",
+    }));
+    const fetchedLimits: number[] = [];
+    await run(
+      ["search", "--limit", "2", "q"],
+      depsFor(limitedClient([...others, ...mine], fetchedLimits)),
+    );
+    expect(printed()).toEqual({
+      available: true,
+      results: [expect.objectContaining({ id: 3 }), expect.objectContaining({ id: 4 })],
+    });
+    expect(fetchedLimits[0]).toBe(50);
+    expect(fetchedLimits.length).toBeGreaterThan(1);
+  });
+
+  test("stops widening once Engram returns fewer hits than asked", async () => {
+    const others = Array.from({ length: 30 }, (_, index) => ({
+      id: index + 100,
+      title: "other",
+      topicKey: `emet/other/lessons/spec-${index}`,
+      content: "no",
+    }));
+    const fetchedLimits: number[] = [];
+    await run(["search", "q"], depsFor(limitedClient(others, fetchedLimits)));
+    expect(printed()).toEqual({ available: true, results: [] });
+    expect(fetchedLimits).toEqual([50]);
+  });
+
+  test("caps how far the search widens", async () => {
+    const others = Array.from({ length: 5000 }, (_, index) => ({
+      id: index + 100,
+      title: "other",
+      topicKey: `emet/other/lessons/spec-${index}`,
+      content: "no",
+    }));
+    const fetchedLimits: number[] = [];
+    await run(["search", "q"], depsFor(limitedClient(others, fetchedLimits)));
+    expect(printed()).toEqual({ available: true, results: [] });
+    expect(Math.max(...fetchedLimits)).toBeLessThanOrEqual(1000);
   });
 });
 

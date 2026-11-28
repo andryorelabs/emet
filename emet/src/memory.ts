@@ -15,6 +15,7 @@ const MAX_LIMIT = 20;
 const MAX_CONTENT_CHARS = 2000;
 const SEARCH_OVERFETCH_FACTOR = 5;
 const MIN_SEARCH_FETCH = 50;
+const MAX_SEARCH_FETCH = 800;
 const MAX_NOTE_CHARS = 20_000;
 const MAX_BULLETS = 5;
 const MAX_BULLET_CHARS = 300;
@@ -208,17 +209,42 @@ export function tailNote(content: string, max: number): string {
   return joinNote(preamble, [latest.slice(0, room)]).slice(0, max);
 }
 
+type SearchHit = Awaited<ReturnType<EngramClient["search"]>>[number];
+
+/**
+ * The first `limit` hits under the lessons topic-key `prefix`. The Engram
+ * client takes no filter or offset, so the search window starts at
+ * `max(limit * 5, 50)` and doubles until enough hits match, Engram returns
+ * fewer hits than asked (exhausted), or the window reaches
+ * {@link MAX_SEARCH_FETCH}.
+ */
+async function searchLessons(
+  client: EngramClient,
+  query: string,
+  limit: number,
+  prefix: string,
+): Promise<SearchHit[]> {
+  let window = Math.min(
+    Math.max(limit * SEARCH_OVERFETCH_FACTOR, MIN_SEARCH_FETCH),
+    MAX_SEARCH_FETCH,
+  );
+  for (;;) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each wider window depends on the previous result
+    const hits = await client.search(query, window);
+    const matching = hits.filter((hit) => hit.topicKey?.startsWith(prefix) === true);
+    const exhausted = hits.length < window || window >= MAX_SEARCH_FETCH;
+    if (matching.length >= limit || exhausted) return matching.slice(0, limit);
+    window = Math.min(window * 2, MAX_SEARCH_FETCH);
+  }
+}
+
 async function runSearch(
   client: EngramClient,
   query: string,
   limit: number,
   prefix: string,
 ): Promise<MemoryResult[]> {
-  const hits = await client.search(
-    query,
-    Math.max(limit * SEARCH_OVERFETCH_FACTOR, MIN_SEARCH_FETCH),
-  );
-  const matching = hits.filter((hit) => hit.topicKey?.startsWith(prefix) === true).slice(0, limit);
+  const matching = await searchLessons(client, query, limit, prefix);
   return Promise.all(
     matching.map((hit): Promise<MemoryResult> =>
       client.get(hit.id).then((note) => ({
