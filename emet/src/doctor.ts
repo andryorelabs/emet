@@ -7,6 +7,12 @@ import path from "node:path";
 import { type AgentHost, claudeHost } from "./agenthost";
 import { embeddedTree, type TreeSource } from "./assets";
 import {
+  codexModelsCachePaths,
+  listedCodexModels,
+  resolveCodexModel,
+  type CodexRole,
+} from "./codex-models";
+import {
   loadForgeConfig,
   type ForgeConfig,
   type LandingMode,
@@ -1433,6 +1439,46 @@ async function readUserSettings(settingsFile: string): Promise<unknown> {
   }
 }
 
+const CODEX_ROLES: readonly CodexRole[] = [
+  "worker",
+  "workerOverride",
+  "reviewerMedium",
+  "reviewerHigh",
+  "triage",
+  "session",
+];
+
+/**
+ * One warning per Codex role that resolves to no model against the models
+ * cache; empty when no cache exists anywhere (nothing to check against).
+ */
+export function findCodexRoleWarnings(
+  config: ForgeConfig,
+  cachePaths: string | readonly string[] = codexModelsCachePaths(),
+): string[] {
+  const listed = listedCodexModels(cachePaths);
+  if (listed === undefined) return [];
+  return CODEX_ROLES.flatMap((role) => {
+    const resolved = resolveCodexModel(role, config, cachePaths);
+    if (resolved.model !== undefined) return [];
+    return [
+      `Codex role ${role} resolves to no model (${resolved.substituted?.reason ?? "unusable"}); the models cache lists: ${
+        listed.length > 0 ? listed.join(", ") : "(none)"
+      }. Add a listed slug to the codex.models fallbacks in emet.config.json.`,
+    ];
+  });
+}
+
+/** The config of the first target that has a valid one, or `undefined`. */
+async function firstValidConfig(targets: readonly string[]): Promise<ForgeConfig | undefined> {
+  for (const target of targets) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: later iterations depend on earlier ones or on output order
+    const loaded = await loadForgeConfig(path.resolve(target));
+    if (loaded.status === "ok") return loaded.config;
+  }
+  return undefined;
+}
+
 /** False only when at least one target has a valid config and none of those need `gh`. */
 async function anyRepoRequiresGh(targets: readonly string[]): Promise<boolean> {
   const loaded = await Promise.all(targets.map((target) => loadForgeConfig(path.resolve(target))));
@@ -1504,6 +1550,15 @@ async function main(targets: readonly string[]): Promise<void> {
   if (codexHookTrustWarnings.length > 0) {
     console.log(
       `\nCodex hooks:\n${codexHookTrustWarnings.map((line) => `  - warning: ${line}`).join("\n")}`,
+    );
+  }
+
+  const codexRoleConfig = host.name === "codex" ? await firstValidConfig(paths) : undefined;
+  const codexRoleWarnings =
+    codexRoleConfig === undefined ? [] : findCodexRoleWarnings(codexRoleConfig);
+  if (codexRoleWarnings.length > 0) {
+    console.log(
+      `\nCodex models:\n${codexRoleWarnings.map((line) => `  - warning: ${line}`).join("\n")}`,
     );
   }
 

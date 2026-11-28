@@ -63,6 +63,7 @@ export const BROWSER_AXIS_PROMPT = [
   "difference from the reference as a finding or a documented deviation.",
 ].join("\n");
 
+const CLAIM_MAX_LENGTH = 1024;
 const SEVERITY_VALUES = ["blocker", "critical", "major", "minor", "nit"];
 const VERDICT_VALUES = ["met", "partial", "unmet"];
 const KIND_VALUES = ["intent_gap", "bad_plan", "patch", "defer"];
@@ -108,7 +109,7 @@ export function findingsSchema(): Record<string, unknown> {
             line: { type: "integer" },
             severity: { type: "string", enum: SEVERITY_VALUES },
             kind: { type: "string", enum: KIND_VALUES },
-            claim: { type: "string" },
+            claim: { type: "string", maxLength: CLAIM_MAX_LENGTH },
             s: { type: ["string", "null"] },
             userOption: { type: ["string", "null"] },
           },
@@ -212,8 +213,8 @@ export function extractCoverage(message: string): CoverageVerdict[] {
 /**
  * Model and effort arguments for the tier. A substitution is logged to
  * stderr. When a models cache exists but no slug resolves for the role, it
- * throws naming the role and the listed slugs; the model flag is omitted only
- * when no cache exists anywhere and nothing is configured.
+ * warns on stderr naming the role and the listed slugs and omits the model
+ * flag so Codex picks its own default; it never throws.
  */
 export function modelArguments(
   tier: Exclude<Tier, "passive">,
@@ -225,10 +226,12 @@ export function modelArguments(
   if (resolved.model === undefined) {
     const listed = listedCodexModels(cachePaths);
     if (listed !== undefined) {
-      throw new ForgeConfigError(
-        `no Codex model resolves for role ${role} (${resolved.substituted?.from ?? "?"}: ${
-          resolved.substituted?.reason ?? "unusable"
-        }); the models cache lists: ${listed.length > 0 ? listed.join(", ") : "(none)"}`,
+      console.error(
+        `${BINARY} review-run: warning: no Codex model resolves for role ${role} (${
+          resolved.substituted?.from ?? "?"
+        }: ${resolved.substituted?.reason ?? "unusable"}); omitting -m; the models cache lists: ${
+          listed.length > 0 ? listed.join(", ") : "(none)"
+        }`,
       );
     }
   } else if (resolved.substituted !== undefined) {
@@ -270,16 +273,17 @@ async function reviewWithCodex(args: ReviewRunArgs, deps: ReviewRunDeps): Promis
   if (args.tier === "passive") return 0;
   const repoRoot = deps.repoRoot ?? (await resolveRepoRoot()) ?? process.cwd();
   const { config } = await loadForgeConfigWithDefaults(repoRoot);
+  const plannedHome = path.join(repoRoot, ".emet", "runs", args.run, "codex-home");
+  const models = modelArguments(
+    args.tier,
+    config,
+    deps.modelsCachePath ?? codexModelsCachePaths(plannedHome, deps.sourceHome),
+  );
   const { codexHome } = buildRunHome({
     run: args.run,
     repoRoot,
     ...(deps.sourceHome === undefined ? {} : { sourceHome: deps.sourceHome }),
   });
-  const models = modelArguments(
-    args.tier,
-    config,
-    deps.modelsCachePath ?? codexModelsCachePaths(codexHome, deps.sourceHome),
-  );
   const runDir = path.dirname(codexHome);
   const schemaPath = path.join(runDir, `review-schema-${args.ticket}.json`);
   const jsonlPath = path.join(runDir, `review-${args.ticket}.jsonl`);
@@ -337,7 +341,9 @@ export async function run(argv: string[], deps: ReviewRunDeps = {}): Promise<num
   try {
     return await reviewWithCodex(args, deps);
   } catch (error) {
-    console.error(`${BINARY} review-run: ${errorMessage(error)}`);
+    const message = errorMessage(error);
+    console.error(`${BINARY} review-run: ${message}`);
+    console.log(JSON.stringify({ error: message }));
     return 1;
   }
 }
