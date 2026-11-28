@@ -138,11 +138,12 @@ describe("loadForgeConfig", () => {
         reviewer: {
           medium: { model: "sonnet", effort: "low" },
           high: { model: "opus", effort: "max" },
+          recheck: { model: "haiku", effort: "low" },
         },
         triage: "sonnet",
         escalation: { sonnet: "opus", haiku: "sonnet" },
       },
-      review: { highRiskPaths: ["billing"], dual: "auto" },
+      review: { highRiskPaths: ["billing"], dual: "auto", contextLines: 5, maxPackageBytes: 1000 },
       budgets: {
         workerAttempts: 3,
         reviewRounds: 4,
@@ -716,7 +717,7 @@ describe("models and review sections", () => {
     expect(config.models.reviewer.high).toEqual({ model: "opus", effort: "medium" });
     expect(config.models.triage).toBe("haiku");
     expect(config.review.highRiskPaths).toEqual([]);
-    expect(config.review.dual).toBe("auto");
+    expect(config.review.dual).toBe("off");
     expect(config.memory).toBeUndefined();
     expect(resolveMemoryEnabled(config)).toBe("auto");
   });
@@ -758,6 +759,37 @@ describe("models and review sections", () => {
     const result = await loadForgeConfig(repoRoot);
     expect(result.status).toBe("malformed");
     expect(reasonOf(result)).toMatch(pattern);
+  });
+
+  test("review defaults: dual off, 3 context lines, 200 KiB package cap", async () => {
+    await writeConfig({});
+    const config = configOf(await loadForgeConfig(repoRoot));
+    expect(config.review.dual).toBe("off");
+    expect(config.review.contextLines).toBe(3);
+    expect(config.review.maxPackageBytes).toBe(204_800);
+    expect(config.handoff.autoChain).toBe(true);
+    expect(config.models.reviewer.recheck).toEqual({ model: "sonnet", effort: "medium" });
+  });
+
+  test("review.contextLines and review.maxPackageBytes are read and validated", async () => {
+    await writeConfig({ review: { contextLines: 0, maxPackageBytes: 1024 } });
+    const config = configOf(await loadForgeConfig(repoRoot));
+    expect(config.review.contextLines).toBe(0);
+    expect(config.review.maxPackageBytes).toBe(1024);
+    await writeConfig({ review: { contextLines: -1 } });
+    expect(reasonOf(await loadForgeConfig(repoRoot))).toMatch(/"review.contextLines"/);
+    await writeConfig({ review: { maxPackageBytes: 0 } });
+    expect(reasonOf(await loadForgeConfig(repoRoot))).toMatch(/"review.maxPackageBytes"/);
+  });
+
+  test("models.reviewer.recheck is read and validated", async () => {
+    await writeConfig({ models: { reviewer: { recheck: { effort: "high" } } } });
+    expect(configOf(await loadForgeConfig(repoRoot)).models.reviewer.recheck).toEqual({
+      model: "sonnet",
+      effort: "high",
+    });
+    await writeConfig({ models: { reviewer: { recheck: 3 } } });
+    expect(reasonOf(await loadForgeConfig(repoRoot))).toMatch(/"models.reviewer.recheck"/);
   });
 
   test("review.dual is read", async () => {
@@ -860,7 +892,19 @@ describe("agentHost and codex section", () => {
     expect(codex).toEqual(DEFAULT_CODEX_CONFIG);
     expect(codex.minVersion).toBe("0.167.0");
     expect(codex.sandbox).toBe("danger-full-access");
-    expect(codex.models.worker.model).toBe("gpt-6.1-sol");
+    expect(codex.models.worker.model).toBe("gpt-5.6-terra");
+    for (const choice of [
+      codex.models.worker,
+      codex.models.workerOverride,
+      codex.models.reviewer.medium,
+      codex.models.reviewer.high,
+      codex.models.triage,
+      codex.models.session,
+    ]) {
+      const lastFallback = choice.fallback.at(-1);
+      expect(lastFallback).toBeDefined();
+      expect(["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-luna"]).toContain(lastFallback ?? "");
+    }
     expect(codex.models.session.planEffort).toBe("high");
     await writeConfig({ codex: {} });
     expect(configOf(await loadForgeConfig(repoRoot)).codex).toEqual(DEFAULT_CODEX_CONFIG);

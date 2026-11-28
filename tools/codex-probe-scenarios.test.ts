@@ -139,7 +139,7 @@ if (startsWith(prompt, "Do both steps")) {
   thread("session-thread");
   if (switches.has("session-limit")) limit();
   if (!switches.has("session-idle")) {
-    const stream = nodePath.join(cwd, ".emet", "runs", "session-run", "codex");
+    const stream = nodePath.join(cwd, ".git", ".emet", "runs", "session-run", "codex");
     fs.mkdirSync(stream, { recursive: true });
     fs.writeFileSync(nodePath.join(stream, "probe-flow-02.jsonl"), JSON.stringify({ type: "turn.completed" }) + "\n");
     commitFile("b.txt", "b\n", "feat: add b");

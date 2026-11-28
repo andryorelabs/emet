@@ -2,7 +2,7 @@
 title: Modelle und Aufwand
 description: Wie emet für jede Rolle ein Modell und einen Denkaufwand wählt und welche Konfigurationsschlüssel sie ändern.
 seoTitle: Modelle und Aufwand in emet
-sourceHash: 0807a288317cba93
+sourceHash: 9f3c52c50923fc8e
 ---
 
 `/emet` wählt für jede Rolle automatisch ein Modell und einen Denkaufwand; mitten im Lauf muss nichts von Hand umgestellt werden. Die ersten Abschnitte beschreiben den Claude-Code-Host; der [Codex-Host](#codex-host) hat eigene Standardwerte. Jeder Claude-Code-Schlüssel steht in der [Konfigurationsreferenz](../reference/configuration.md#models).
@@ -64,14 +64,14 @@ Das sind die `models`-Schlüssel von Claude Code. Jeder Schlüssel ist optional,
 
 Mit `agentHost` auf `"codex"` ist jeder Worker und Reviewer ein eigener `codex exec`-Prozess, bei dem `-m` und `model_reasoning_effort` je Rolle gesetzt werden. Die Standardwerte des Abschnitts [`codex`](../reference/configuration.md) sind:
 
-| Rolle                           | Modell        | Aufwand                               | Ausweichmodelle               |
-| ------------------------------- | ------------- | ------------------------------------- | ----------------------------- |
-| Sitzung (`$emet:run`)           | `gpt-6.1-sol` | `medium` (`high` während der Planung) | keine                         |
-| Worker                          | `gpt-6.1-sol` | `medium`                              | `gpt-6.1-terra`, `gpt-6-luna` |
-| Worker mit einer `Model:`-Zeile | `gpt-6.1-sol` | `xhigh`                               | `gpt-6-astra`                 |
-| Reviewer, Stufe `medium`        | `gpt-6.1-sol` | `high`                                | keine                         |
-| Reviewer, Stufe `high`          | `gpt-6-astra` | `high`                                | `gpt-6.1-sol`                 |
-| Triage                          | `gpt-6-luna`  | `medium`                              | `gpt-6.1-terra`               |
+| Rolle                           | Modell          | Aufwand                               | Ausweichmodelle              |
+| ------------------------------- | --------------- | ------------------------------------- | ---------------------------- |
+| Sitzung (`$emet:run`)           | `gpt-5.6-terra` | `medium` (`high` während der Planung) | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker                          | `gpt-5.6-terra` | `medium`                              | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker mit einer `Model:`-Zeile | `gpt-5.6-terra` | `xhigh`                               | `gpt-5.6-luna`, `gpt-6-luna` |
+| Reviewer, Stufe `medium`        | `gpt-5.6-terra` | `high`                                | `gpt-5.6-luna`, `gpt-6-luna` |
+| Reviewer, Stufe `high`          | `gpt-5.6-terra` | `high`                                | `gpt-5.6-luna`, `gpt-6-luna` |
+| Triage                          | `gpt-6-luna`    | `medium`                              | `gpt-5.6-luna`               |
 
 `emet dispatch` und `emet review-run` lösen jeden Slug gegen `models_cache.json` auf, gelesen aus dem Overlay-Home des Laufs und sonst aus deinem echten Codex-Home (nur lesend). Sie behalten einen Slug, der dort gelistet ist und den Aufwand unterstützt, folgen sonst dem Upgrade des Modells, dann den Ausweichmodellen, lassen dann `-m` weg und protokollieren jede Ersetzung; löst sich nichts auf, schlägt `emet review-run` vor dem Modellaufruf fehl und nennt die Rolle und die gelisteten Slugs. Die `config.toml` des Overlays, die der Lauf erzeugt, trägt außerdem das aufgelöste `model` und `model_reasoning_effort`. Der Aufwand `ultra` wird nie gesendet. Die Stufe `passive` startet keinen Reviewer.
 

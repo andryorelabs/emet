@@ -9,6 +9,7 @@ import {
   formatMetricsSummary,
   parseTranscriptMetrics,
   run,
+  specRunIdsFor,
   type TicketMetrics,
 } from "./metrics";
 import { present } from "./present";
@@ -128,6 +129,13 @@ describe("claude 5 pricing", () => {
     expect(costUsd("claude-sonnet-5-5", million)).toBeCloseTo(2 + 10 + 0.2 + 2.5);
     expect(costUsd("claude-haiku-5-5", million)).toBeCloseTo(0.1 + 0.5 + 0.01 + 0.125);
     expect(costUsd("claude-opus-5", million)).toBeCloseTo(5 + 25 + 0.5 + 6.25);
+  });
+});
+
+describe("specRunIdsFor", () => {
+  test("maps a wave run id to its spec run", () => {
+    expect(specRunIdsFor("emet1055w1162612")).toEqual(["emet1055w1162612", "spec1055"]);
+    expect(specRunIdsFor("spec1055")).toEqual(["spec1055"]);
   });
 });
 

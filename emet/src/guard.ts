@@ -76,6 +76,12 @@ function optionalString(
   return typeof value === "string" ? { [key]: value } : {};
 }
 
+function hasBackgroundTasks(value: Record<string, unknown>): boolean {
+  const tasks = value.background_tasks;
+  if (Array.isArray(tasks)) return tasks.length > 0;
+  return typeof tasks === "number" ? tasks > 0 : value.background_tasks_running === true;
+}
+
 function toStopHookInput(value: unknown): StopHookInput {
   if (!isObject(value)) return {};
   return {
@@ -83,6 +89,8 @@ function toStopHookInput(value: unknown): StopHookInput {
     ...optionalString(value, "session_id"),
     ...optionalString(value, "cwd"),
     ...optionalString(value, "agent_transcript_path"),
+    ...optionalString(value, "last_assistant_message"),
+    ...(hasBackgroundTasks(value) ? { background_tasks_running: true } : {}),
     ...(typeof value.stop_hook_active === "boolean"
       ? { stop_hook_active: value.stop_hook_active }
       : {}),
@@ -282,6 +290,8 @@ export interface StopHookInput {
   readonly cwd?: string;
   readonly stop_hook_active?: boolean;
   readonly agent_transcript_path?: string;
+  readonly last_assistant_message?: string;
+  readonly background_tasks_running?: boolean;
 }
 
 export type StopVerdict =
@@ -343,6 +353,14 @@ export function readHandoffNotes(cwd: string): string[] {
   });
 }
 
+const TRAILING_QUESTION = /\?[\s"'`)\]*_>]*$/;
+
+/** Whether the session is legitimately waiting: background tasks run, or the last message asks the user. */
+function isWaitingOnSomething(input: StopHookInput): boolean {
+  if (input.background_tasks_running === true) return true;
+  return TRAILING_QUESTION.test(input.last_assistant_message?.trimEnd() ?? "");
+}
+
 function stopBlock(reason: string): StopVerdict {
   return { decision: "block", reason };
 }
@@ -361,6 +379,8 @@ const DEFAULT_SUBAGENT_STOP_DEPENDENCIES: SubagentStopDependencies = {
  * Blocks a worktree worker's first stop when it has no new commit or its
  * handoff note carries no `state:` line. `stop_hook_active` means the harness
  * is already continuing because of a previous block, so that stop is allowed.
+ * A closing question or running background tasks never excuse a worker: that
+ * allowance belongs to the main-session Stop hook only.
  */
 export async function checkSubagentStop(
   input: StopHookInput,
@@ -410,6 +430,7 @@ export async function checkSessionStop(
   dependencies: SessionStopDependencies = DEFAULT_SESSION_STOP_DEPENDENCIES,
 ): Promise<StopVerdict> {
   if (input.stop_hook_active === true) return STOP_ALLOW;
+  if (isWaitingOnSomething(input)) return STOP_ALLOW;
   if (!isValidSessionId(input.session_id)) return STOP_ALLOW;
   if (dependencies.markerExists(input.session_id)) return STOP_ALLOW;
 

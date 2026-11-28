@@ -288,18 +288,19 @@ export async function run(
       return;
     }
     const deltaDirectory = resolveSpecDeltasDir(commonDirectory, root, specId);
-    if (!existsSync(deltaDirectory)) {
-      console.error(`emet spec-merge: no deltas at ${deltaDirectory}`);
-      process.exitCode = 2;
+    const deltaFiles = existsSync(deltaDirectory)
+      ? readdirSync(deltaDirectory)
+          .filter((file) => file.endsWith(".md"))
+          .toSorted()
+      : [];
+    if (deltaFiles.length === 0) {
+      console.log(`nothing to merge: no deltas at ${deltaDirectory}`);
       return;
     }
-    const deltas = readdirSync(deltaDirectory)
-      .filter((file) => file.endsWith(".md"))
-      .toSorted()
-      .map((file) => ({
-        area: file.slice(0, -".md".length),
-        delta: readFileSync(path.join(deltaDirectory, file), "utf8"),
-      }));
+    const deltas = deltaFiles.map((file) => ({
+      area: file.slice(0, -".md".length),
+      delta: readFileSync(path.join(deltaDirectory, file), "utf8"),
+    }));
     const result = mergeSpecDeltas(path.join(root, config.specs.dir), deltas);
     if (!result.ok) {
       for (const conflict of result.conflicts) console.error(`conflict: ${conflict}`);

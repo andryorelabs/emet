@@ -2,7 +2,7 @@
 title: 設定リファレンス
 description: emet.config.json のすべてのキーについて、既定値と意味を説明します。
 seoTitle: emet の設定リファレンス
-sourceHash: d10a9e6169f1f7ea
+sourceHash: 88b4b132942fa39e
 ---
 
 `emet.config.json` のすべてのキーを、既定値と意味とともに示します。信頼できる情報源は [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json) です。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。[README](../../README.md) に戻る。
@@ -35,7 +35,7 @@ sourceHash: d10a9e6169f1f7ea
 ```json
 {
   "handoff": {
-    "autoChain": false,
+    "autoChain": true,
     "launcher": "auto",
     "permissionMode": "bypassPermissions"
   }
@@ -44,7 +44,7 @@ sourceHash: d10a9e6169f1f7ea
 
 - `maxLines`（既定は `60`）: `.emet/handoff-<ticket>.md` ノートが `emet handoff --check` で不合格になるまでに持てる最大行数です。
 - `maxChars`（既定は `8000`、約 2k トークン）: ハンドオフノートが持てる最大文字数です。
-- `autoChain`（既定は `false`）: クリーンでマージ済みのウェーブの後にまだウェーブが残っている場合、`/emet:run --dispatch <spec-id>`（Codex では `$emet:run --dispatch <spec-id>`）を表示する代わりに、次のウェーブを起動します。Claude Code では `claude --bg` で起動し、Codex ホストでは切り離された `codex exec` で起動します。後者には `codex.minVersion` 以上の `codex` が必要です。以下の要件は Claude Code のものです。`claude agents` または `claude attach emet-<spec-id>-w<n>` で確認できます。要件:
+- `autoChain`（既定は `true`）: クリーンでマージ済みのウェーブの後にまだウェーブが残っている場合、`/emet:run --dispatch <spec-id>`（Codex では `$emet:run --dispatch <spec-id>`）を表示する代わりに、次のウェーブを起動します。Claude Code では `claude --bg` で起動し、Codex ホストでは切り離された `codex exec` で起動します。後者には `codex.minVersion` 以上の `codex` が必要です。以下の要件は Claude Code のものです。`claude agents` または `claude attach emet-<spec-id>-w<n>` で確認できます。要件:
   1. `claude` が PATH にあり、`--bg` に対応していること。
   2. 信頼されたワークスペースであること。`--bg` は非対話で実行されるため、信頼ダイアログは表示されません。リポジトリで一度 `claude` を対話的に開き、承認してください。
   3. 対話セッションでバイパスの警告を一度承認していること（`skipDangerousModePermissionPrompt`）。次のウェーブは、起動元のセッションのモードではなく、`handoff.permissionMode` で動作するためです。
@@ -186,6 +186,7 @@ Claude Code ホストにおけるロールごとのモデルとエフォート�
 
 - `worker.model`（既定は `sonnet`）、`worker.effort`（既定は `medium`）: ワーカーです。チケットの `Model:` 行は、そのワーカーに限って `worker` を上書きします。
 - `reviewer.medium` と `reviewer.high`（既定はそれぞれ `opus`、`medium`）: `emet assess` が返すリスクティアごとのレビュアーです。リスクの高いウェーブをより厳しく精査したい場合は、`reviewer.high.effort` を（たとえば `high` に）引き上げてください。
+- `reviewer.recheck`（既定は `sonnet`、`medium`）: 修正ラウンドの後に指摘を再確認するモデルです。
 - `triage`（既定は `haiku`）: CI ログのトリアージと passive ティアのレビューに使う低コストのモデルです。失敗したチェックはこのモデルのエージェントに渡され、`file:line` ポインターを添えて、最大でおよそ 2k トークンを返します。
 - `escalation`（既定は `{ "sonnet": "opus" }`）: チケットが修正回数の上限に達したときに使う、モデル名ごとの次のモデルティアです。
 
@@ -206,11 +207,13 @@ Claude Code ホストにおけるロールごとのモデルとエフォート�
 ## review
 
 ```json
-{ "review": { "highRiskPaths": [], "dual": "auto" } }
+{ "review": { "highRiskPaths": [], "dual": "off", "contextLines": 3, "maxPackageBytes": 204800 } }
 ```
 
 - `highRiskPaths`（既定は `[]`）: 組み込みのセット（認証、セキュリティ、決済、Webhook、CI、インストーラー、ロックファイル、マイグレーション、生の SQL やパイプでシェルに渡す処理などの危険なシンク）に加えて、`emet assess` で `high` のレビューティアを強制する、大文字小文字を区別しない追加のパス部分文字列です。
-- `dual`（`"auto"` または `"off"`、既定は `"auto"`。`emet init` は書き込みません）: Dual review を制御します。`auto` では、Claude Code ホストで `codex` バイナリが PATH にある `high` のウェーブは、同じパッケージに対して Claude レビュアーと `emet review-run` の 2 つのレビュアーを並列で実行します。コーディネーターは `emet review --merge` で両者の指摘をマージし、単独のレビュアーだけが出した指摘をそれぞれトリアージし（残すか、`emet review --rule` で破棄します）、記録するのは Claude レビュアーの Coverage の判定だけです。`off` は常に 1 つのレビュアーで実行します。`emet assess` はこの判断を `dualReview: { run, reason }` として出力します。
+- `contextLines`（既定は `3`）: レビューパッケージの diff コンテキスト行数（`-U<n>`）です。
+- `maxPackageBytes`（既定は `204800`）: レビューパッケージの最大バイト数です。これを超えると `emet review-package` は `oversized` で失敗します。
+- `dual`（`"auto"` または `"off"`、既定は `"off"`。`emet init` は書き込みません）: Dual review を制御します。`auto` では、Claude Code ホストで `codex` バイナリが PATH にある `high` のウェーブは、同じパッケージに対して Claude レビュアーと `emet review-run` の 2 つのレビュアーを並列で実行します。コーディネーターは `emet review --merge` で両者の指摘をマージし、単独のレビュアーだけが出した指摘をそれぞれトリアージし（残すか、`emet review --rule` で破棄します）、記録するのは Claude レビュアーの Coverage の判定だけです。`off` は常に 1 つのレビュアーで実行します。`emet assess` はこの判断を `dualReview: { run, reason }` として出力します。`review.dual` の設定がなければレビュアーは 1 つだけ動き、`emet assess` は理由「review.dual is off」とともに `dualReview.run: false` を表示します。`auto` には加えて `~/.codex/auth.json` と解決できる `high` レビュアーモデルが必要で、`auto` を設定しない限りホストが混在することはありません。
 
 ## memory
 

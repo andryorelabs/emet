@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -8,10 +8,29 @@ import {
   classifyDiff,
   parseDiffInput,
   parseRiskLine,
+  detectAssessEnvironment,
+  type AssessEnvironment,
   type DiffInput,
 } from "./assess";
 import { DEFAULT_FORGE_CONFIG, type ForgeConfig } from "./config";
 import { isObject } from "./narrow";
+
+const NO_CODEX: AssessEnvironment = {
+  agentBrowserOnPath: false,
+  codexOnPath: false,
+  codexAuthPresent: false,
+  codexModelsCachePaths: [],
+};
+
+let dualDirectory: string;
+
+beforeEach(() => {
+  dualDirectory = mkdtempSync(path.join(os.tmpdir(), "assess-dual-test-"));
+});
+
+afterEach(() => {
+  rmSync(dualDirectory, { recursive: true, force: true });
+});
 
 function diffOf(paths: string[], added: string[] = []): DiffInput {
   return { paths, addedLines: added.map((line) => ({ path: paths[0] ?? "", line })) };
@@ -256,7 +275,7 @@ const browserConfig = (paths?: string[]): ForgeConfig => ({
 });
 
 describe("classifyDiff browserVerify", () => {
-  const onPath = { agentBrowserOnPath: true, codexOnPath: false };
+  const onPath = { ...NO_CODEX, agentBrowserOnPath: true };
 
   test("runs when a changed path matches the configured globs", () => {
     const result = classifyDiff(
@@ -284,10 +303,7 @@ describe("classifyDiff browserVerify", () => {
   });
 
   test("does not run when the binary is not on PATH", () => {
-    const { browserVerify } = classifyDiff(diffOf(["src/a.ts"]), browserConfig(), {
-      agentBrowserOnPath: false,
-      codexOnPath: false,
-    });
+    const { browserVerify } = classifyDiff(diffOf(["src/a.ts"]), browserConfig(), NO_CODEX);
     expect(browserVerify.run).toBe(false);
     expect(browserVerify.reason).toContain("agent-browser");
   });
@@ -322,22 +338,36 @@ describe("classifyDiff browserVerify", () => {
 });
 
 describe("classifyDiff dualReview", () => {
-  const withCodex = { agentBrowserOnPath: false, codexOnPath: true };
+  const withCodex: AssessEnvironment = {
+    agentBrowserOnPath: false,
+    codexOnPath: true,
+    codexAuthPresent: true,
+    codexModelsCachePaths: [],
+  };
   const highDiff = diffOf([".github/workflows/ci.yml"]);
+  const dualAuto: ForgeConfig = {
+    ...DEFAULT_FORGE_CONFIG,
+    review: { ...DEFAULT_FORGE_CONFIG.review, dual: "auto" },
+  };
 
-  test("runs for a high tier on the claude host with codex on PATH", () => {
+  test("is off by default even with codex installed and signed in", () => {
     const { dualReview } = classifyDiff(highDiff, DEFAULT_FORGE_CONFIG, withCodex);
+    expect(dualReview).toEqual({ run: false, reason: "review.dual is off" });
+  });
+
+  test("runs for a high tier on the claude host with review.dual auto and codex ready", () => {
+    const { dualReview } = classifyDiff(highDiff, dualAuto, withCodex);
     expect(dualReview.run).toBe(true);
   });
 
   test("names the tier when it is not high", () => {
-    const { dualReview } = classifyDiff(diffOf(["src/a.ts"]), DEFAULT_FORGE_CONFIG, withCodex);
+    const { dualReview } = classifyDiff(diffOf(["src/a.ts"]), dualAuto, withCodex);
     expect(dualReview.run).toBe(false);
     expect(dualReview.reason).toContain("tier");
   });
 
   test("names agentHost when the host is codex", () => {
-    const config: ForgeConfig = { ...DEFAULT_FORGE_CONFIG, agentHost: "codex" };
+    const config: ForgeConfig = { ...dualAuto, agentHost: "codex" };
     const { dualReview } = classifyDiff(highDiff, config, withCodex);
     expect(dualReview.run).toBe(false);
     expect(dualReview.reason).toContain("agentHost");
@@ -353,23 +383,71 @@ describe("classifyDiff dualReview", () => {
     expect(dualReview.reason).toContain("review.dual");
   });
 
-  test("names codex when the binary is missing, and by default", () => {
-    const missing = { agentBrowserOnPath: false, codexOnPath: false };
-    expect(classifyDiff(highDiff, DEFAULT_FORGE_CONFIG, missing).dualReview.reason).toContain(
-      "codex",
-    );
-    const byDefault = classifyDiff(highDiff, DEFAULT_FORGE_CONFIG).dualReview;
+  test("names codex when the binary is missing, and when no environment is given", () => {
+    const missing = { ...withCodex, codexOnPath: false };
+    expect(classifyDiff(highDiff, dualAuto, missing).dualReview.reason).toContain("codex");
+    const byDefault = classifyDiff(highDiff, dualAuto).dualReview;
     expect(byDefault.run).toBe(false);
+  });
+
+  test("names auth.json when Codex is not signed in", () => {
+    const signedOut = { ...withCodex, codexAuthPresent: false };
+    const { dualReview } = classifyDiff(highDiff, dualAuto, signedOut);
+    expect(dualReview.run).toBe(false);
+    expect(dualReview.reason).toContain("auth.json");
+  });
+
+  test("names the reviewerHigh model when the models cache resolves nothing", () => {
+    const cachePath = path.join(dualDirectory, "models_cache.json");
+    writeFileSync(
+      cachePath,
+      JSON.stringify({
+        models: [{ slug: "unrelated", visibility: "list", supported_reasoning_levels: ["high"] }],
+      }),
+    );
+    const { dualReview } = classifyDiff(highDiff, dualAuto, {
+      ...withCodex,
+      codexModelsCachePaths: [cachePath],
+    });
+    expect(dualReview.run).toBe(false);
+    expect(dualReview.reason).toContain("reviewerHigh");
+  });
+
+  test("runs when the models cache resolves the reviewerHigh model", () => {
+    const cachePath = path.join(dualDirectory, "models_cache.json");
+    writeFileSync(
+      cachePath,
+      JSON.stringify({
+        models: [{ slug: "gpt-6-luna", visibility: "list", supported_reasoning_levels: ["high"] }],
+      }),
+    );
+    const { dualReview } = classifyDiff(highDiff, dualAuto, {
+      ...withCodex,
+      codexModelsCachePaths: [cachePath],
+    });
+    expect(dualReview.run).toBe(true);
   });
 
   test("a risk line that raises medium to high re-evaluates dualReview", () => {
     const input = diffOf(["src/a.ts"]);
-    const medium = classifyDiff(input, DEFAULT_FORGE_CONFIG, withCodex);
-    const raised = applyRiskLine(medium, "Risk: item 1 (x)", DEFAULT_FORGE_CONFIG, {
+    const medium = classifyDiff(input, dualAuto, withCodex);
+    const raised = applyRiskLine(medium, "Risk: item 1 (x)", dualAuto, {
       input,
       environment: withCodex,
     });
     expect(raised.tier).toBe("high");
     expect(raised.dualReview.run).toBe(true);
+  });
+});
+
+describe("detectAssessEnvironment", () => {
+  test("reads auth.json and the models cache from the given Codex home", async () => {
+    const signedOut = await detectAssessEnvironment(dualDirectory);
+    expect(signedOut.codexAuthPresent).toBe(false);
+    expect(signedOut.codexModelsCachePaths).toEqual([
+      path.join(dualDirectory, "models_cache.json"),
+    ]);
+    writeFileSync(path.join(dualDirectory, "auth.json"), "{}");
+    expect((await detectAssessEnvironment(dualDirectory)).codexAuthPresent).toBe(true);
   });
 });

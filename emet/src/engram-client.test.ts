@@ -183,7 +183,13 @@ describe("openEngramClient", () => {
     const call = fake.requests.find((request) => request.method === "tools/call");
     expect(call?.params).toEqual({
       name: "mem_save",
-      arguments: { title: "t", content: "c", type: "learning", topic_key: "k" },
+      arguments: {
+        title: "t",
+        content: "c",
+        type: "learning",
+        topic_key: "k",
+        capture_prompt: false,
+      },
     });
     client.close();
   });

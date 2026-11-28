@@ -38,21 +38,33 @@ const DEFAULT_AGENT_HOST: AgentHostName = "claude";
 export const DEFAULT_CODEX_CONFIG: CodexConfig = {
   models: {
     worker: {
-      model: "gpt-6.1-sol",
+      model: "gpt-5.6-terra",
       effort: "medium",
-      fallback: ["gpt-6.1-terra", "gpt-6-luna"],
+      fallback: ["gpt-5.6-luna", "gpt-6-luna"],
     },
-    workerOverride: { model: "gpt-6.1-sol", effort: "xhigh", fallback: ["gpt-6-astra"] },
+    workerOverride: {
+      model: "gpt-5.6-terra",
+      effort: "xhigh",
+      fallback: ["gpt-5.6-luna", "gpt-6-luna"],
+    },
     reviewer: {
-      medium: { model: "gpt-6.1-sol", effort: "high", fallback: ["gpt-6.1-terra", "gpt-6-luna"] },
-      high: { model: "gpt-6-astra", effort: "high", fallback: ["gpt-6.1-sol"] },
+      medium: {
+        model: "gpt-5.6-terra",
+        effort: "high",
+        fallback: ["gpt-5.6-luna", "gpt-6-luna"],
+      },
+      high: {
+        model: "gpt-5.6-terra",
+        effort: "high",
+        fallback: ["gpt-5.6-luna", "gpt-6-luna"],
+      },
     },
-    triage: { model: "gpt-6-luna", effort: "medium", fallback: ["gpt-6.1-terra"] },
+    triage: { model: "gpt-6-luna", effort: "medium", fallback: ["gpt-5.6-luna"] },
     session: {
-      model: "gpt-6.1-sol",
+      model: "gpt-5.6-terra",
       effort: "medium",
       planEffort: "high",
-      fallback: ["gpt-6.1-terra", "gpt-6-luna"],
+      fallback: ["gpt-5.6-luna", "gpt-6-luna"],
     },
   },
   minVersion: "0.167.0",
@@ -74,6 +86,14 @@ export function resolveCodexConfig(config: ForgeConfig): CodexConfig {
   return config.codex ?? DEFAULT_CODEX_CONFIG;
 }
 
+/** Default diff context lines in the review package. */
+const DEFAULT_REVIEW_CONTEXT_LINES = 3;
+
+/** Default cap on the review package size, in bytes. */
+const DEFAULT_REVIEW_MAX_PACKAGE_BYTES = 204_800;
+
+const DEFAULT_RECHECK_CHOICE: ModelChoice = { model: "sonnet", effort: "medium" };
+
 export const DEFAULT_FORGE_CONFIG: ForgeConfig = {
   version: 1,
   repo: { trunk: "main", remote: "origin" },
@@ -88,7 +108,7 @@ export const DEFAULT_FORGE_CONFIG: ForgeConfig = {
   handoff: {
     maxLines: 60,
     maxChars: 8000,
-    autoChain: false,
+    autoChain: true,
     launcher: "auto",
     permissionMode: "bypassPermissions",
     afterSpec: "none",
@@ -105,11 +125,17 @@ export const DEFAULT_FORGE_CONFIG: ForgeConfig = {
     reviewer: {
       medium: { model: "opus", effort: "medium" },
       high: { model: "opus", effort: "medium" },
+      recheck: DEFAULT_RECHECK_CHOICE,
     },
     triage: "haiku",
     escalation: { sonnet: "opus" },
   },
-  review: { highRiskPaths: [], dual: "auto" },
+  review: {
+    highRiskPaths: [],
+    dual: "off",
+    contextLines: DEFAULT_REVIEW_CONTEXT_LINES,
+    maxPackageBytes: DEFAULT_REVIEW_MAX_PACKAGE_BYTES,
+  },
   budgets: {
     workerAttempts: 2,
     reviewRounds: 2,
@@ -378,7 +404,12 @@ export interface ForgeConfig {
   readonly models: {
     readonly worker: ModelChoice;
     /** Reviewer model per risk tier `emet assess` can return. */
-    readonly reviewer: { readonly medium: ModelChoice; readonly high: ModelChoice };
+    readonly reviewer: {
+      readonly medium: ModelChoice;
+      readonly high: ModelChoice;
+      /** Model that re-checks findings after a fix round. */
+      readonly recheck?: ModelChoice;
+    };
     /** Cheap model used for triage and passive-tier review. */
     readonly triage: string;
     /** Next model tier per model name, used when a ticket hits its fix cap. */
@@ -392,8 +423,12 @@ export interface ForgeConfig {
     /** Extra path tokens (case-insensitive substrings) that force the `high`
      * tier in `emet assess`, on top of the built-in set. */
     readonly highRiskPaths: readonly string[];
-    /** `off` stops `emet assess` from asking for a second Codex reviewer on a high wave. */
+    /** `auto` lets `emet assess` ask for a second Codex reviewer on a high wave; `off` (the default) never does. */
     readonly dual: ReviewDualMode;
+    /** Lines of diff context in the review package (`-U<n>`). */
+    readonly contextLines?: number;
+    /** Largest review package, in bytes, before `emet review-package` fails as oversized. */
+    readonly maxPackageBytes?: number;
   };
   /** Absent means `auto`; read it through {@link resolveMemoryEnabled}. */
   readonly memory?: {
@@ -600,6 +635,10 @@ function mergeCodexSection(
       sandbox,
     },
   };
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
 function isPositiveInteger(value: unknown): value is number {
@@ -1024,6 +1063,12 @@ function validateAndMerge(
     "models.reviewer.high",
   );
   if (!reviewerHigh.ok) return reviewerHigh;
+  const reviewerRecheck = mergeModelChoice(
+    reviewerRecord.recheck,
+    DEFAULT_RECHECK_CHOICE,
+    "models.reviewer.recheck",
+  );
+  if (!reviewerRecheck.ok) return reviewerRecheck;
   const triage = modelsRecord.triage ?? defaultModels.triage;
   if (!isNonEmptyString(triage)) {
     return { ok: false, reason: '"models.triage" must be a non-empty string' };
@@ -1066,7 +1111,15 @@ function validateAndMerge(
     }
   }
 
-  const dual = reviewSection.dual ?? "auto";
+  const contextLines = reviewSection.contextLines ?? DEFAULT_REVIEW_CONTEXT_LINES;
+  if (!isNonNegativeInteger(contextLines)) {
+    return { ok: false, reason: '"review.contextLines" must be a non-negative integer' };
+  }
+  const maxPackageBytes = reviewSection.maxPackageBytes ?? DEFAULT_REVIEW_MAX_PACKAGE_BYTES;
+  if (!isPositiveInteger(maxPackageBytes)) {
+    return { ok: false, reason: '"review.maxPackageBytes" must be a positive integer' };
+  }
+  const dual = reviewSection.dual ?? DEFAULT_FORGE_CONFIG.review.dual;
   if (!isOneOf(REVIEW_DUAL_MODES, dual)) {
     return { ok: false, reason: '"review.dual" must be one of auto|off' };
   }
@@ -1152,13 +1205,17 @@ function validateAndMerge(
       attention: { alert: attentionAlert },
       models: {
         worker: worker.value,
-        reviewer: { medium: reviewerMedium.value, high: reviewerHigh.value },
+        reviewer: {
+          medium: reviewerMedium.value,
+          high: reviewerHigh.value,
+          recheck: reviewerRecheck.value,
+        },
         triage,
         escalation,
       },
       ...(raw.agentHost === undefined ? {} : { agentHost }),
       ...(raw.codex === undefined ? {} : { codex: codex.value }),
-      review: { highRiskPaths, dual },
+      review: { highRiskPaths, dual, contextLines, maxPackageBytes },
       ...(raw.memory === undefined ? {} : { memory: { enabled: memoryEnabled } }),
       budgets,
       sizing: { inlineMaxLines },

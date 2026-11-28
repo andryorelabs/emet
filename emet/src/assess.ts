@@ -14,13 +14,19 @@
  *
  * Prints `{tier, reasons, reviewer:{model,effort}|null, browserVerify:{run,reason},
  * dualReview:{run,reason}}` as JSON. `dualReview.run` is true only at tier `high` on the `claude`
- * host with `review.dual` not `off` and `codex` on PATH. Tier
+ * host with `review.dual` set to `auto` (the default is `off`), `codex` on PATH, the Codex
+ * home's `auth.json` present and the `reviewerHigh` Codex model resolving. Tier
  * is `passive` (reviewer null: no review) for docs-only diffs, `high` when a changed path matches a
  * high-risk token (built-in or `review.highRiskPaths`) or an added line
  * matches a dangerous-sink pattern, and `medium` otherwise.
  */
 
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 import { matchesAnyGlob } from "./afterspec";
+import { resolveCodexModel } from "./codex-models";
 import {
   ForgeConfigError,
   loadForgeConfigWithDefaults,
@@ -30,6 +36,7 @@ import {
   type ModelChoice,
 } from "./config";
 import { resolveBinaryOnPath } from "./dependencies";
+import { readEnv } from "./env";
 
 type AssessTier = "passive" | "medium" | "high";
 
@@ -57,6 +64,10 @@ export interface AssessResult {
 export interface AssessEnvironment {
   readonly agentBrowserOnPath: boolean;
   readonly codexOnPath: boolean;
+  /** Whether the Codex home holds `auth.json` (Codex is signed in). */
+  readonly codexAuthPresent: boolean;
+  /** The Codex models caches `reviewerHigh` is resolved against, first readable wins. */
+  readonly codexModelsCachePaths: readonly string[];
 }
 
 interface AssessContext {
@@ -67,7 +78,31 @@ interface AssessContext {
 const DEFAULT_ENVIRONMENT: AssessEnvironment = {
   agentBrowserOnPath: false,
   codexOnPath: false,
+  codexAuthPresent: false,
+  codexModelsCachePaths: [],
 };
+
+/** The user's Codex home: `$CODEX_HOME`, else `~/.codex`. Only ever read. */
+function defaultCodexHome(): string {
+  const codexHome = readEnv("CODEX_HOME");
+  return codexHome !== undefined && codexHome.length > 0 ? codexHome : join(homedir(), ".codex");
+}
+
+/**
+ * Probes the host for the facts `classifyDiff` needs: the `agent-browser`
+ * and `codex` binaries on PATH, `auth.json` in `codexHome` and its models
+ * cache. Nothing is written.
+ */
+export async function detectAssessEnvironment(
+  codexHome: string = defaultCodexHome(),
+): Promise<AssessEnvironment> {
+  return {
+    agentBrowserOnPath: await resolveBinaryOnPath("agent-browser"),
+    codexOnPath: await resolveBinaryOnPath("codex"),
+    codexAuthPresent: existsSync(join(codexHome, "auth.json")),
+    codexModelsCachePaths: [join(codexHome, "models_cache.json")],
+  };
+}
 
 export interface DiffInput {
   readonly paths: readonly string[];
@@ -158,7 +193,18 @@ function evaluateDualReview(
     return { run: false, reason: "agentHost is not claude" };
   if (config.review.dual === "off") return { run: false, reason: "review.dual is off" };
   if (!environment.codexOnPath) return { run: false, reason: "the codex binary is not on PATH" };
-  return { run: true, reason: "high tier, claude host, review.dual not off and codex found" };
+  if (!environment.codexAuthPresent)
+    return { run: false, reason: "Codex is not signed in (no auth.json in the Codex home)" };
+  const resolved = resolveCodexModel("reviewerHigh", config, environment.codexModelsCachePaths);
+  if (resolved.model === undefined)
+    return {
+      run: false,
+      reason: `the reviewerHigh Codex model does not resolve (${resolved.substituted?.reason ?? "unusable"})`,
+    };
+  return {
+    run: true,
+    reason: "high tier, claude host, review.dual auto, codex signed in and reviewerHigh resolves",
+  };
 }
 
 export function classifyDiff(
@@ -289,10 +335,7 @@ export async function run(argv: string[]): Promise<void> {
     const nameOnly = await gitDiff(repoRoot, ["-z", "--name-only", base, head, "--"]);
     const patch = await gitDiff(repoRoot, ["-U0", base, head, "--"]);
     const input = parseDiffInput(nameOnly, patch);
-    const environment: AssessEnvironment = {
-      agentBrowserOnPath: await resolveBinaryOnPath("agent-browser"),
-      codexOnPath: await resolveBinaryOnPath("codex"),
-    };
+    const environment = await detectAssessEnvironment();
     const classified = classifyDiff(input, config, environment);
     const riskLine = readFlagValue(argv, "--risk-line");
     const result =

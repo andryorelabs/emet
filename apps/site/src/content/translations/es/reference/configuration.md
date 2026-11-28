@@ -2,7 +2,7 @@
 title: Referencia de configuración
 description: Cada clave de emet.config.json con su valor por defecto y su significado.
 seoTitle: Referencia de configuración de emet
-sourceHash: d10a9e6169f1f7ea
+sourceHash: 88b4b132942fa39e
 ---
 
 Cada clave de `emet.config.json`, con su valor por defecto y su significado. La fuente de verdad es [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json). Los términos siguen [GLOSSARY.md](../../GLOSSARY.md). Volver al [README](../../README.md).
@@ -35,7 +35,7 @@ Qué ocurre después de que se cierra una oleada, y los límites de tamaño de l
 ```json
 {
   "handoff": {
-    "autoChain": false,
+    "autoChain": true,
     "launcher": "auto",
     "permissionMode": "bypassPermissions"
   }
@@ -44,7 +44,7 @@ Qué ocurre después de que se cierra una oleada, y los límites de tamaño de l
 
 - `maxLines` (por defecto `60`): máximo de líneas que puede tener una nota `.emet/handoff-<ticket>.md` antes de que `emet handoff --check` la rechace.
 - `maxChars` (por defecto `8000`, unos 2k tokens): máximo de caracteres que puede tener una nota de handoff.
-- `autoChain` (por defecto `false`): tras una oleada limpia y fusionada con más oleadas pendientes, lanza la siguiente en lugar de imprimir `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` en Codex). En Claude Code el lanzamiento es `claude --bg`; en el host de Codex es un `codex exec` desacoplado, que necesita `codex` en la versión `codex.minVersion` o posterior. Los requisitos de abajo son los de Claude Code. Inspecciónala con `claude agents` o `claude attach emet-<spec-id>-w<n>`. Requisitos:
+- `autoChain` (por defecto `true`): tras una oleada limpia y fusionada con más oleadas pendientes, lanza la siguiente en lugar de imprimir `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` en Codex). En Claude Code el lanzamiento es `claude --bg`; en el host de Codex es un `codex exec` desacoplado, que necesita `codex` en la versión `codex.minVersion` o posterior. Los requisitos de abajo son los de Claude Code. Inspecciónala con `claude agents` o `claude attach emet-<spec-id>-w<n>`. Requisitos:
   1. `claude` en el PATH, con compatibilidad con `--bg`.
   2. Un espacio de trabajo de confianza. `--bg` se ejecuta sin interacción, así que el diálogo de confianza nunca aparece; abre `claude` de forma interactiva en el repositorio una vez y acéptalo.
   3. La advertencia de bypass aceptada una vez en una sesión interactiva (`skipDangerousModePermissionPrompt`), ya que la siguiente oleada se ejecuta en `handoff.permissionMode`, no en el modo de la sesión que la lanza.
@@ -186,6 +186,7 @@ Modelo y esfuerzo por rol para el host de Claude Code; el host de Codex lee en s
 
 - `worker.model` (por defecto `sonnet`), `worker.effort` (por defecto `medium`): el worker. La línea `Model:` de un ticket reemplaza a `worker` solo para ese worker.
 - `reviewer.medium` y `reviewer.high` (por defecto `opus`, `medium` cada uno): el revisor para cada nivel de riesgo que devuelve `emet assess`. Sube `reviewer.high.effort` (por ejemplo a `high`) para más escrutinio en las oleadas riesgosas.
+- `reviewer.recheck` (por defecto `sonnet`, `medium`): el modelo que vuelve a comprobar los hallazgos tras una ronda de correcciones.
 - `triage` (por defecto `haiku`): el modelo económico para el triaje de logs de CI y la revisión de nivel pasivo. Un check que falla se entrega a un agente con este modelo, que devuelve como máximo unos 2k tokens con punteros `file:line`.
 - `escalation` (por defecto `{ "sonnet": "opus" }`): el siguiente nivel de modelo por nombre de modelo, usado cuando un ticket alcanza su tope de correcciones.
 
@@ -206,11 +207,13 @@ Solo se lee cuando `agentHost` es `"codex"`. Todas las claves son opcionales. El
 ## review
 
 ```json
-{ "review": { "highRiskPaths": [], "dual": "auto" } }
+{ "review": { "highRiskPaths": [], "dual": "off", "contextLines": 3, "maxPackageBytes": 204800 } }
 ```
 
 - `highRiskPaths` (por defecto `[]`): subcadenas de ruta adicionales, sin distinguir mayúsculas, que fuerzan el nivel de revisión `high` en `emet assess`, además del conjunto integrado (autenticación, seguridad, pagos, webhooks, CI, el instalador, lockfiles, migraciones y puntos sensibles peligrosos como SQL sin procesar o pipe-to-shell).
-- `dual` (`"auto"` o `"off"`, por defecto `"auto"`; `emet init` no lo escribe): controla la Dual review. Con `auto`, una ola `high` en el host Claude Code con el binario `codex` en el PATH ejecuta dos revisores en paralelo sobre el mismo paquete: el revisor Claude y `emet review-run`. El Coordinator combina sus hallazgos con `emet review --merge`, hace el triaje de cada hallazgo de un solo revisor (conservarlo, o descartarlo con `emet review --rule`) y registra solo los Coverage verdicts del revisor Claude. `off` ejecuta siempre un solo revisor. `emet assess` imprime la decisión como `dualReview: { run, reason }`.
+- `contextLines` (por defecto `3`): líneas de contexto del diff (`-U<n>`) en el paquete de revisión.
+- `maxPackageBytes` (por defecto `204800`): el tamaño máximo del paquete de revisión en bytes. `emet review-package` falla como `oversized` por encima de él.
+- `dual` (`"auto"` o `"off"`, por defecto `"off"`; `emet init` no lo escribe): controla la Dual review. Con `auto`, una ola `high` en el host Claude Code con el binario `codex` en el PATH ejecuta dos revisores en paralelo sobre el mismo paquete: el revisor Claude y `emet review-run`. El Coordinator combina sus hallazgos con `emet review --merge`, hace el triaje de cada hallazgo de un solo revisor (conservarlo, o descartarlo con `emet review --rule`) y registra solo los Coverage verdicts del revisor Claude. `off` ejecuta siempre un solo revisor. `emet assess` imprime la decisión como `dualReview: { run, reason }`. Sin ningún ajuste `review.dual` se ejecuta un solo revisor y `emet assess` imprime `dualReview.run: false` con el motivo "review.dual is off". `auto` exige además `~/.codex/auth.json` y que el modelo del revisor `high` se resuelva; nunca se mezclan hosts salvo que establezcas `auto`.
 
 ## memory
 

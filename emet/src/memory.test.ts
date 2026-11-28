@@ -56,6 +56,17 @@ function fakeClient(
   return client;
 }
 
+/** A fake client that, like Engram, returns at most `limit` hits and records each limit asked. */
+function limitedClient(notes: Note[], fetchedLimits: number[]): FakeClient {
+  const client = fakeClient(notes);
+  const search = client.search.bind(client);
+  client.search = async (query, limit) => {
+    fetchedLimits.push(limit);
+    return (await search(query, limit)).slice(0, limit);
+  };
+  return client;
+}
+
 const fixedDate = new Date("2026-11-22T10:00:00.000Z");
 
 function depsFor(
@@ -317,6 +328,106 @@ describe("defaultRepoName", () => {
   test("falls back to the main worktree basename without a remote", async () => {
     const root = makeRepo(null);
     expect(await defaultRepoName(root, "origin")).toBe(path.basename(root));
+  });
+});
+
+describe("memory search recall", () => {
+  test("keeps the header and the latest waves of a long note", async () => {
+    const waves = Array.from({ length: 12 }, (_, index) =>
+      [`## run-${index} — done (2026-11-22)`, `- ${"w".repeat(1700)}`].join("\n"),
+    );
+    const content = ["# emet lessons: emet spec-1", ...waves].join("\n\n");
+    expect(content.length).toBeGreaterThan(20_000);
+    const client = fakeClient([
+      { id: 2, title: "t", topicKey: "emet/emet/lessons/spec-1", content },
+    ]);
+    await run(["search", "q"], depsFor(client));
+    const output = printed();
+    const result = JSON.stringify(output);
+    const parsed: unknown = JSON.parse(result);
+    expect(parsed).toEqual({
+      available: true,
+      results: [expect.objectContaining({ id: 2 })],
+    });
+    expect(result.length).toBeLessThanOrEqual(2200);
+    expect(result).toContain("# emet lessons: emet spec-1");
+    expect(result).toContain("## run-11");
+    expect(result).not.toContain("## run-0 ");
+  });
+
+  test("applies the prefix filter before the limit", async () => {
+    const others = Array.from({ length: 5 }, (_, index) => ({
+      id: index + 10,
+      title: "other",
+      topicKey: `emet/other/lessons/spec-${index}`,
+      content: "no",
+    }));
+    const mine = { id: 2, title: "mine", topicKey: "emet/emet/lessons/spec-1", content: "yes" };
+    const client = fakeClient([...others, mine]);
+    const fetchedLimits: number[] = [];
+    const search = client.search.bind(client);
+    client.search = async (query, limit) => {
+      fetchedLimits.push(limit);
+      return (await search(query, limit)).slice(0, limit);
+    };
+    await run(["search", "--limit", "1", "q"], depsFor(client));
+    expect(printed()).toEqual({
+      available: true,
+      results: [expect.objectContaining({ id: 2 })],
+    });
+    expect(fetchedLimits[0]).toBeGreaterThan(5);
+  });
+
+  test("widens the search past the first 50 hits until enough lessons match", async () => {
+    const others = Array.from({ length: 120 }, (_, index) => ({
+      id: index + 100,
+      title: "other",
+      topicKey: `emet/other/lessons/spec-${index}`,
+      content: "no",
+    }));
+    const mine = [3, 4].map((id) => ({
+      id,
+      title: `mine ${id}`,
+      topicKey: `emet/emet/lessons/spec-${id}`,
+      content: "yes",
+    }));
+    const fetchedLimits: number[] = [];
+    await run(
+      ["search", "--limit", "2", "q"],
+      depsFor(limitedClient([...others, ...mine], fetchedLimits)),
+    );
+    expect(printed()).toEqual({
+      available: true,
+      results: [expect.objectContaining({ id: 3 }), expect.objectContaining({ id: 4 })],
+    });
+    expect(fetchedLimits[0]).toBe(50);
+    expect(fetchedLimits.length).toBeGreaterThan(1);
+  });
+
+  test("stops widening once Engram returns fewer hits than asked", async () => {
+    const others = Array.from({ length: 30 }, (_, index) => ({
+      id: index + 100,
+      title: "other",
+      topicKey: `emet/other/lessons/spec-${index}`,
+      content: "no",
+    }));
+    const fetchedLimits: number[] = [];
+    await run(["search", "q"], depsFor(limitedClient(others, fetchedLimits)));
+    expect(printed()).toEqual({ available: true, results: [] });
+    expect(fetchedLimits).toEqual([50]);
+  });
+
+  test("caps how far the search widens", async () => {
+    const others = Array.from({ length: 5000 }, (_, index) => ({
+      id: index + 100,
+      title: "other",
+      topicKey: `emet/other/lessons/spec-${index}`,
+      content: "no",
+    }));
+    const fetchedLimits: number[] = [];
+    await run(["search", "q"], depsFor(limitedClient(others, fetchedLimits)));
+    expect(printed()).toEqual({ available: true, results: [] });
+    expect(Math.max(...fetchedLimits)).toBeLessThanOrEqual(1000);
   });
 });
 

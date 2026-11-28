@@ -2,7 +2,7 @@
 title: Справочник по конфигурации
 description: Каждый ключ emet.config.json со значением по умолчанию и смыслом.
 seoTitle: Справочник по конфигурации emet
-sourceHash: d10a9e6169f1f7ea
+sourceHash: 88b4b132942fa39e
 ---
 
 Каждый ключ `emet.config.json` со значением по умолчанию и смыслом. Источник истины — [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json). Термины соответствуют [GLOSSARY.md](../../GLOSSARY.md). Назад к [README](../../README.md).
@@ -35,7 +35,7 @@ sourceHash: d10a9e6169f1f7ea
 ```json
 {
   "handoff": {
-    "autoChain": false,
+    "autoChain": true,
     "launcher": "auto",
     "permissionMode": "bypassPermissions"
   }
@@ -44,7 +44,7 @@ sourceHash: d10a9e6169f1f7ea
 
 - `maxLines` (по умолчанию `60`): наибольшее число строк в заметке `.emet/handoff-<ticket>.md`, после которого `emet handoff --check` её отклоняет.
 - `maxChars` (по умолчанию `8000`, около 2k токенов): наибольшее число символов в заметке передачи.
-- `autoChain` (по умолчанию `false`): после чистой, слитой волны, если остались ещё волны, запустить следующую вместо вывода `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` в Codex). В Claude Code запуск выполняется через `claude --bg`; на хосте Codex это отсоединённый `codex exec`, которому нужен `codex` версии `codex.minVersion` или новее. Требования ниже относятся к Claude Code. Посмотреть её можно через `claude agents` или `claude attach emet-<spec-id>-w<n>`. Требования:
+- `autoChain` (по умолчанию `true`): после чистой, слитой волны, если остались ещё волны, запустить следующую вместо вывода `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` в Codex). В Claude Code запуск выполняется через `claude --bg`; на хосте Codex это отсоединённый `codex exec`, которому нужен `codex` версии `codex.minVersion` или новее. Требования ниже относятся к Claude Code. Посмотреть её можно через `claude agents` или `claude attach emet-<spec-id>-w<n>`. Требования:
   1. `claude` в PATH с поддержкой `--bg`.
   2. Доверенное рабочее пространство. `--bg` работает неинтерактивно, поэтому диалог доверия не показывается; один раз откройте `claude` интерактивно в репозитории и подтвердите его.
   3. Предупреждение об обходе, один раз принятое в интерактивной сессии (`skipDangerousModePermissionPrompt`), поскольку следующая волна выполняется в `handoff.permissionMode`, а не в режиме запускающей сессии.
@@ -186,6 +186,7 @@ sourceHash: d10a9e6169f1f7ea
 
 - `worker.model` (по умолчанию `sonnet`), `worker.effort` (по умолчанию `medium`): воркер. Строка `Model:` тикета переопределяет `worker` только для этого воркера.
 - `reviewer.medium` и `reviewer.high` (по умолчанию у каждого `opus`, `medium`): ревьюер для каждого уровня риска, возвращаемого `emet assess`. Повысьте `reviewer.high.effort` (например, до `high`), чтобы усилить проверку рискованных волн.
+- `reviewer.recheck` (по умолчанию `sonnet`, `medium`): модель, которая перепроверяет замечания после раунда исправлений.
 - `triage` (по умолчанию `haiku`): недорогая модель для триажа логов CI и ревью уровня passive. Упавшая проверка передаётся агенту на этой модели, который возвращает не более примерно 2k токенов с указателями `file:line`.
 - `escalation` (по умолчанию `{ "sonnet": "opus" }`): следующий уровень модели для каждого имени модели, используется, когда тикет достигает предела исправлений.
 
@@ -206,11 +207,13 @@ sourceHash: d10a9e6169f1f7ea
 ## review
 
 ```json
-{ "review": { "highRiskPaths": [], "dual": "auto" } }
+{ "review": { "highRiskPaths": [], "dual": "off", "contextLines": 3, "maxPackageBytes": 204800 } }
 ```
 
 - `highRiskPaths` (по умолчанию `[]`): дополнительные подстроки путей без учёта регистра, которые принудительно задают уровень ревью `high` в `emet assess` сверх встроенного набора (аутентификация, безопасность, платежи, вебхуки, CI, установщик, lock-файлы, миграции и опасные sink, такие как сырой SQL или pipe-to-shell).
-- `dual` (`"auto"` или `"off"`, по умолчанию `"auto"`; `emet init` его не записывает): управляет Dual review. При `auto` волна `high` на хосте Claude Code при наличии бинарного файла `codex` в PATH запускает двух ревьюеров параллельно над одним пакетом: ревьюера Claude и `emet review-run`. Координатор объединяет их замечания через `emet review --merge`, проводит триаж каждого замечания только одного ревьюера (оставить или отбросить через `emet review --rule`) и записывает только Coverage verdicts ревьюера Claude. `off` всегда запускает одного ревьюера. `emet assess` печатает решение как `dualReview: { run, reason }`.
+- `contextLines` (по умолчанию `3`): число строк контекста диффа (`-U<n>`) в пакете ревью.
+- `maxPackageBytes` (по умолчанию `204800`): максимальный размер пакета ревью в байтах. Выше него `emet review-package` завершается ошибкой `oversized`.
+- `dual` (`"auto"` или `"off"`, по умолчанию `"off"`; `emet init` его не записывает): управляет Dual review. При `auto` волна `high` на хосте Claude Code при наличии бинарного файла `codex` в PATH запускает двух ревьюеров параллельно над одним пакетом: ревьюера Claude и `emet review-run`. Координатор объединяет их замечания через `emet review --merge`, проводит триаж каждого замечания только одного ревьюера (оставить или отбросить через `emet review --rule`) и записывает только Coverage verdicts ревьюера Claude. `off` всегда запускает одного ревьюера. `emet assess` печатает решение как `dualReview: { run, reason }`. Без настройки `review.dual` работает один ревьюер, а `emet assess` выводит `dualReview.run: false` с причиной «review.dual is off». `auto` дополнительно требует `~/.codex/auth.json` и разрешимую модель ревьюера `high`; хосты никогда не смешиваются, пока вы не задали `auto`.
 
 ## memory
 

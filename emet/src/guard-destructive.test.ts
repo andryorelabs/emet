@@ -135,6 +135,10 @@ describe("edit surfaces", () => {
     expect(edit("/etc/passwd")).toBe("deny");
     expect(edit("/repo/../other/x.ts")).toBe("deny");
   });
+  test("allows the OS temp dir but still denies other outside paths", () => {
+    expect(edit(path.join(os.tmpdir(), "claude-1000", "scratchpad", "x.md"))).toBe("allow");
+    expect(edit("/home/other/x.ts")).toBe("deny");
+  });
   test("always allows .emet and legacy .forge notes", () => {
     expect(edit("/repo/.emet/handoff-CLA-30.md")).toBe("allow");
     expect(edit("/repo/.forge/handoff-CLA-30.md")).toBe("allow");
@@ -247,8 +251,43 @@ describe("review regressions", () => {
       "allow",
     );
   });
+  test("ignores patterns inside grep, rg and jq arguments and plain heredoc bodies", () => {
+    expect(bash('grep "git reset --hard" file')).toBe("allow");
+    expect(bash('cat f | grep "a; git reset --hard" x')).toBe("allow");
+    expect(bash("rg 'rm -rf' src | wc -l")).toBe("allow");
+    expect(bash(`jq '.x | "git reset --hard"' f.json`)).toBe("allow");
+    expect(bash("cat > notes.md <<'EOF'\nrun git reset --hard\nEOF")).toBe("allow");
+    expect(bash('echo ok; bash -c "git reset --hard"')).toBe("deny");
+  });
   test("still denies destructive heredoc bodies fed to a shell", () => {
     expect(bash("sh <<EOF\ngit reset --hard\nEOF")).toBe("deny");
+  });
+  test("denies destructive heredoc bodies fed to any interpreter", () => {
+    expect(bash("python3 - <<EOF\nimport os\nos.system('rm -rf build')\nEOF")).toBe("deny");
+    expect(bash("node <<EOF\nrequire('child_process').execSync('git reset --hard')\nEOF")).toBe(
+      "deny",
+    );
+    expect(bash("perl <<'EOF'\nsystem('git push --force');\nEOF")).toBe("deny");
+    expect(bash("ruby <<EOF\n`rm -rf x`\nEOF")).toBe("deny");
+  });
+  test("denies heredoc bodies behind sudo, env, docker exec and ssh wrappers", () => {
+    expect(bash("sudo -u bob bash <<EOF\nrm -rf /srv/app\nEOF")).toBe("deny");
+    expect(bash("env FOO=1 bash <<EOF\ngit reset --hard\nEOF")).toBe("deny");
+    expect(bash("docker exec -i c sh <<EOF\nrm -rf /data\nEOF")).toBe("deny");
+    expect(bash("ssh host <<EOF\ngit clean -fd\nEOF")).toBe("deny");
+    expect(bash("kubectl exec -i pod -- sh <<EOF\nrm -rf /data\nEOF")).toBe("deny");
+  });
+  test("denies a data heredoc piped into an interpreter", () => {
+    expect(bash("cat <<EOF | python3 -\nimport shutil; shutil.rmtree('x')  # rm -rf x\nEOF")).toBe(
+      "deny",
+    );
+  });
+  test("skips heredoc bodies only for commands that read them as data", () => {
+    expect(bash("tee notes.md <<'EOF'\nrun git reset --hard\nEOF")).toBe("allow");
+    expect(bash("cat <<'EOF' | tee notes.md\nrun git reset --hard\nEOF")).toBe("allow");
+    expect(bash("git commit -F - <<'EOF'\nfix: deny rm -rf in heredocs\nEOF")).toBe("allow");
+    expect(bash("<<'EOF' > notes.md\nrun git push --force\nEOF")).toBe("allow");
+    expect(bash("cat<<EOF >> notes.md\nDROP TABLE users\nEOF")).toBe("allow");
   });
   test("denies destructive heredoc bodies not opened by the first command", () => {
     expect(bash("echo hi; bash <<EOF\nrm -rf x\nEOF")).toBe("deny");

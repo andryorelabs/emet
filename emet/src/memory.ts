@@ -13,6 +13,9 @@ import { errorMessage } from "./narrow";
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 20;
 const MAX_CONTENT_CHARS = 2000;
+const SEARCH_OVERFETCH_FACTOR = 5;
+const MIN_SEARCH_FETCH = 50;
+const MAX_SEARCH_FETCH = 800;
 const MAX_NOTE_CHARS = 20_000;
 const MAX_BULLETS = 5;
 const MAX_BULLET_CHARS = 300;
@@ -187,25 +190,69 @@ export function mergeNote(existing: string, section: string, header: string): st
   return joinNote(head, kept);
 }
 
+/**
+ * Fits `content` into `max` characters keeping the preamble header and the
+ * most recent sections; older sections are dropped first.
+ */
+export function tailNote(content: string, max: number): string {
+  if (content.length <= max) return content;
+  const { preamble, sections } = splitSections(content);
+  if (sections.length === 0) return content.slice(0, max);
+  const kept: string[] = [];
+  for (const section of sections.toReversed()) {
+    if (joinNote(preamble, [section, ...kept]).length > max) break;
+    kept.unshift(section);
+  }
+  if (kept.length > 0) return joinNote(preamble, kept);
+  const latest = sections.at(-1) ?? "";
+  const room = Math.max(max - preamble.length - 2, 0);
+  return joinNote(preamble, [latest.slice(0, room)]).slice(0, max);
+}
+
+type SearchHit = Awaited<ReturnType<EngramClient["search"]>>[number];
+
+/**
+ * The first `limit` hits under the lessons topic-key `prefix`. The Engram
+ * client takes no filter or offset, so the search window starts at
+ * `max(limit * 5, 50)` and doubles until enough hits match, Engram returns
+ * fewer hits than asked (exhausted), or the window reaches
+ * {@link MAX_SEARCH_FETCH}.
+ */
+async function searchLessons(
+  client: EngramClient,
+  query: string,
+  limit: number,
+  prefix: string,
+): Promise<SearchHit[]> {
+  let window = Math.min(
+    Math.max(limit * SEARCH_OVERFETCH_FACTOR, MIN_SEARCH_FETCH),
+    MAX_SEARCH_FETCH,
+  );
+  for (;;) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each wider window depends on the previous result
+    const hits = await client.search(query, window);
+    const matching = hits.filter((hit) => hit.topicKey?.startsWith(prefix) === true);
+    const exhausted = hits.length < window || window >= MAX_SEARCH_FETCH;
+    if (matching.length >= limit || exhausted) return matching.slice(0, limit);
+    window = Math.min(window * 2, MAX_SEARCH_FETCH);
+  }
+}
+
 async function runSearch(
   client: EngramClient,
   query: string,
   limit: number,
   prefix: string,
 ): Promise<MemoryResult[]> {
-  const hits = await client.search(query, limit);
+  const matching = await searchLessons(client, query, limit, prefix);
   return Promise.all(
-    hits.flatMap((hit) =>
-      hit.topicKey?.startsWith(prefix) === true
-        ? [
-            client.get(hit.id).then((note): MemoryResult => ({
-              id: hit.id,
-              topicKey: hit.topicKey ?? "",
-              title: note.title === "" ? hit.title : note.title,
-              content: note.content.slice(0, MAX_CONTENT_CHARS),
-            })),
-          ]
-        : [],
+    matching.map((hit): Promise<MemoryResult> =>
+      client.get(hit.id).then((note) => ({
+        id: hit.id,
+        topicKey: hit.topicKey ?? "",
+        title: note.title === "" ? hit.title : note.title,
+        content: tailNote(note.content, MAX_CONTENT_CHARS),
+      })),
     ),
   );
 }
