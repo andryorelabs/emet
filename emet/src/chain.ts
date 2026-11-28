@@ -15,6 +15,7 @@ import {
   launchWave,
   recordLaunchResult,
   type CommandRunner,
+  type OrcaTabOutcome,
 } from "./launch";
 import { BINARY, LEGACY_PRODUCT, PRODUCT } from "./names";
 import { errorMessage, isObject } from "./narrow";
@@ -90,6 +91,7 @@ export interface ChainOutcome {
   readonly name: string | null;
   readonly gate: ChainGateResult;
   readonly issues: readonly ReadinessIssue[];
+  readonly orcaTab: OrcaTabOutcome | null;
 }
 
 function diskIssues(label: string, stats: DiskStats | null, deps: ReadinessDeps): ReadinessIssue[] {
@@ -179,15 +181,15 @@ async function findExistingSession(
 export async function chainNextWave(request: ChainRequest, deps: ChainDeps): Promise<ChainOutcome> {
   const gate = await runGate(request, deps.runner);
   if (gate.decision !== "chain") {
-    return { launched: false, verified: false, name: null, gate, issues: [] };
+    return { launched: false, verified: false, name: null, gate, issues: [], orcaTab: null };
   }
   const issues = await checkLaunchReadiness(deps);
   if (issues.some((issue) => issue.blocking)) {
-    return { launched: false, verified: false, name: null, gate, issues };
+    return { launched: false, verified: false, name: null, gate, issues, orcaTab: null };
   }
   const existing = await findExistingSession(request, deps);
   if (existing !== undefined) {
-    return { launched: false, verified: false, name: existing, gate, issues };
+    return { launched: false, verified: false, name: existing, gate, issues, orcaTab: null };
   }
   const launchRequest = {
     specId: request.specId,
@@ -204,7 +206,7 @@ export async function chainNextWave(request: ChainRequest, deps: ChainDeps): Pro
   const listed = await deps.host.sessions.list(deps.runner);
   const verified = listed.some((row) => row.name === outcome.name);
   recordLaunchResult(launchRequest, outcome, "chain", verified);
-  return { launched: true, verified, name: outcome.name, gate, issues };
+  return { launched: true, verified, name: outcome.name, gate, issues, orcaTab: outcome.orcaTab };
 }
 
 /** Free bytes and inodes of the filesystem holding `directory`, or null when unreadable. */
@@ -241,7 +243,12 @@ function parseRequest(argv: readonly string[]): ChainRequest {
 /** One human-readable line (or lines) for an outcome. */
 export function describeOutcome(outcome: ChainOutcome): string {
   if (outcome.launched) {
-    return `launched ${outcome.name}${outcome.verified ? "" : " (not yet listed by the host)"}`;
+    const tab = outcome.orcaTab;
+    const tabLine =
+      tab === null
+        ? ""
+        : `\norca tab: ${tab.opened ? "opened" : "not opened"} (${tab.reason})${tab.worktree === null ? "" : ` worktree=${tab.worktree}`}${tab.surface === null ? "" : ` surface=${tab.surface}`}`;
+    return `launched ${outcome.name}${outcome.verified ? "" : " (not yet listed by the host)"}${tabLine}`;
   }
   if (outcome.gate.decision !== "chain") {
     return `gate: ${outcome.gate.decision}: ${outcome.gate.reasons.join("; ")}`;
