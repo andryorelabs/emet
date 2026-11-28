@@ -2,7 +2,7 @@
 title: Riferimento della configurazione
 description: Ogni chiave di emet.config.json con il suo valore predefinito e il suo significato.
 seoTitle: Riferimento della configurazione di emet
-sourceHash: d10a9e6169f1f7ea
+sourceHash: 88b4b132942fa39e
 ---
 
 Ogni chiave di `emet.config.json`, con il suo valore predefinito e il suo significato. La fonte di verità è [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json). I termini seguono [GLOSSARY.md](../../GLOSSARY.md). Torna al [README](../../README.md).
@@ -35,7 +35,7 @@ Cosa accade dopo la chiusura di un'ondata e i limiti di dimensione della nota di
 ```json
 {
   "handoff": {
-    "autoChain": false,
+    "autoChain": true,
     "launcher": "auto",
     "permissionMode": "bypassPermissions"
   }
@@ -44,7 +44,7 @@ Cosa accade dopo la chiusura di un'ondata e i limiti di dimensione della nota di
 
 - `maxLines` (predefinito `60`): numero massimo di righe che una nota `.emet/handoff-<ticket>.md` può avere prima che `emet handoff --check` la respinga.
 - `maxChars` (predefinito `8000`, circa 2k token): numero massimo di caratteri di una nota di handoff.
-- `autoChain` (predefinito `false`): dopo un'ondata pulita e unita, con altre ondate ancora da fare, avvia la successiva invece di stampare `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` su Codex). Su Claude Code l'avvio è `claude --bg`; sull'host Codex è un `codex exec` scollegato, che richiede `codex` alla versione `codex.minVersion` o successiva. I requisiti qui sotto sono quelli di Claude Code. Si ispeziona con `claude agents` o `claude attach emet-<spec-id>-w<n>`. Requisiti:
+- `autoChain` (predefinito `true`): dopo un'ondata pulita e unita, con altre ondate ancora da fare, avvia la successiva invece di stampare `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` su Codex). Su Claude Code l'avvio è `claude --bg`; sull'host Codex è un `codex exec` scollegato, che richiede `codex` alla versione `codex.minVersion` o successiva. I requisiti qui sotto sono quelli di Claude Code. Si ispeziona con `claude agents` o `claude attach emet-<spec-id>-w<n>`. Requisiti:
   1. `claude` nel PATH, con supporto a `--bg`.
   2. Un workspace fidato. `--bg` gira in modo non interattivo, quindi la finestra di fiducia non compare mai; apri `claude` in modo interattivo nel repo una volta e accettala.
   3. L'avviso di bypass accettato una volta in una sessione interattiva (`skipDangerousModePermissionPrompt`), dato che l'ondata successiva gira nel `handoff.permissionMode`, non nella modalità della sessione che la avvia.
@@ -186,6 +186,7 @@ Modello e impegno per ruolo per l'host Claude Code; l'host Codex legge invece [`
 
 - `worker.model` (predefinito `sonnet`), `worker.effort` (predefinito `medium`): il worker. La riga `Model:` di un ticket sostituisce `worker` solo per quel worker.
 - `reviewer.medium` e `reviewer.high` (predefiniti `opus`, `medium` ciascuno): il reviewer per ogni livello di rischio restituito da `emet assess`. Alza `reviewer.high.effort` (per esempio a `high`) per maggiore attenzione sulle ondate rischiose.
+- `reviewer.recheck` (predefinito `sonnet`, `medium`): il modello che ricontrolla i riscontri dopo un giro di correzioni.
 - `triage` (predefinito `haiku`): il modello economico per il triage dei log di CI e per la review di livello passive. Un controllo fallito viene passato a un agente su questo modello, che restituisce al massimo circa 2k token con riferimenti `file:line`.
 - `escalation` (predefinito `{ "sonnet": "opus" }`): il livello di modello successivo per ogni nome di modello, usato quando un ticket raggiunge il suo limite di correzioni.
 
@@ -206,11 +207,13 @@ Letto solo quando `agentHost` è `"codex"`. Tutte le chiavi sono facoltative. Lo
 ## review
 
 ```json
-{ "review": { "highRiskPaths": [], "dual": "auto" } }
+{ "review": { "highRiskPaths": [], "dual": "off", "contextLines": 3, "maxPackageBytes": 204800 } }
 ```
 
 - `highRiskPaths` (predefinito `[]`): sottostringhe di percorso aggiuntive, senza distinzione tra maiuscole e minuscole, che impongono il livello di review `high` in `emet assess`, oltre all'insieme integrato (autenticazione, sicurezza, pagamenti, webhook, CI, l'installer, lockfile, migrazioni e sink pericolosi come SQL grezzo o pipe-to-shell).
-- `dual` (`"auto"` o `"off"`, predefinito `"auto"`; `emet init` non lo scrive): controlla la Dual review. Con `auto`, un'ondata `high` sull'host Claude Code con il binario `codex` nel PATH esegue in parallelo due reviewer, il reviewer Claude e `emet review-run`, sullo stesso pacchetto. Il coordinatore unisce i loro rilievi con `emet review --merge`, valuta ogni rilievo di un solo reviewer (lo tiene, oppure lo scarta con `emet review --rule`) e registra solo i verdetti di copertura del reviewer Claude. `off` esegue sempre un solo reviewer. `emet assess` stampa la decisione come `dualReview: { run, reason }`.
+- `contextLines` (predefinito `3`): righe di contesto del diff (`-U<n>`) nel pacchetto di revisione.
+- `maxPackageBytes` (predefinito `204800`): la dimensione massima del pacchetto di revisione in byte. `emet review-package` fallisce con `oversized` oltre questo limite.
+- `dual` (`"auto"` o `"off"`, predefinito `"off"`; `emet init` non lo scrive): controlla la Dual review. Con `auto`, un'ondata `high` sull'host Claude Code con il binario `codex` nel PATH esegue in parallelo due reviewer, il reviewer Claude e `emet review-run`, sullo stesso pacchetto. Il coordinatore unisce i loro rilievi con `emet review --merge`, valuta ogni rilievo di un solo reviewer (lo tiene, oppure lo scarta con `emet review --rule`) e registra solo i verdetti di copertura del reviewer Claude. `off` esegue sempre un solo reviewer. `emet assess` stampa la decisione come `dualReview: { run, reason }`. Senza alcuna impostazione `review.dual` gira un solo reviewer e `emet assess` stampa `dualReview.run: false` con il motivo "review.dual is off". `auto` richiede inoltre `~/.codex/auth.json` e un modello del reviewer `high` risolvibile; gli host non vengono mai mescolati a meno che tu non imposti `auto`.
 
 ## memory
 

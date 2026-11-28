@@ -2,7 +2,7 @@
 title: 설정 레퍼런스
 description: emet.config.json의 모든 키를 기본값과 의미와 함께 설명합니다.
 seoTitle: emet 설정 레퍼런스
-sourceHash: d10a9e6169f1f7ea
+sourceHash: 88b4b132942fa39e
 ---
 
 `emet.config.json`의 모든 키를 기본값과 의미와 함께 정리했습니다. 기준이 되는 원본은 [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json)입니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따릅니다. [README](../../README.md)로 돌아가기.
@@ -35,7 +35,7 @@ sourceHash: d10a9e6169f1f7ea
 ```json
 {
   "handoff": {
-    "autoChain": false,
+    "autoChain": true,
     "launcher": "auto",
     "permissionMode": "bypassPermissions"
   }
@@ -44,7 +44,7 @@ sourceHash: d10a9e6169f1f7ea
 
 - `maxLines`(기본값 `60`): `.emet/handoff-<ticket>.md` 노트가 `emet handoff --check`에서 실패하기 전까지 가질 수 있는 최대 줄 수입니다.
 - `maxChars`(기본값 `8000`, 약 2k 토큰): 핸드오프 노트가 가질 수 있는 최대 문자 수입니다.
-- `autoChain`(기본값 `false`): 깔끔하게 병합된 웨이브 뒤에 남은 웨이브가 있으면 `/emet:run --dispatch <spec-id>`(Codex에서는 `$emet:run --dispatch <spec-id>`)를 출력하는 대신 다음 웨이브를 시작합니다. Claude Code에서는 `claude --bg`로 시작하고, Codex 호스트에서는 분리된 `codex exec`로 시작하며 이때는 `codex.minVersion` 이상의 `codex`가 필요합니다. 아래 요구 사항은 Claude Code의 것입니다. `claude agents` 또는 `claude attach emet-<spec-id>-w<n>`으로 확인할 수 있습니다. 요구 사항:
+- `autoChain`(기본값 `true`): 깔끔하게 병합된 웨이브 뒤에 남은 웨이브가 있으면 `/emet:run --dispatch <spec-id>`(Codex에서는 `$emet:run --dispatch <spec-id>`)를 출력하는 대신 다음 웨이브를 시작합니다. Claude Code에서는 `claude --bg`로 시작하고, Codex 호스트에서는 분리된 `codex exec`로 시작하며 이때는 `codex.minVersion` 이상의 `codex`가 필요합니다. 아래 요구 사항은 Claude Code의 것입니다. `claude agents` 또는 `claude attach emet-<spec-id>-w<n>`으로 확인할 수 있습니다. 요구 사항:
   1. `claude`가 PATH에 있고 `--bg`를 지원할 것.
   2. 신뢰할 수 있는 작업 공간일 것. `--bg`는 비대화형으로 실행되므로 신뢰 대화상자가 나타나지 않습니다. 리포지토리에서 `claude`를 대화형으로 한 번 열어 수락하세요.
   3. 대화형 세션에서 우회 경고를 한 번 수락했을 것(`skipDangerousModePermissionPrompt`). 다음 웨이브는 시작한 세션의 모드가 아니라 `handoff.permissionMode`로 실행되기 때문입니다.
@@ -186,6 +186,7 @@ Claude Code 호스트의 역할별 모델과 추론 강도이며, Codex 호스�
 
 - `worker.model`(기본값 `sonnet`), `worker.effort`(기본값 `medium`): 워커입니다. 티켓의 `Model:` 줄은 해당 워커에 한해 `worker`를 덮어씁니다.
 - `reviewer.medium`과 `reviewer.high`(기본값은 각각 `opus`, `medium`): `emet assess`가 반환하는 위험 티어별 리뷰어입니다. 위험한 웨이브를 더 엄격하게 검토하려면 `reviewer.high.effort`를 (예를 들어 `high`로) 높이세요.
+- `reviewer.recheck`(기본값 `sonnet`, `medium`): 수정 라운드 뒤에 지적 사항을 다시 확인하는 모델입니다.
 - `triage`(기본값 `haiku`): CI 로그 분류와 passive 티어 리뷰에 쓰는 저렴한 모델입니다. 실패한 체크는 이 모델의 에이전트에 넘겨지며, 이 에이전트는 `file:line` 포인터와 함께 최대 약 2k 토큰을 반환합니다.
 - `escalation`(기본값 `{ "sonnet": "opus" }`): 티켓이 수정 횟수 상한에 도달했을 때 쓰는, 모델 이름별 다음 모델 티어입니다.
 
@@ -206,11 +207,13 @@ Claude Code 호스트의 역할별 모델과 추론 강도이며, Codex 호스�
 ## review
 
 ```json
-{ "review": { "highRiskPaths": [], "dual": "auto" } }
+{ "review": { "highRiskPaths": [], "dual": "off", "contextLines": 3, "maxPackageBytes": 204800 } }
 ```
 
 - `highRiskPaths`(기본값 `[]`): 내장된 집합(인증, 보안, 결제, 웹훅, CI, 설치 프로그램, 락파일, 마이그레이션, 원시 SQL이나 파이프로 셸에 전달하는 코드 같은 위험한 싱크)에 더해, `emet assess`에서 `high` 리뷰 티어를 강제하는 대소문자 구분 없는 추가 경로 부분 문자열입니다.
-- `dual`(`"auto"` 또는 `"off"`, 기본값 `"auto"`. `emet init`은 이 값을 쓰지 않습니다): Dual review를 제어합니다. `auto`에서는 Claude Code 호스트에서 PATH에 `codex` 바이너리가 있는 `high` 웨이브가 같은 패키지에 대해 Claude 리뷰어와 `emet review-run`, 두 리뷰어를 병렬로 실행합니다. 코디네이터는 `emet review --merge`로 두 지적 사항을 병합하고, 리뷰어 한 쪽만 낸 지적 사항을 각각 분류해(유지하거나 `emet review --rule`로 버림) Claude 리뷰어의 Coverage 판정만 기록합니다. `off`는 항상 리뷰어 하나만 실행합니다. `emet assess`는 이 결정을 `dualReview: { run, reason }`으로 출력합니다.
+- `contextLines`(기본값 `3`): 리뷰 패키지의 diff 컨텍스트 줄 수(`-U<n>`)입니다.
+- `maxPackageBytes`(기본값 `204800`): 리뷰 패키지의 최대 바이트 수입니다. 이를 넘으면 `emet review-package`가 `oversized`로 실패합니다.
+- `dual`(`"auto"` 또는 `"off"`, 기본값 `"off"`. `emet init`은 이 값을 쓰지 않습니다): Dual review를 제어합니다. `auto`에서는 Claude Code 호스트에서 PATH에 `codex` 바이너리가 있는 `high` 웨이브가 같은 패키지에 대해 Claude 리뷰어와 `emet review-run`, 두 리뷰어를 병렬로 실행합니다. 코디네이터는 `emet review --merge`로 두 지적 사항을 병합하고, 리뷰어 한 쪽만 낸 지적 사항을 각각 분류해(유지하거나 `emet review --rule`로 버림) Claude 리뷰어의 Coverage 판정만 기록합니다. `off`는 항상 리뷰어 하나만 실행합니다. `emet assess`는 이 결정을 `dualReview: { run, reason }`으로 출력합니다. `review.dual` 설정이 없으면 리뷰어 하나만 실행하고 `emet assess`는 이유 "review.dual is off"와 함께 `dualReview.run: false`를 출력합니다. `auto`는 추가로 `~/.codex/auth.json`과 해석 가능한 `high` 리뷰어 모델이 필요하며, `auto`를 설정하지 않으면 호스트를 섞지 않습니다.
 
 ## memory
 
