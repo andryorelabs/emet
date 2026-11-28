@@ -391,27 +391,100 @@ async function resolveCommonDirectoryFor(repoRoot: string): Promise<string | nul
   }
 }
 
-/**
- * The single resolver for a run's directory: `<git common dir>/.emet/runs/<id>`
- * (shared by every worktree of the repo), or `<root>/.emet/runs/<id>` when the
- * root has no resolvable git common dir.
- */
-export async function resolveRunDir(root: string, runId: string): Promise<string> {
-  const commonDirectory = (await resolveCommonDirectoryFor(root)) ?? root;
-  return runDirectory(commonDirectory, runId);
+function resolveCommonDirectorySync(root: string): string | null {
+  try {
+    const result = Bun.spawnSync(
+      ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { cwd: root, stdout: "pipe", stderr: "ignore" },
+    );
+    if (result.exitCode !== 0) return null;
+    const resolved = result.stdout.toString().trim();
+    return path.isAbsolute(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
 }
 
-/** The runs that hold a dispatch record for `ticket`, plus how many runs exist. */
+/**
+ * The `.emet/runs` directories a run may live in, most preferred first: the
+ * git common dir's (shared by every worktree), then the legacy per-checkout
+ * `<root>/.emet/runs`, then the main checkout's legacy one, so a worker
+ * worktree still sees what the Coordinator wrote in the main checkout. Only
+ * `<root>/.emet/runs` when the root has no resolvable git common dir. The
+ * first entry is always the write target. Synchronous so callers behind a
+ * synchronous interface (an {@link AgentHost}'s transcript paths) share it.
+ */
+export function resolveRunsDirectoriesSync(root: string): string[] {
+  const commonDirectory = resolveCommonDirectorySync(root);
+  const roots =
+    commonDirectory === null
+      ? [root]
+      : [
+          commonDirectory,
+          root,
+          ...(path.basename(commonDirectory) === ".git" ? [path.dirname(commonDirectory)] : []),
+        ];
+  return [...new Set(roots.map((candidate) => path.join(resolveStateDir(candidate).path, "runs")))];
+}
+
+/**
+ * The single resolver for a run's directory. Among the
+ * {@link resolveRunsDirectories}, the first holding this run's `dispatch/`
+ * records wins, then the first where the run exists at all; when it exists
+ * nowhere, `<git common dir>/.emet/runs/<id>` is the write target
+ * (`<root>/.emet/runs/<id>` without a git common dir).
+ */
+export function resolveRunDirSync(root: string, runId: string): string {
+  assertSafeId("run id", runId);
+  const runDirectories = resolveRunsDirectoriesSync(root).map((runsDir) =>
+    path.join(runsDir, runId),
+  );
+  const [writeTarget] = runDirectories;
+  if (writeTarget === undefined) throw new Error("no runs directory candidate");
+  return (
+    runDirectories.find((candidate) => existsSync(path.join(candidate, "dispatch"))) ??
+    runDirectories.find((candidate) => existsSync(candidate)) ??
+    writeTarget
+  );
+}
+
+/** {@link resolveRunsDirectoriesSync} behind the async call shape most commands use. */
+export function resolveRunsDirectories(root: string): Promise<string[]> {
+  return Promise.resolve(resolveRunsDirectoriesSync(root));
+}
+
+/** {@link resolveRunDirSync} behind the async call shape most commands use. */
+export function resolveRunDir(root: string, runId: string): Promise<string> {
+  try {
+    return Promise.resolve(resolveRunDirSync(root, runId));
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
+/**
+ * The runs that hold a dispatch record for `ticket` in any of the
+ * {@link resolveRunsDirectories}, plus how many distinct runs exist.
+ */
 export async function findDispatchedRuns(
   root: string,
   ticket: string,
 ): Promise<{ runsDir: string; candidates: string[]; total: number }> {
-  const runsDir = path.dirname(await resolveRunDir(root, "probe"));
-  const all = existsSync(runsDir) ? readdirSync(runsDir) : [];
-  const candidates = all.filter((id) =>
-    existsSync(path.join(runsDir, id, "dispatch", `${ticket}.json`)),
-  );
-  return { runsDir, candidates, total: all.length };
+  const runsDirectories = await resolveRunsDirectories(root);
+  const all = new Set<string>();
+  const candidates = new Set<string>();
+  for (const runsDir of runsDirectories) {
+    if (!existsSync(runsDir)) continue;
+    for (const id of readdirSync(runsDir)) {
+      all.add(id);
+      if (existsSync(path.join(runsDir, id, "dispatch", `${ticket}.json`))) candidates.add(id);
+    }
+  }
+  return {
+    runsDir: runsDirectories.join(", "),
+    candidates: [...candidates],
+    total: all.size,
+  };
 }
 
 /**

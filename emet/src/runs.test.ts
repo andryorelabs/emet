@@ -371,6 +371,82 @@ describe("resolveRunDir", () => {
     }
   });
 
+  test("reads a legacy <root>/.emet/runs run when the common-dir one does not exist", async () => {
+    const { base, main } = makeRepo();
+    try {
+      const legacy = path.join(main, ".emet", "runs", "r1");
+      mkdirSync(path.join(legacy, "dispatch"), { recursive: true });
+      expect(await resolveRunDir(main, "r1")).toBe(legacy);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("prefers the common dir when both layouts hold the run", async () => {
+    const { base, main } = makeRepo();
+    try {
+      const shared = path.join(main, ".git", ".emet", "runs", "r1");
+      mkdirSync(path.join(shared, "dispatch"), { recursive: true });
+      mkdirSync(path.join(main, ".emet", "runs", "r1", "dispatch"), { recursive: true });
+      expect(await resolveRunDir(main, "r1")).toBe(shared);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("the legacy run holding dispatch records wins over a common-dir run without them", async () => {
+    const { base, main } = makeRepo();
+    try {
+      mkdirSync(path.join(main, ".git", ".emet", "runs", "r1"), { recursive: true });
+      writeFileSync(path.join(main, ".git", ".emet", "runs", "r1", "tickets.json"), "[]");
+      const legacy = path.join(main, ".emet", "runs", "r1");
+      mkdirSync(path.join(legacy, "dispatch"), { recursive: true });
+      expect(await resolveRunDir(main, "r1")).toBe(legacy);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps the common dir as the write target when neither layout exists", async () => {
+    const { base, main } = makeRepo();
+    try {
+      expect(await resolveRunDir(main, "r1")).toBe(path.join(main, ".git", ".emet", "runs", "r1"));
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("a worker worktree reads the dispatch record the main checkout wrote under .emet/runs", async () => {
+    const { base, main, sibling } = makeRepo();
+    try {
+      const legacy = path.join(main, ".emet", "runs", "r1");
+      mkdirSync(path.join(legacy, "dispatch"), { recursive: true });
+      writeFileSync(path.join(legacy, "dispatch", "T-1.json"), '{"baseline":"abc","surfaces":[]}');
+      const found = await findDispatchedRuns(sibling, "T-1");
+      expect(found.candidates).toEqual(["r1"]);
+      const runDir = await resolveRunDir(sibling, "r1");
+      expect(existsSync(path.join(runDir, "dispatch", "T-1.json"))).toBe(true);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("findDispatchedRuns unions the common-dir and legacy runs", async () => {
+    const { base, main } = makeRepo();
+    try {
+      for (const runsRoot of [path.join(main, ".git"), main]) {
+        const id = runsRoot === main ? "legacy" : "shared";
+        mkdirSync(path.join(runsRoot, ".emet", "runs", id, "dispatch"), { recursive: true });
+        writeFileSync(path.join(runsRoot, ".emet", "runs", id, "dispatch", "T-1.json"), "{}");
+      }
+      const found = await findDispatchedRuns(main, "T-1");
+      expect(found.candidates.toSorted()).toEqual(["legacy", "shared"]);
+      expect(found.total).toBe(2);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   test("falls back to the root outside a git repo", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "forge-runs-nogit-"));
     try {
