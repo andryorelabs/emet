@@ -38,6 +38,8 @@ const MARKETPLACE_NAME = "emet-marketplace";
 const PLUGIN_ID = `emet@${MARKETPLACE_NAME}`;
 /** The emet plugin cache, the only part of `plugins/` linked from the source home (`unverified`). */
 const PLUGIN_CACHE_RELATIVE_PATH = path.join("plugins", "cache", MARKETPLACE_NAME);
+const AGENTS_MAX_THREADS = 4;
+const AGENTS_MAX_DEPTH = 1;
 const NEVER_WRITTEN_EFFORTS: ReadonlySet<string> = new Set(["ultra"]);
 const GUARD_COMMAND = "EMET_AGENT_HOST=codex emet guard";
 
@@ -82,7 +84,9 @@ export function renderOverlayConfig(options: OverlayConfigOptions): string {
   if (options.effort !== undefined && !NEVER_WRITTEN_EFFORTS.has(options.effort)) {
     lines.push(`model_reasoning_effort = ${tomlString(options.effort)}`);
   }
-  const tables: string[][] = [];
+  const tables: string[][] = [
+    ["[agents]", `max_threads = ${AGENTS_MAX_THREADS}`, `max_depth = ${AGENTS_MAX_DEPTH}`],
+  ];
   if (options.marketplacePath !== undefined) {
     tables.push(
       [

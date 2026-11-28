@@ -225,12 +225,20 @@ describe("review-run helpers", () => {
     expect(args).toContain("-c");
   });
 
-  test("modelArguments throws naming the role and listed slugs when a cache resolves nothing", () => {
+  test("modelArguments warns and omits -m when a cache resolves nothing", () => {
     const cache = path.join(tempDir(), "models_cache.json");
     writeModelsCache(cache, ["gpt-5.5-luna", "gpt-4o"]);
-    expect(() => modelArguments("medium", DEFAULT_FORGE_CONFIG, cache)).toThrow(
-      /reviewerMedium.*gpt-5\.6-terra.*gpt-5\.5-luna, gpt-4o/s,
-    );
+    const err = spyOn(console, "error").mockReturnValue(undefined);
+    const args = modelArguments("medium", DEFAULT_FORGE_CONFIG, cache);
+    const messages = err.mock.calls.map((call) => String(call[0])).join("\n");
+    err.mockRestore();
+    expect(args).not.toContain("-m");
+    expect(messages).toMatch(/reviewerMedium.*gpt-5\.6-terra.*gpt-5\.5-luna, gpt-4o/s);
+  });
+
+  test("findingsSchema caps the claim length", () => {
+    const schema = JSON.stringify(findingsSchema());
+    expect(schema).toContain('"maxLength":1024');
   });
 });
 
@@ -293,24 +301,43 @@ describe("review-run Codex models cache", () => {
     expect(argv[argv.indexOf("-m") + 1]).toBe("gpt-5.6-luna");
   });
 
-  test("fails before spawning codex when a cache exists but no model resolves", async () => {
+  test("starts codex without -m and builds the run home after the lookup when nothing resolves", async () => {
     const log = path.join(tempDir(), "calls.jsonl");
     process.env.FAKE_CODEX_LOG = log;
     script([agentMessage("[]")]);
     const sourceHome = tempDir();
     writeModelsCache(path.join(sourceHome, "models_cache.json"), ["gpt-5.5-luna", "gpt-4o"]);
     const err = spyOn(console, "error").mockReturnValue(undefined);
+    const out = captureStdout();
     const code = await run(baseArgv("medium"), {
       repoRoot: tempDir(),
       sourceHome,
       executable: FAKE,
     });
+    out.restore();
     const messages = err.mock.calls.map((call) => String(call[0])).join("\n");
     err.mockRestore();
-    expect(code).toBe(1);
+    expect(code).toBe(0);
     expect(messages).toContain("reviewerMedium");
     expect(messages).toContain("gpt-5.5-luna, gpt-4o");
-    expect(existsSync(log)).toBe(false);
+    expect(loggedArgv(log)).not.toContain("-m");
+  });
+
+  test("a failure prints its real cause as JSON on stdout", async () => {
+    const err = spyOn(console, "error").mockReturnValue(undefined);
+    const out = captureStdout();
+    const code = await run(
+      ["--run", "../bad", "--ticket", "T", "--package", "p", "--tier", "high"],
+      {
+        repoRoot: tempDir(),
+        sourceHome: tempDir(),
+        executable: FAKE,
+      },
+    );
+    out.restore();
+    err.mockRestore();
+    expect(code).toBe(1);
+    expect(out.lines().join("\n")).toContain("invalid run id");
   });
 
   test("keeps the configured slug when no cache exists anywhere", async () => {
