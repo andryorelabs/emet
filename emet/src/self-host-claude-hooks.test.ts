@@ -121,6 +121,7 @@ describe("installClaudeHost settings.json hooks", () => {
     expect(commandsOf(settings, "SessionStart")).toEqual([
       `${bin} setup --notice`,
       `${bin} whats-new --hook`,
+      `${bin} status --compact`,
       `${bin} self update --auto`,
     ]);
     expect(result.writes).toContain(settingsPath());
