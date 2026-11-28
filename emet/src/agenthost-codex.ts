@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import type { AgentHost, HostRegistry, PluginInfo } from "./agenthost";
@@ -19,10 +20,27 @@ function sessionSlug(cwd: string): string {
   return cwd.replaceAll(/[/.]/g, "-");
 }
 
-/** The runs dir `emet dispatch` writes to: the git common dir's, via the single resolver. */
+function holdsCodexTranscripts(runsDirectory: string): boolean {
+  try {
+    return readdirSync(runsDirectory).some((runId) =>
+      existsSync(path.join(runsDirectory, runId, "codex")),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The runs dir to read Codex transcripts from: the first candidate of the single
+ * resolver that already holds a `<run>/codex` directory, else its write target.
+ */
 function runRoot(root: string): string {
-  const [writeTarget] = resolveRunsDirectoriesSync(root);
-  return writeTarget ?? path.join(root, ".emet", "runs");
+  const candidates = resolveRunsDirectoriesSync(root);
+  return (
+    candidates.find((candidate) => holdsCodexTranscripts(candidate)) ??
+    candidates[0] ??
+    path.join(root, ".emet", "runs")
+  );
 }
 
 /** Extracts `major.minor.patch` from `codex --version` output, or `undefined`. */

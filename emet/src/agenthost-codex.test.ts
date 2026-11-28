@@ -86,6 +86,12 @@ describe("codexHost data", () => {
     expect(codexHost.sessionTranscriptPath("slug", "run2", worktree)).toBe(
       path.join(main, ".emet", "runs", "run2", "codex", "slug.jsonl"),
     );
+    expect(codexHost.workerTranscriptRoot(worktree)).toBe(sharedRuns);
+    mkdirSync(path.join(main, ".emet", "runs", "run2", "codex"), { recursive: true });
+    expect(codexHost.workerTranscriptRoot(worktree)).toBe(path.join(main, ".emet", "runs"));
+    expect(codexHost.workerTranscriptRoot("/ignored", worktree)).toBe(
+      path.join(main, ".emet", "runs"),
+    );
   });
 
   test("sessions are wired to the Codex session store", async () => {

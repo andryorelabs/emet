@@ -21,6 +21,7 @@ import {
   findDispatchedRuns,
   resolveRunArtifactPath,
   resolveRunDir,
+  resolveRunsDirectoriesSync,
   readCompletionEvent,
   readProcessStartToken,
   readStallNudgeCount,
@@ -454,6 +455,22 @@ describe("resolveRunDir", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("resolvers fall back to the checkout when git cannot answer", async () => {
+    const missing = path.join(os.tmpdir(), "forge-runs-missing-root", "nope");
+    expect(resolveRunsDirectoriesSync(missing)).toEqual([path.join(missing, ".emet", "runs")]);
+    const artifact = await resolveRunArtifactPath("spec1", "approval.json", { repoRoot: missing });
+    expect(artifact.readPath).toBeNull();
+    expect(artifact.writePath).toBe(path.join(missing, ".emet", "runs", "spec1", "approval.json"));
+  });
+
+  test("resolveRunDir rejects an unsafe run id", async () => {
+    const failure = await resolveRunDir(os.tmpdir(), "../escape").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
   });
 
   test("findDispatchedRuns counts matches against all runs", async () => {
