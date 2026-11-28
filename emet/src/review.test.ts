@@ -34,6 +34,16 @@ const finding = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const bundle = (prefix: string) =>
+  Array.from({ length: 5 }, (_, index) =>
+    finding({
+      id: `${prefix}${index}`,
+      file: `${prefix}${index}.ts`,
+      line: 100 * (index + 1),
+      claim: "z".repeat(900),
+    }),
+  );
+
 const parseItems = (items: Record<string, unknown>[]) => parseFindings(JSON.stringify(items));
 
 function readRound(stdout: string): number | undefined {
@@ -425,6 +435,20 @@ describe("review run in process", () => {
     await run(["--ticket", "T-1", "--findings", clean]);
     expect(process.exitCode).toBe(0);
     expect(readRound(logs.join("\n"))).toBe(2);
+  });
+
+  test("a merged file of two 5 KB inputs round-trips through --merge --out and recording", async () => {
+    const first = path.join(repo, "a.json");
+    const second = path.join(repo, "b.json");
+    const merged = path.join(repo, "m.json");
+    writeFileSync(first, JSON.stringify(bundle("a")));
+    writeFileSync(second, JSON.stringify(bundle("b")));
+    await run(["--merge", first, second, "--out", merged]);
+    expect(Buffer.byteLength(readFileSync(merged, "utf8"))).toBeGreaterThan(8192);
+    process.exitCode = 0;
+    await run(["--ticket", "T-1", "--findings", merged]);
+    expect(errors).toEqual([]);
+    expect(readRound(logs.join("\n"))).toBe(1);
   });
 
   test("recheck resolves a finding through the CLI and refuses at the cap", async () => {
@@ -927,10 +951,25 @@ describe("review --merge CLI", () => {
     await run(["--merge", first, second]);
     spy.mockRestore();
     rmSync(dir, { recursive: true, force: true });
-    expect(lines).toEqual([
-      "F-001 blocker x.ts:10 bad (single)",
-      "F-009 blocker y.ts:50 bad (single)",
+    expect(JSON.parse(lines.join("\n"))).toMatchObject([
+      { id: "F-001", agreement: "single" },
+      { id: "F-009", agreement: "single" },
     ]);
+  });
+
+  test("--out writes the array to a file and keeps stdout as compact lines", async () => {
+    const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-merge-lines-")));
+    const first = path.join(dir, "a.json");
+    const out = path.join(dir, "m.json");
+    writeFileSync(first, JSON.stringify([finding({ id: "F-001", file: "x.ts", line: 10 })]));
+    const lines: string[] = [];
+    const spy = spyOn(console, "log").mockImplementation(
+      (...args) => void lines.push(args.join(" ")),
+    );
+    await run(["--merge", first, first, "--out", out]);
+    spy.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+    expect(lines).toEqual(["F-001 blocker x.ts:10 bad (both)"]);
   });
 
   test("--out writes the merged JSON array", async () => {
@@ -957,6 +996,13 @@ describe("findings caps and compact output", () => {
     const [parsed] = parseFindings(JSON.stringify([finding({ claim: "é".repeat(2000) })]));
     expect(Buffer.byteLength(parsed?.claim ?? "")).toBeLessThanOrEqual(MAX_CLAIM_BYTES);
     expect(parsed?.claim).not.toContain("\uFFFD");
+  });
+
+  test("the cap measures the compact form, not indentation", () => {
+    const many = Array.from({ length: 7 }, (_, index) =>
+      finding({ id: `F${index}`, claim: "y".repeat(900) }),
+    );
+    expect(parseFindings(JSON.stringify(many, null, 8))).toHaveLength(7);
   });
 
   test("a findings file over 8 KB is rejected", () => {

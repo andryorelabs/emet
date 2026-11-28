@@ -122,9 +122,11 @@ export function extractLockfilePackageNames(diff: string): readonly string[] {
 export async function buildReviewPackage(
   base: string,
   head: string,
-  cwd: string = process.cwd(),
+  startDirectory: string = process.cwd(),
   options: ReviewPackageOptions = {},
 ): Promise<ReviewPackage> {
+  const toplevel = await runGit(["rev-parse", "--show-toplevel"], startDirectory);
+  const cwd = toplevel.exitCode === 0 ? toplevel.stdout.trim() || startDirectory : startDirectory;
   const contextLines = options.contextLines ?? DEFAULT_CONTEXT_LINES;
   const maxPackageBytes = options.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES;
   const range = `${base}..${head}`;

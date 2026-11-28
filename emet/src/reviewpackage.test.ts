@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -95,6 +95,39 @@ function gitIn(directory: string, ...args: string[]): string {
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
   return result.stdout.toString().trim();
 }
+
+describe("buildReviewPackage from a subdirectory", () => {
+  test("a package built from a subdirectory matches the one from the root", async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "forge-review-package-sub-"));
+    try {
+      gitIn(directory, "init", "-q", "-b", "main");
+      gitIn(directory, "config", "user.email", "t@example.com");
+      gitIn(directory, "config", "user.name", "t");
+      mkdirSync(path.join(directory, "sub"));
+      writeFileSync(path.join(directory, "sub", "inner.ts"), "a\n");
+      writeFileSync(path.join(directory, "outer.ts"), "a\n");
+      gitIn(directory, "add", "-A");
+      gitIn(directory, "commit", "-q", "-m", "init");
+      const rangeBase = gitIn(directory, "rev-parse", "HEAD");
+      writeFileSync(path.join(directory, "sub", "inner.ts"), "a\nINNER_CHANGE\n");
+      writeFileSync(path.join(directory, "outer.ts"), "a\nOUTER_CHANGE\n");
+      writeFileSync(path.join(directory, ".gitattributes"), "outer.ts linguist-generated\n");
+      gitIn(directory, "add", "-A");
+      gitIn(directory, "commit", "-q", "-m", "change");
+      const rangeHead = gitIn(directory, "rev-parse", "HEAD");
+      const fromRoot = await buildReviewPackage(rangeBase, rangeHead, directory);
+      const fromSub = await buildReviewPackage(rangeBase, rangeHead, path.join(directory, "sub"));
+      expect(fromRoot.ok && fromSub.ok).toBe(true);
+      if (!fromRoot.ok || !fromSub.ok) return;
+      expect(fromSub.content).toBe(fromRoot.content);
+      expect(fromSub.content).toContain("INNER_CHANGE");
+      expect(fromSub.content).toContain(".gitattributes");
+      expect(fromSub.content).not.toContain("OUTER_CHANGE");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("buildReviewPackage exclusions and size cap", () => {
   test("generated files and lockfiles appear only in the numstat section", async () => {

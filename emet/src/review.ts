@@ -17,12 +17,12 @@ import path from "node:path";
 
 import { ForgeConfigError, loadForgeConfigWithDefaults, resolveRepoRoot } from "./config";
 import { BINARY, resolveRunDir } from "./names";
-import { isOneOf } from "./narrow";
+import { isObject, isOneOf } from "./narrow";
 import { writePhase } from "./phase";
 
 const USAGE = `usage: ${BINARY} review --ticket <ticket> --findings <file|-> [--changed <a,b>] [--base <ref>]
        ${BINARY} review --ticket <ticket> --coverage <file|-> [--expect S1,S3]
-       ${BINARY} review --merge <a.json> <b.json>
+       ${BINARY} review --merge <a.json> <b.json> [--out <file>]
        ${BINARY} review --ticket <ticket> --escalate --model <model>
        ${BINARY} review --ticket <ticket> --rule <what> --why <why> --cost <cost>
        ${BINARY} review --ticket <ticket> --rulings
@@ -165,12 +165,6 @@ function parseOptionalFindingFields(
 }
 
 export function parseFindings(text: string): Finding[] {
-  const size = Buffer.byteLength(text);
-  if (size > MAX_FINDINGS_BYTES) {
-    throw new ForgeConfigError(
-      `findings file is ${size} bytes; the cap is ${MAX_FINDINGS_BYTES}. Report fewer, shorter findings`,
-    );
-  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -178,6 +172,14 @@ export function parseFindings(text: string): Finding[] {
     throw new ForgeConfigError("findings are not valid JSON");
   }
   if (!Array.isArray(parsed)) throw new ForgeConfigError("findings must be a JSON array");
+  const merged =
+    parsed.length > 0 && parsed.every((entry) => isObject(entry) && "agreement" in entry);
+  const size = Buffer.byteLength(JSON.stringify(parsed));
+  if (!merged && size > MAX_FINDINGS_BYTES) {
+    throw new ForgeConfigError(
+      `findings file is ${size} bytes; the cap is ${MAX_FINDINGS_BYTES}. Report fewer, shorter findings`,
+    );
+  }
   return parsed.map(parseFinding);
 }
 
@@ -673,7 +675,11 @@ function runMerge(argv: readonly string[]): void {
     parseFindings(readFileSync(second, "utf8")),
   );
   const outFile = readFlagValue(argv, "--out");
-  if (outFile !== undefined) writeFileSync(outFile, `${JSON.stringify(merged, null, 2)}\n`);
+  if (outFile === undefined) {
+    console.log(JSON.stringify(merged, null, 2));
+    return;
+  }
+  writeFileSync(outFile, `${JSON.stringify(merged)}\n`);
   for (const entry of merged) {
     console.log(`${formatFindingLine(entry)} (${entry.agreement ?? "single"})`);
   }
