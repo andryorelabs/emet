@@ -129,8 +129,7 @@ describe("review run in process with a base, coverage and merge", () => {
     ]);
     await run(["--ticket", "T-1", "--coverage", file, "--expect", "S1"]);
     expect(process.exitCode).toBe(0);
-    const printed: unknown = JSON.parse(logs.join("\n"));
-    expect(isObject(printed) && printed.coverage).toHaveLength(1);
+    expect(logs).toEqual(["coverage met 1 partial 0 unmet 0 open 0"]);
   });
 
   test("a coverage verdict whose test name is missing from the file opens VG-S1", async () => {
