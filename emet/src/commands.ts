@@ -656,6 +656,21 @@ export function findCommand(name: string): CommandSpec | undefined {
   return COMMANDS.find((command) => command.name === name);
 }
 
+/** The `--json` error code of a command's exit 1, for commands where "findings" misleads. */
+const FAILURE_CODES: Readonly<Record<string, string>> = {
+  "review-run": "review-run-failed",
+  verify: "verify-failed",
+  ci: "ci-failed",
+  validate: "invalid-spec",
+  "spec-merge": "spec-merge-failed",
+  land: "land-failed",
+  gate: "gate-failed",
+  doctor: "doctor-failed",
+  preflight: "preflight-failed",
+  dispatch: "dispatch-failed",
+  tracker: "tracker-failed",
+};
+
 /** The error code a failing exit code maps to under `--json`. */
 export function outcomeCode(commandName: string, exitCode: number): string {
   if (commandName === "ask" && exitCode === commandOutcomes.ask.sliceTimeout) {
@@ -665,7 +680,7 @@ export function outcomeCode(commandName: string, exitCode: number): string {
   if (commandName === "review-package" && exitCode === commandOutcomes["review-package"].badRange) {
     return "bad-range";
   }
-  if (exitCode === exitCodes.findings) return "findings";
+  if (exitCode === exitCodes.findings) return FAILURE_CODES[commandName] ?? "findings";
   if (exitCode === exitCodes.usage) return "usage";
   if (exitCode === exitCodes.internal) return "internal";
   return `exit-${exitCode}`;

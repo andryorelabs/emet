@@ -129,6 +129,21 @@ describe("resolveCodexModel", () => {
     expect(resolveCodexModel("session", DEFAULT_FORGE_CONFIG, cachePath).effort).toBe("medium");
   });
 
+  test("resolves every role to the only listed model", () => {
+    writeCache([{ slug: "gpt-6-luna" }]);
+    const roles = [
+      "worker",
+      "workerOverride",
+      "reviewerMedium",
+      "reviewerHigh",
+      "triage",
+      "session",
+    ] as const;
+    for (const role of roles) {
+      expect(resolveCodexModel(role, DEFAULT_FORGE_CONFIG, cachePath).model).toBe("gpt-6-luna");
+    }
+  });
+
   test("treats an unreadable cache like a missing one", () => {
     writeFileSync(cachePath, "not json");
     expect(resolveCodexModel("triage", DEFAULT_FORGE_CONFIG, cachePath).model).toBe("gpt-6-luna");

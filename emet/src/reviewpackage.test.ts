@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -74,7 +74,7 @@ describe("emet review-package CLI", () => {
     const out = path.join(repo, "pkg.md");
     const result = runCli(base, head, "--out", out);
     expect(result.exitCode).toBe(0);
-    expect(readFileSync(out, "utf8")).toContain("## Diff (-U10)");
+    expect(readFileSync(out, "utf8")).toContain("## Diff (-U3)");
   });
 
   test("exits 3 on an empty range", () => {
@@ -87,5 +87,94 @@ describe("emet review-package CLI", () => {
 
   test("exits 2 on missing arguments", () => {
     expect(runCli(base).exitCode).toBe(2);
+  });
+});
+
+function gitIn(directory: string, ...args: string[]): string {
+  const result = Bun.spawnSync(["git", ...args], { cwd: directory });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  return result.stdout.toString().trim();
+}
+
+describe("buildReviewPackage from a subdirectory", () => {
+  test("a package built from a subdirectory matches the one from the root", async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "forge-review-package-sub-"));
+    try {
+      gitIn(directory, "init", "-q", "-b", "main");
+      gitIn(directory, "config", "user.email", "t@example.com");
+      gitIn(directory, "config", "user.name", "t");
+      mkdirSync(path.join(directory, "sub"));
+      writeFileSync(path.join(directory, "sub", "inner.ts"), "a\n");
+      writeFileSync(path.join(directory, "outer.ts"), "a\n");
+      gitIn(directory, "add", "-A");
+      gitIn(directory, "commit", "-q", "-m", "init");
+      const rangeBase = gitIn(directory, "rev-parse", "HEAD");
+      writeFileSync(path.join(directory, "sub", "inner.ts"), "a\nINNER_CHANGE\n");
+      writeFileSync(path.join(directory, "outer.ts"), "a\nOUTER_CHANGE\n");
+      writeFileSync(path.join(directory, ".gitattributes"), "outer.ts linguist-generated\n");
+      gitIn(directory, "add", "-A");
+      gitIn(directory, "commit", "-q", "-m", "change");
+      const rangeHead = gitIn(directory, "rev-parse", "HEAD");
+      const fromRoot = await buildReviewPackage(rangeBase, rangeHead, directory);
+      const fromSub = await buildReviewPackage(rangeBase, rangeHead, path.join(directory, "sub"));
+      expect(fromRoot.ok && fromSub.ok).toBe(true);
+      if (!fromRoot.ok || !fromSub.ok) return;
+      expect(fromSub.content).toBe(fromRoot.content);
+      expect(fromSub.content).toContain("INNER_CHANGE");
+      expect(fromSub.content).toContain(".gitattributes");
+      expect(fromSub.content).not.toContain("OUTER_CHANGE");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("buildReviewPackage exclusions and size cap", () => {
+  test("generated files and lockfiles appear only in the numstat section", async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "forge-review-package-gen-"));
+    try {
+      gitIn(directory, "init", "-q", "-b", "main");
+      gitIn(directory, "config", "user.email", "t@example.com");
+      gitIn(directory, "config", "user.name", "t");
+      writeFileSync(path.join(directory, ".gitattributes"), "gen.ts linguist-generated\n");
+      writeFileSync(path.join(directory, "gen.ts"), "one\n");
+      writeFileSync(path.join(directory, "bun.lock"), "{\n}\n");
+      writeFileSync(path.join(directory, "src.ts"), "keep\n");
+      gitIn(directory, "add", "-A");
+      gitIn(directory, "commit", "-q", "-m", "init");
+      const rangeBase = gitIn(directory, "rev-parse", "HEAD");
+      writeFileSync(path.join(directory, "gen.ts"), "GENERATED_BODY\n");
+      writeFileSync(
+        path.join(directory, "bun.lock"),
+        '{\n  "packages": {\n    "left-pad": ["left-pad@1.3.0", "", {}, "x"],\n  }\n}\n',
+      );
+      writeFileSync(path.join(directory, "src.ts"), "keep\nREAL_CHANGE\n");
+      gitIn(directory, "add", "-A");
+      gitIn(directory, "commit", "-q", "-m", "change");
+      const rangeHead = gitIn(directory, "rev-parse", "HEAD");
+      const result = await buildReviewPackage(rangeBase, rangeHead, directory);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const [beforeDiff = "", diffBody = ""] = result.content.split("## Diff (-U3)");
+      expect(beforeDiff).toContain("## Numstat");
+      expect(beforeDiff).toContain("gen.ts");
+      expect(beforeDiff).toContain("bun.lock");
+      expect(beforeDiff).toContain("left-pad");
+      expect(diffBody).toContain("REAL_CHANGE");
+      expect(diffBody).not.toContain("GENERATED_BODY");
+      expect(diffBody).not.toContain("left-pad");
+      const tiny = await buildReviewPackage(rangeBase, rangeHead, directory, {
+        maxPackageBytes: 100,
+      });
+      expect(tiny).toMatchObject({ ok: false, problem: "oversized" });
+      if (!tiny.ok) expect(tiny.detail).toContain("bytes");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("contextLines sets the diff context", async () => {
+    const result = await buildReviewPackage(base, head, repo, { contextLines: 7 });
+    expect(result.ok && result.content.includes("## Diff (-U7)")).toBe(true);
   });
 });

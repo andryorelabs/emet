@@ -4,3 +4,4 @@ codex/** linguist-generated
 .codex-plugin/** linguist-generated
 bun.lock linguist-generated
 skills-lock.json linguist-generated
+emet/src/embedded-tree.generated.ts linguist-generated

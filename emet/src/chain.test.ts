@@ -134,6 +134,38 @@ describe("emet chain", () => {
     });
   });
 
+  test("a chain under a nested worktree opens the tab in the main worktree and reports it", async () => {
+    const nested = path.join(repoRoot, ".claude", "worktrees", "x");
+    const base = depsFor(gateReply("chain"), { launcher: "orca", repoRoot: nested });
+    const runner: CommandRunner = (command) => {
+      recorder.commands.push([...command]);
+      if (command[1] === "gate") return Promise.resolve(gateReply("chain"));
+      if (command[1] === "worktree") {
+        return Promise.resolve({
+          exitCode: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { worktrees: [{ path: repoRoot, isMainWorktree: true }] },
+          }),
+          stderr: "",
+        });
+      }
+      if (command[1] === "terminal") {
+        return Promise.resolve({
+          exitCode: 0,
+          stdout: JSON.stringify({ ok: true, result: { terminal: { surface: "foreground" } } }),
+          stderr: "",
+        });
+      }
+      return Promise.resolve({ exitCode: 0, stdout: "{}", stderr: "" });
+    };
+    const outcome = await chainNextWave(REQUEST, { ...base, runner });
+    expect(outcome.orcaTab).toMatchObject({ opened: true, worktree: repoRoot });
+    const create = recorder.commands.find((c) => c[0] === "orca" && c[2] === "create");
+    expect(create).toContain(`path:${repoRoot}`);
+    expect(readJournalSegments().events[0]?.data.orcaTab).toMatchObject({ worktree: repoRoot });
+  });
+
   test("an unlisted child session is journaled as unverified", async () => {
     await chainNextWave(REQUEST, depsFor(gateReply("chain"), {}, false));
     expect(readJournalSegments().events[0]?.data.outcome).toBe("unverified");
@@ -274,7 +306,7 @@ describe("emet chain", () => {
 
   describe("describeOutcome and readDiskStats", () => {
     const gate = { decision: "chain", reasons: [], chargeAttempt: false } as const;
-    const base = { launched: false, verified: false, name: null, gate, issues: [] };
+    const base = { launched: false, verified: false, name: null, gate, issues: [], orcaTab: null };
 
     test("describes each outcome", () => {
       expect(describeOutcome({ ...base, launched: true, verified: true, name: "emet-1-w2" })).toBe(
@@ -283,6 +315,16 @@ describe("emet chain", () => {
       expect(describeOutcome({ ...base, launched: true, name: "emet-1-w2" })).toContain(
         "not yet listed",
       );
+      const tab = { opened: true, reason: "orca tab created", worktree: "/main", surface: "x" };
+      expect(
+        describeOutcome({
+          ...base,
+          launched: true,
+          verified: true,
+          name: "emet-1-w2",
+          orcaTab: tab,
+        }),
+      ).toBe("launched emet-1-w2\norca tab: opened (orca tab created) worktree=/main surface=x");
       expect(
         describeOutcome({
           ...base,

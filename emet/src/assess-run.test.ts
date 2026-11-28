@@ -202,10 +202,32 @@ describe("assess run()", () => {
   });
 
   test("dualReview is false for a medium tier", async () => {
+    await Bun.write(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ version: 1, review: { dual: "auto" } }),
+    );
     await commitFile("src/app.ts", "export const a = 1\n");
     const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
       dualReview: { run: false, reason: expect.stringContaining("tier") as unknown },
+    });
+  });
+
+  test("dualReview names review.dual is off for a medium tier by default", async () => {
+    await commitFile("src/app.ts", "export const a = 1\n");
+    const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
+      dualReview: { run: false, reason: "review.dual is off" },
+    });
+  });
+
+  test("a diff touching only linguist-generated files is passive", async () => {
+    await commitFile(".gitattributes", "gen/** linguist-generated\n");
+    await commitFile("gen/out.ts", "export const generated = 1\n");
+    const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
+      tier: "passive",
+      reasons: ["generated-only diff"],
     });
   });
 });

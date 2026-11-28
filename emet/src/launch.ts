@@ -52,9 +52,11 @@ export interface LaunchRequest {
   readonly permissionMode: string;
 }
 
-interface OrcaTabOutcome {
+export interface OrcaTabOutcome {
   readonly opened: boolean;
   readonly reason: string;
+  readonly worktree: string | null;
+  readonly surface: string | null;
 }
 
 export interface LaunchOutcome {
@@ -119,7 +121,9 @@ function findBlockingSessions(rows: readonly AgentRow[], specId: string, wave: n
 /**
  * Whether to try opening an Orca tab. `orca` forces the attempt, `bg` never
  * does, and `auto` asks the Orca runtime itself — `TERM_PROGRAM` is absent
- * in `claude --bg` sessions, so it cannot be the gate.
+ * in `claude --bg` sessions, so it cannot be the gate. `auto` also needs a
+ * usable desktop window: a reachable runtime without one has nowhere to
+ * render a tab.
  */
 async function shouldOpenOrcaTab(
   launcher: HandoffLauncher,
@@ -143,18 +147,130 @@ async function shouldOpenOrcaTab(
     const result = isObject(parsed) ? parsed.result : undefined;
     const runtime = isObject(result) ? result.runtime : undefined;
     const reachable = isObject(runtime) ? runtime.reachable : undefined;
-    return reachable === true
-      ? { attempt: true, reason: "orca runtime reachable" }
-      : { attempt: false, reason: "orca runtime not reachable" };
+    if (reachable !== true) return { attempt: false, reason: "orca runtime not reachable" };
+    const app = isObject(result) ? result.app : undefined;
+    const windowStatus = isObject(app) ? app.desktopWindowStatus : undefined;
+    return windowStatus === "available"
+      ? { attempt: true, reason: "orca runtime reachable with a desktop window" }
+      : {
+          attempt: false,
+          reason: `orca desktop window not usable (${typeof windowStatus === "string" ? windowStatus : "unknown"})`,
+        };
   } catch {
     return { attempt: false, reason: "orca status output was not JSON" };
   }
 }
 
+function parseOrcaWorktrees(
+  stdout: string,
+): { readonly path: string; readonly isMainWorktree: boolean }[] | null {
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    const result = isObject(parsed) ? parsed.result : undefined;
+    const rows = isObject(result) ? result.worktrees : undefined;
+    if (!Array.isArray(rows)) return null;
+    return rows.flatMap((row: unknown) =>
+      isObject(row) && typeof row.path === "string"
+        ? [{ path: row.path, isMainWorktree: row.isMainWorktree === true }]
+        : [],
+    );
+  } catch {
+    return null;
+  }
+}
+
+function isInside(parent: string, child: string): boolean {
+  return child === parent || child.startsWith(`${parent.replace(/\/+$/, "")}/`);
+}
+
 /**
- * `orca terminal create` reports `surface: "background"` plus a "could not
- * make it discoverable" warning for tabs that do render and run their
- * command, so only `ok` decides success here.
+ * Maps the repo root to a worktree Orca manages: the root itself when
+ * `orca worktree list` has it, else the main worktree whose directory
+ * contains it (a coordinator inside `.claude/worktrees/x`). `null` when the
+ * list was readable and holds neither; the repo root unchanged when the list
+ * cannot be read, so older Orca builds keep their previous behavior.
+ */
+async function resolveOrcaWorktree(
+  repoRoot: string,
+  runner: CommandRunner,
+): Promise<string | null> {
+  const listed = await runner(["orca", "worktree", "list", "--json"]);
+  const rows = listed.exitCode === 0 ? parseOrcaWorktrees(listed.stdout) : null;
+  if (rows === null) return repoRoot;
+  if (rows.some((row) => row.path === repoRoot)) return repoRoot;
+  const main = rows
+    .filter((row) => row.isMainWorktree && isInside(row.path, repoRoot))
+    .toSorted((left, right) => right.path.length - left.path.length)[0];
+  return main?.path ?? null;
+}
+
+function findTerminalField(parsed: unknown, field: string): string | null {
+  const result = isObject(parsed) ? parsed.result : undefined;
+  const terminal = isObject(result) ? result.terminal : undefined;
+  for (const holder of [result, terminal, parsed]) {
+    const value = isObject(holder) ? holder[field] : undefined;
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return null;
+}
+
+interface CreatedTab {
+  readonly outcome: OrcaTabOutcome;
+  readonly handle: string | null;
+}
+
+async function createOrcaTab(
+  worktree: string,
+  name: string,
+  command: string,
+  focus: boolean,
+  runner: CommandRunner,
+): Promise<CreatedTab> {
+  const result = await runner([
+    "orca",
+    "terminal",
+    "create",
+    "--worktree",
+    `path:${worktree}`,
+    "--title",
+    name,
+    "--command",
+    command,
+    ...(focus ? ["--focus"] : []),
+    "--json",
+  ]);
+  const failed = (reason: string): CreatedTab => ({
+    outcome: { opened: false, reason, worktree, surface: null },
+    handle: null,
+  });
+  if (result.exitCode !== 0) {
+    return failed(`orca terminal create failed (exit ${result.exitCode}): ${result.stderr.trim()}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    return failed("orca terminal create output was not JSON");
+  }
+  if (!isObject(parsed) || parsed.ok !== true) {
+    return failed("orca terminal create returned ok=false");
+  }
+  const surface = findTerminalField(parsed, "surface");
+  const handle = findTerminalField(parsed, "handle");
+  if (surface === "background") {
+    return {
+      outcome: { opened: false, reason: "orca tab opened in the background", worktree, surface },
+      handle,
+    };
+  }
+  return { outcome: { opened: true, reason: "orca tab created", worktree, surface }, handle };
+}
+
+/**
+ * Opens the tab in a managed worktree. A `surface: "background"` answer means
+ * the tab is not visible, so it is closed (when Orca reported its handle) and
+ * the create is retried exactly once with `--focus`; the close keeps the retry
+ * from leaving two tabs behind.
  *
  * The tab's command runs inside `bash -c` with the absolute `claude` path:
  * Orca rewrites a typed command that invokes `claude` (bare or by path) to
@@ -167,32 +283,25 @@ async function openOrcaTab(
   runner: CommandRunner,
   host: AgentHost,
 ): Promise<OrcaTabOutcome> {
-  const result = await runner([
-    "orca",
-    "terminal",
-    "create",
-    "--worktree",
-    `path:${request.repoRoot}`,
-    "--title",
-    name,
-    "--command",
-    `bash -c '${host.sessions.attachCommand(name).replace(/^claude(?= )/, Bun.which("claude") ?? "claude")}'`,
-    "--json",
-  ]);
-  if (result.exitCode !== 0) {
+  const worktree = await resolveOrcaWorktree(request.repoRoot, runner);
+  if (worktree === null) {
     return {
       opened: false,
-      reason: `orca terminal create failed (exit ${result.exitCode}): ${result.stderr.trim()}`,
+      reason: "repo root is not in orca worktree list and no main worktree contains it",
+      worktree: null,
+      surface: null,
     };
   }
-  try {
-    const parsed: unknown = JSON.parse(result.stdout);
-    return isObject(parsed) && parsed.ok === true
-      ? { opened: true, reason: "orca tab created" }
-      : { opened: false, reason: "orca terminal create returned ok=false" };
-  } catch {
-    return { opened: false, reason: "orca terminal create output was not JSON" };
+  const command = `bash -c '${host.sessions.attachCommand(name).replace(/^claude(?= )/, Bun.which("claude") ?? "claude")}'`;
+  const first = await createOrcaTab(worktree, name, command, false, runner);
+  if (first.outcome.surface !== "background") return first.outcome;
+  if (first.handle !== null) {
+    await runner(["orca", "terminal", "close", "--terminal", first.handle, "--tab", "--json"]);
   }
+  const second = await createOrcaTab(worktree, name, command, true, runner);
+  return second.outcome.surface === "background"
+    ? { ...second.outcome, reason: "orca tab stayed in the background after --focus" }
+    : second.outcome;
 }
 
 /** The spec and wave a run belongs to; `null` where neither phase file nor run id says. */
@@ -255,6 +364,7 @@ export function recordLaunchResult(
       outcome: verified ? "started" : "unverified",
       via,
       orcaTabOpened: outcome.orcaTab.opened,
+      orcaTab: { ...outcome.orcaTab },
     },
   });
 }
@@ -311,7 +421,15 @@ export async function launchWave(
   const decision = await shouldOpenOrcaTab(request.launcher, runner);
   const orcaTab = decision.attempt
     ? await openOrcaTab(request, name, runner, host)
-    : { opened: false, reason: `skipped: ${decision.reason}` };
+    : {
+        opened: false,
+        reason: `skipped: ${decision.reason}`,
+        worktree: null,
+        surface: null,
+      };
+  if (decision.attempt && !orcaTab.opened) {
+    console.error(`${BINARY} launch: no visible Orca tab for ${name}: ${orcaTab.reason}`);
+  }
 
   const outcome = {
     name,

@@ -54,10 +54,12 @@ function scriptedRunner(script: {
   agents: CommandResult[];
   launch?: CommandResult;
   orcaStatus?: CommandResult;
-  orcaCreate?: CommandResult;
+  orcaCreate?: CommandResult | CommandResult[];
+  orcaList?: CommandResult;
 }) {
   const calls: string[][] = [];
   const agentQueue = [...script.agents];
+  const createQueue = Array.isArray(script.orcaCreate) ? [...script.orcaCreate] : null;
   const runner: CommandRunner = (command) => {
     calls.push([...command]);
     const key = command.slice(0, 3).join(" ");
@@ -72,8 +74,17 @@ function scriptedRunner(script: {
         script.orcaStatus ?? { exitCode: 127, stdout: "", stderr: "not found" },
       );
     }
+    if (key === "orca worktree list") {
+      return Promise.resolve(script.orcaList ?? { exitCode: 127, stdout: "", stderr: "" });
+    }
+    if (key === "orca terminal close") {
+      return Promise.resolve(OK_EMPTY);
+    }
     if (key === "orca terminal create") {
-      return Promise.resolve(script.orcaCreate ?? json({ ok: true }));
+      if (createQueue !== null) return Promise.resolve(createQueue.shift() ?? json({ ok: true }));
+      return Promise.resolve(
+        (Array.isArray(script.orcaCreate) ? undefined : script.orcaCreate) ?? json({ ok: true }),
+      );
     }
     return Promise.reject(new Error(`unscripted command: ${command.join(" ")}`));
   };
@@ -184,7 +195,10 @@ describe("launch journal", () => {
 });
 
 const STARTED = json([{ id: "abc12345", name: "emet-AO-1880-w2" }]);
-const REACHABLE = json({ ok: true, result: { runtime: { reachable: true } } });
+const REACHABLE = json({
+  ok: true,
+  result: { app: { desktopWindowStatus: "available" }, runtime: { reachable: true } },
+});
 
 describe("waveSessionName", () => {
   test("matches the name the phases doc tells users to attach to", () => {
@@ -418,6 +432,8 @@ describe("orca decisions on unreadable output", () => {
     expect(outcome.orcaTab).toEqual({
       opened: false,
       reason: "orca terminal create output was not JSON",
+      worktree: "/repo",
+      surface: null,
     });
   });
 
@@ -431,6 +447,161 @@ describe("orca decisions on unreadable output", () => {
     expect(outcome.orcaTab).toEqual({
       opened: false,
       reason: "orca terminal create returned ok=false",
+      worktree: "/repo",
+      surface: null,
+    });
+  });
+});
+
+function worktreeList(rows: readonly { path: string; isMainWorktree: boolean }[]): CommandResult {
+  return json({ ok: true, result: { worktrees: rows } });
+}
+
+function createdTab(surface: string, handle = "term_1"): CommandResult {
+  return json({ ok: true, result: { terminal: { handle, surface } } });
+}
+
+describe("orca tab on a managed worktree", () => {
+  const nested = { ...REQUEST, repoRoot: "/code/emet/.claude/worktrees/x" };
+  const mainRows = [{ path: "/code/emet", isMainWorktree: true }];
+
+  test("maps an unmanaged repo root to the main worktree that contains it", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: REACHABLE,
+      orcaList: worktreeList(mainRows),
+      orcaCreate: createdTab("foreground"),
+    });
+    const outcome = await launchWave(nested, runner);
+    const create = calls.find((c) => c[0] === "orca" && c[2] === "create");
+    expect(create).toContain("path:/code/emet");
+    expect(outcome.orcaTab).toEqual({
+      opened: true,
+      reason: "orca tab created",
+      worktree: "/code/emet",
+      surface: "foreground",
+    });
+  });
+
+  test("prefers the deepest main worktree and ignores unreadable rows", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: REACHABLE,
+      orcaList: json({
+        ok: true,
+        result: {
+          worktrees: [
+            { path: "/code", isMainWorktree: true },
+            { path: "/code/emet", isMainWorktree: true },
+            { path: "/code/emet-linked", isMainWorktree: false },
+            { isMainWorktree: true },
+          ],
+        },
+      }),
+    });
+    await launchWave(nested, runner);
+    expect(calls.find((c) => c[0] === "orca" && c[2] === "create")).toContain("path:/code/emet");
+  });
+
+  test("falls back to the repo root when the worktree list is not JSON", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: REACHABLE,
+      orcaList: { exitCode: 0, stdout: "nope", stderr: "" },
+    });
+    await launchWave(nested, runner);
+    expect(calls.find((c) => c[0] === "orca" && c[2] === "create")).toContain(
+      `path:${nested.repoRoot}`,
+    );
+  });
+
+  test("keeps the repo root when Orca manages it", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: REACHABLE,
+      orcaList: worktreeList([...mainRows, { path: nested.repoRoot, isMainWorktree: false }]),
+    });
+    await launchWave(nested, runner);
+    expect(calls.find((c) => c[0] === "orca" && c[2] === "create")).toContain(
+      `path:${nested.repoRoot}`,
+    );
+  });
+
+  test("reports not opened without creating a tab when no worktree contains the root", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: REACHABLE,
+      orcaList: worktreeList([{ path: "/other", isMainWorktree: true }]),
+    });
+    const outcome = await launchWave(nested, runner);
+    expect(outcome.orcaTab.opened).toBe(false);
+    expect(outcome.orcaTab.worktree).toBeNull();
+    expect(calls.some((c) => c[0] === "orca" && c[2] === "create")).toBe(false);
+  });
+
+  test("a background surface closes the tab and retries once with --focus", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: REACHABLE,
+      orcaCreate: [createdTab("background"), createdTab("foreground", "term_2")],
+    });
+    const outcome = await launchWave(REQUEST, runner);
+    const creates = calls.filter((c) => c[0] === "orca" && c[2] === "create");
+    expect(creates).toHaveLength(2);
+    expect(creates[0]).not.toContain("--focus");
+    expect(creates[1]).toContain("--focus");
+    const close = calls.find((c) => c[0] === "orca" && c[2] === "close");
+    expect(close).toContain("term_1");
+    expect(outcome.orcaTab.opened).toBe(true);
+    expect(outcome.orcaTab.surface).toBe("foreground");
+  });
+
+  test("a second background surface is not opened and warns on stderr without a third try", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: REACHABLE,
+      orcaCreate: [createdTab("background"), createdTab("background", "term_2")],
+    });
+    const warnings: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      warnings.push(args);
+    };
+    try {
+      const outcome = await launchWave(REQUEST, runner);
+      expect(outcome.orcaTab.opened).toBe(false);
+      expect(outcome.orcaTab.surface).toBe("background");
+    } finally {
+      console.error = original;
+    }
+    expect(calls.filter((c) => c[0] === "orca" && c[2] === "create")).toHaveLength(2);
+    expect(String(warnings[0]?.[0])).toContain("no visible Orca tab");
+  });
+
+  test("auto skips the tab when the desktop window is not usable", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: json({
+        ok: true,
+        result: { app: { desktopWindowStatus: "blocked" }, runtime: { reachable: true } },
+      }),
+    });
+    const outcome = await launchWave(REQUEST, runner);
+    expect(outcome.orcaTab.opened).toBe(false);
+    expect(outcome.orcaTab.reason).toContain("blocked");
+    expect(calls.some((c) => c[0] === "orca" && c[2] === "create")).toBe(false);
+  });
+
+  test("the journal records the orcaTab outcome", async () => {
+    const { runner } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: REACHABLE,
+      orcaCreate: createdTab("foreground"),
+    });
+    await launchWave(REQUEST, runner);
+    expect(readJournalSegments().events[0]?.data.orcaTab).toMatchObject({
+      opened: true,
+      surface: "foreground",
     });
   });
 });

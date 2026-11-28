@@ -12,11 +12,12 @@
  * raises the tier one step (passive -> medium, medium -> high). It can never
  * lower a tier.
  *
- * Prints `{tier, reasons, reviewer:{model,effort}|null, browserVerify:{run,reason},
+ * Reasons are grouped by label with a count and up to three sample paths. Prints `{tier, reasons, reviewer:{model,effort}|null, browserVerify:{run,reason},
  * dualReview:{run,reason}}` as JSON. `dualReview.run` is true only at tier `high` on the `claude`
  * host with `review.dual` set to `auto` (the default is `off`), `codex` on PATH, the Codex
  * home's `auth.json` present and the `reviewerHigh` Codex model resolving. Tier
- * is `passive` (reviewer null: no review) for docs-only diffs, `high` when a changed path matches a
+ * is `passive` (reviewer null: no review) for docs-only or generated-only diffs (`linguist-generated`
+ * paths; a lockfile change stays `high`), `high` when a changed path matches a
  * high-risk token (built-in or `review.highRiskPaths`) or an added line
  * matches a dangerous-sink pattern, and `medium` otherwise.
  */
@@ -37,6 +38,7 @@ import {
 } from "./config";
 import { resolveBinaryOnPath } from "./dependencies";
 import { readEnv } from "./env";
+import { LOCKFILE_PATTERN, findGeneratedPaths } from "./reviewpackage";
 
 type AssessTier = "passive" | "medium" | "high";
 
@@ -107,6 +109,8 @@ export async function detectAssessEnvironment(
 export interface DiffInput {
   readonly paths: readonly string[];
   readonly addedLines: readonly { readonly path: string; readonly line: string }[];
+  /** Changed paths marked `linguist-generated`; they never raise the tier, except lockfiles. */
+  readonly generatedPaths?: readonly string[];
 }
 
 const USAGE = "usage: emet assess --base <ref> --head <ref> [--risk-line <text>] [--quick]";
@@ -128,11 +132,7 @@ const HIGH_RISK_PATH_RULES: readonly { readonly label: string; readonly pattern:
     pattern: /(^|\/)\.github\/workflows\/|(^|\/)\.gitlab-ci\.ya?ml$|(^|\/)\.circleci\//,
   },
   { label: "installer", pattern: /(^|[^a-z])install(er)?([^a-z]|$)/i },
-  {
-    label: "lockfile",
-    pattern:
-      /(^|\/)(bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|poetry\.lock|go\.sum|Gemfile\.lock|composer\.lock)$/,
-  },
+  { label: "lockfile", pattern: LOCKFILE_PATTERN },
   { label: "migration", pattern: /(^|[^a-z])migrations?([^a-z]|$)/i },
 ];
 
@@ -188,10 +188,10 @@ function evaluateDualReview(
   config: ForgeConfig,
   environment: AssessEnvironment,
 ): DualReview {
-  if (tier !== "high") return { run: false, reason: `the tier is ${tier}, not high` };
+  if (config.review.dual === "off") return { run: false, reason: "review.dual is off" };
   if (resolveAgentHostName(config) !== "claude")
     return { run: false, reason: "agentHost is not claude" };
-  if (config.review.dual === "off") return { run: false, reason: "review.dual is off" };
+  if (tier !== "high") return { run: false, reason: `the tier is ${tier}, not high` };
   if (!environment.codexOnPath) return { run: false, reason: "the codex binary is not on PATH" };
   if (!environment.codexAuthPresent)
     return { run: false, reason: "Codex is not signed in (no auth.json in the Codex home)" };
@@ -207,6 +207,23 @@ function evaluateDualReview(
   };
 }
 
+const SAMPLE_PATHS = 3;
+
+/** Groups `label -> paths` into one reason per label: a count and up to three sample paths. */
+function groupReasons(groups: ReadonlyMap<string, ReadonlySet<string>>): string[] {
+  return [...groups].map(([label, paths]) => {
+    const samples = [...paths].slice(0, SAMPLE_PATHS).join(", ");
+    const more = paths.size > SAMPLE_PATHS ? ", ..." : "";
+    return `${label}: ${paths.size} ${paths.size === 1 ? "path" : "paths"} (${samples}${more})`;
+  });
+}
+
+function addToGroup(groups: Map<string, Set<string>>, label: string, filePath: string): void {
+  const existing = groups.get(label);
+  if (existing) existing.add(filePath);
+  else groups.set(label, new Set([filePath]));
+}
+
 export function classifyDiff(
   input: DiffInput,
   config: ForgeConfig,
@@ -214,38 +231,49 @@ export function classifyDiff(
 ): AssessResult {
   const { models, review } = config;
 
-  if (input.paths.length === 0 || input.paths.every(isDocPath)) {
+  const generated = new Set(input.generatedPaths ?? []);
+  const reviewable = input.paths.filter(
+    (filePath) => !generated.has(filePath) || LOCKFILE_PATTERN.test(filePath),
+  );
+  if (reviewable.every(isDocPath)) {
+    const reason =
+      input.paths.length === 0
+        ? "empty diff"
+        : reviewable.length === 0
+          ? "generated-only diff"
+          : "docs-only diff";
     return {
       tier: "passive",
-      reasons: [input.paths.length === 0 ? "empty diff" : "docs-only diff"],
+      reasons: [reason],
       reviewer: null,
       browserVerify: evaluateBrowserVerify(input, config, null, environment),
       dualReview: evaluateDualReview("passive", config, environment),
     };
   }
 
-  const reasons: string[] = [];
+  const groups = new Map<string, Set<string>>();
   const extraTokens = review.highRiskPaths.map((token) => token.toLowerCase());
-  for (const filePath of input.paths) {
+  for (const filePath of reviewable) {
     const rule = HIGH_RISK_PATH_RULES.find((candidate) => candidate.pattern.test(filePath));
     if (rule) {
-      reasons.push(`high-risk path (${rule.label}): ${filePath}`);
+      addToGroup(groups, `high-risk path (${rule.label})`, filePath);
       continue;
     }
     const lowered = filePath.toLowerCase();
     const extra = extraTokens.find((token) => lowered.includes(token));
-    if (extra) reasons.push(`high-risk path (review.highRiskPaths "${extra}"): ${filePath}`);
+    if (extra) addToGroup(groups, `high-risk path (review.highRiskPaths "${extra}")`, filePath);
   }
 
   for (const { path: filePath, line } of input.addedLines) {
+    if (generated.has(filePath)) continue;
     const sink = DANGEROUS_SINKS.find((candidate) => candidate.pattern.test(line));
-    if (sink) reasons.push(`dangerous sink (${sink.label}): ${filePath}`);
+    if (sink) addToGroup(groups, `dangerous sink (${sink.label})`, filePath);
   }
 
-  if (reasons.length > 0) {
+  if (groups.size > 0) {
     return {
       tier: "high",
-      reasons: [...new Set(reasons)],
+      reasons: groupReasons(groups),
       reviewer: models.reviewer.high,
       browserVerify: evaluateBrowserVerify(input, config, models.reviewer.high, environment),
       dualReview: evaluateDualReview("high", config, environment),
@@ -288,7 +316,11 @@ export function applyRiskLine(
   return { tier, reasons, reviewer, browserVerify, dualReview };
 }
 
-export function parseDiffInput(nameOnlyOutput: string, patch: string): DiffInput {
+export function parseDiffInput(
+  nameOnlyOutput: string,
+  patch: string,
+  generatedPaths: readonly string[] = [],
+): DiffInput {
   const paths = nameOnlyOutput.split("\0").filter((entry) => entry.length > 0);
   const addedLines: { path: string; line: string }[] = [];
   let currentPath = "";
@@ -299,7 +331,7 @@ export function parseDiffInput(nameOnlyOutput: string, patch: string): DiffInput
       addedLines.push({ path: currentPath, line: line.slice(1) });
     }
   }
-  return { paths, addedLines };
+  return { paths, addedLines, ...(generatedPaths.length > 0 ? { generatedPaths } : {}) };
 }
 
 function readFlagValue(argv: readonly string[], flag: string): string | undefined {
@@ -334,7 +366,9 @@ export async function run(argv: string[]): Promise<void> {
     const { config } = await loadForgeConfigWithDefaults(repoRoot);
     const nameOnly = await gitDiff(repoRoot, ["-z", "--name-only", base, head, "--"]);
     const patch = await gitDiff(repoRoot, ["-U0", base, head, "--"]);
-    const input = parseDiffInput(nameOnly, patch);
+    const changedPaths = nameOnly.split("\0").filter((entry) => entry.length > 0);
+    const generatedPaths = await findGeneratedPaths(changedPaths, repoRoot);
+    const input = parseDiffInput(nameOnly, patch, generatedPaths);
     const environment = await detectAssessEnvironment();
     const classified = classifyDiff(input, config, environment);
     const riskLine = readFlagValue(argv, "--risk-line");

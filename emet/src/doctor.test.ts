@@ -25,6 +25,7 @@ import {
   checkTrackerTarget,
   createEnvironmentProbes,
   checkWorktreeForkBase,
+  findCodexRoleWarnings,
   findMergeCommitWarnings,
   parseAllowedMergeMethods,
   findSpecsWarnings,
@@ -1657,5 +1658,36 @@ describe("codexConfigTomlPath", () => {
       "/x/codex/config.toml",
     );
     expect(codexConfigTomlPath({}, "/home/me")).toBe("/home/me/.codex/config.toml");
+  });
+});
+
+function cacheWith(slugs: readonly string[]): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "doctor-codex-"));
+  const file = path.join(dir, "models_cache.json");
+  const models = slugs.map((slug) => ({
+    slug,
+    visibility: "list",
+    supported_reasoning_levels: ["low", "medium", "high", "xhigh"].map((effort) => ({ effort })),
+  }));
+  writeFileSync(file, JSON.stringify({ models }));
+  return file;
+}
+
+describe("findCodexRoleWarnings", () => {
+  test("is silent when every role resolves", () => {
+    expect(findCodexRoleWarnings(DEFAULT_FORGE_CONFIG, cacheWith(["gpt-6-luna"]))).toEqual([]);
+  });
+
+  test("names each role that resolves to nothing", () => {
+    const warnings = findCodexRoleWarnings(DEFAULT_FORGE_CONFIG, cacheWith(["gpt-4o"]));
+    expect(warnings).toHaveLength(6);
+    expect(warnings.join("\n")).toContain("reviewerHigh");
+    expect(warnings.join("\n")).toContain("gpt-4o");
+  });
+
+  test("is silent when no models cache exists", () => {
+    expect(findCodexRoleWarnings(DEFAULT_FORGE_CONFIG, "/nonexistent/models_cache.json")).toEqual(
+      [],
+    );
   });
 });
