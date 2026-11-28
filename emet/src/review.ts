@@ -82,6 +82,28 @@ export function emptyLedger(ticket: string): Ledger {
   return { ticket, rounds: 0, fixRounds: 0, findings: [], rulings: [] };
 }
 
+/** Longest claim a finding keeps, in UTF-8 bytes; longer claims are truncated. */
+export const MAX_CLAIM_BYTES = 1024;
+
+/** Largest findings file `parseFindings` accepts, in UTF-8 bytes. */
+export const MAX_FINDINGS_BYTES = 8192;
+
+const LINE_CLAIM_CHARS = 160;
+
+function truncateToBytes(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  let end = maxBytes;
+  const bytes = Buffer.from(text);
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString("utf8");
+}
+
+/** Formats one finding as `id severity file:line claim`, the claim flattened and cut to 160 characters. */
+export function formatFindingLine(entry: Finding): string {
+  const claim = entry.claim.replace(/\s+/g, " ").trim().slice(0, LINE_CLAIM_CHARS);
+  return `${entry.id} ${entry.severity} ${entry.file}:${entry.line} ${claim}`;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -110,7 +132,7 @@ function parseFinding(raw: unknown, index: number): Finding {
     line,
     severity,
     kind,
-    claim,
+    claim: truncateToBytes(claim, MAX_CLAIM_BYTES),
     ...parseOptionalFindingFields(raw, id),
   };
 }
@@ -143,6 +165,12 @@ function parseOptionalFindingFields(
 }
 
 export function parseFindings(text: string): Finding[] {
+  const size = Buffer.byteLength(text);
+  if (size > MAX_FINDINGS_BYTES) {
+    throw new ForgeConfigError(
+      `findings file is ${size} bytes; the cap is ${MAX_FINDINGS_BYTES}. Report fewer, shorter findings`,
+    );
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -644,7 +672,16 @@ function runMerge(argv: readonly string[]): void {
     parseFindings(readFileSync(first, "utf8")),
     parseFindings(readFileSync(second, "utf8")),
   );
-  console.log(JSON.stringify(merged, null, 2));
+  const outFile = readFlagValue(argv, "--out");
+  if (outFile !== undefined) writeFileSync(outFile, `${JSON.stringify(merged, null, 2)}\n`);
+  for (const entry of merged) {
+    console.log(`${formatFindingLine(entry)} (${entry.agreement ?? "single"})`);
+  }
+}
+
+function printOpen(header: string, open: readonly Finding[]): void {
+  console.log(`${header} open ${open.length}`);
+  for (const entry of open) console.log(formatFindingLine(entry));
 }
 
 export async function run(argv: string[]): Promise<void> {
@@ -716,9 +753,7 @@ export async function run(argv: string[]): Promise<void> {
       const stillOpen = triageOrder(
         rechecked.ledger.findings.filter((entry) => entry.status === "open"),
       );
-      console.log(
-        JSON.stringify({ fixRounds: rechecked.ledger.fixRounds, open: stillOpen }, null, 2),
-      );
+      printOpen(`fixRound ${rechecked.ledger.fixRounds}`, stillOpen);
       process.exitCode = stillOpen.length > 0 ? 1 : 0;
       return;
     }
@@ -734,7 +769,11 @@ export async function run(argv: string[]): Promise<void> {
       if (!recorded.ok) throw new ForgeConfigError(recorded.reason);
       saveLedger(repoRoot, recorded.ledger);
       const open = triageOrder(recorded.ledger.findings.filter((entry) => entry.status === "open"));
-      console.log(JSON.stringify({ coverage: recorded.ledger.coverage, open }, null, 2));
+      const counts = VERDICTS.map(
+        (verdict) =>
+          `${verdict} ${(recorded.ledger.coverage ?? []).filter((entry) => entry.verdict === verdict).length}`,
+      );
+      console.log(`coverage ${counts.join(" ")} open ${open.length}`);
       process.exitCode = open.length > 0 ? 1 : 0;
       return;
     }
@@ -762,7 +801,7 @@ export async function run(argv: string[]): Promise<void> {
     saveLedger(repoRoot, base === undefined ? result.ledger : { ...result.ledger, base });
     writePhase(repoRoot, { phase: "review", wave: null, spec: null, runId: null });
     const open = triageOrder(result.ledger.findings.filter((entry) => entry.status === "open"));
-    console.log(JSON.stringify({ round: result.ledger.rounds, open }, null, 2));
+    printOpen(`round ${result.ledger.rounds}`, open);
     process.exitCode = open.length > 0 ? 1 : 0;
   } catch (error: unknown) {
     if (error instanceof ForgeConfigError) {

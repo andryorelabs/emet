@@ -17,6 +17,8 @@ import {
   parseVerdicts,
   recordCoverage,
   recordRecheck,
+  formatFindingLine,
+  MAX_CLAIM_BYTES,
   recordRound,
   run,
   triageOrder,
@@ -34,9 +36,9 @@ const finding = (over: Record<string, unknown> = {}) => ({
 
 const parseItems = (items: Record<string, unknown>[]) => parseFindings(JSON.stringify(items));
 
-function readRound(stdout: string): unknown {
-  const parsed: unknown = JSON.parse(stdout);
-  return isObject(parsed) ? parsed.round : undefined;
+function readRound(stdout: string): number | undefined {
+  const match = /^round (\d+) open \d+/m.exec(stdout);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
 }
 
 describe("parseFindings", () => {
@@ -843,10 +845,7 @@ describe("review CLI with a base and coverage", () => {
       [{ s: "S1", verdict: "met", test: { file: "new.ts", name: "CHANGED" } }],
     );
     expect(result.exitCode).toBe(1);
-    const printed: unknown = JSON.parse(result.stdout);
-    expect(isObject(printed) && printed.coverage).toHaveLength(1);
-    const open = isObject(printed) && Array.isArray(printed.open) ? printed.open : [];
-    expect(open.map((entry: unknown) => isObject(entry) && entry.id)).toEqual(["VG-S2"]);
+    expect(result.stdout.trim()).toBe("coverage met 1 partial 0 unmet 0 open 1");
     review([], [finding({ id: "F1", severity: "minor" })]);
     expect(ledger().findings.find((entry) => entry.id === "VG-S2")?.status).toBe("open");
   });
@@ -928,7 +927,50 @@ describe("review --merge CLI", () => {
     await run(["--merge", first, second]);
     spy.mockRestore();
     rmSync(dir, { recursive: true, force: true });
-    const merged: unknown = JSON.parse(lines.join("\n"));
-    expect(merged).toMatchObject([{ agreement: "single" }, { id: "F-009", agreement: "single" }]);
+    expect(lines).toEqual([
+      "F-001 blocker x.ts:10 bad (single)",
+      "F-009 blocker y.ts:50 bad (single)",
+    ]);
+  });
+
+  test("--out writes the merged JSON array", async () => {
+    const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-merge-out-")));
+    const first = path.join(dir, "a.json");
+    const out = path.join(dir, "merged.json");
+    writeFileSync(first, JSON.stringify([finding({ id: "F-001" })]));
+    const spy = spyOn(console, "log").mockImplementation(() => undefined);
+    await run(["--merge", first, first, "--out", out]);
+    spy.mockRestore();
+    const merged: unknown = JSON.parse(readFileSync(out, "utf8"));
+    rmSync(dir, { recursive: true, force: true });
+    expect(merged).toMatchObject([{ id: "F-001", agreement: "both" }]);
+  });
+});
+
+describe("findings caps and compact output", () => {
+  test("a 5 KB claim is truncated to 1 KB", () => {
+    const [parsed] = parseFindings(JSON.stringify([finding({ claim: "x".repeat(5000) })]));
+    expect(parsed?.claim).toHaveLength(MAX_CLAIM_BYTES);
+  });
+
+  test("truncation never splits a multibyte character", () => {
+    const [parsed] = parseFindings(JSON.stringify([finding({ claim: "é".repeat(2000) })]));
+    expect(Buffer.byteLength(parsed?.claim ?? "")).toBeLessThanOrEqual(MAX_CLAIM_BYTES);
+    expect(parsed?.claim).not.toContain("\uFFFD");
+  });
+
+  test("a findings file over 8 KB is rejected", () => {
+    const many = Array.from({ length: 12 }, (_, index) =>
+      finding({ id: `F${index}`, claim: "y".repeat(900) }),
+    );
+    expect(() => parseFindings(JSON.stringify(many))).toThrow(/8192/);
+  });
+
+  test("formatFindingLine prints one line with the claim cut to 160 characters", () => {
+    const line = parseFindings(JSON.stringify([finding({ claim: `a\n${"b".repeat(400)}` })])).map(
+      formatFindingLine,
+    )[0];
+    expect(line).not.toContain("\n");
+    expect(line).toBe(`F1 blocker a.ts:3 a ${"b".repeat(158)}`);
   });
 });
