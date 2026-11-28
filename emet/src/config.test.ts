@@ -901,7 +901,9 @@ describe("agentHost and codex section", () => {
       codex.models.triage,
       codex.models.session,
     ]) {
-      expect(["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-luna"]).toContain(choice.fallback.at(-1));
+      const lastFallback = choice.fallback.at(-1);
+      expect(lastFallback).toBeDefined();
+      expect(["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-luna"]).toContain(lastFallback ?? "");
     }
     expect(codex.models.session.planEffort).toBe("high");
     await writeConfig({ codex: {} });

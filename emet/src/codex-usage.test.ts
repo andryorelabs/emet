@@ -70,7 +70,9 @@ describe("codexCostUsd", () => {
 
   test("orders tiers and falls back for an unknown model", () => {
     expect(codexCostUsd("gpt-6.1-sol", tokens)).toBeCloseTo(14.2);
-    expect(codexCostUsd("gpt-6-luna", tokens)).toBeLessThan(codexCostUsd("gpt-6.1-terra", tokens));
+    expect(codexCostUsd("gpt-5.6-luna", tokens)).toBeLessThan(
+      codexCostUsd("gpt-5.6-terra", tokens),
+    );
     expect(codexCostUsd("mystery", tokens)).toBe(codexCostUsd("gpt-6.1-sol", tokens));
   });
 });
