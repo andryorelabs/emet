@@ -16,6 +16,7 @@ async function resolveSharedRoot(): Promise<string> {
 
 const USAGE = `usage: emet results --run <id> --write <ticket> --status <status> --report <path> --risk "<Risk: ...>" [--root <dir>]
        emet results --run <id> --read <ticket> [--root <dir>]
+       emet results --run <id> --continue <ticket> [--root <dir>]
 
 status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
 Files live in <git-common-dir>/.emet/runs/<id>/results/<ticket>.json, shared by every worktree
@@ -36,6 +37,45 @@ function resultPath(resultsDirectory: string, ticket: string): string {
     throw new Error(`invalid ticket id: ${ticket}`);
   }
   return path.join(resultsDirectory, `${ticket}.json`);
+}
+
+/** Same-worker continuations allowed per ticket before a fresh `workerAttempts` retry. */
+export const MAX_CONTINUATIONS = 1;
+
+export interface ContinuationGrant {
+  readonly granted: boolean;
+  readonly count: number;
+}
+
+function continuationPath(resultsDirectory: string, ticket: string): string {
+  return resultPath(resultsDirectory, `${ticket}.continuation`);
+}
+
+/** Number of continuations already spent on `ticket` in this run. */
+export function readContinuationCount(resultsDirectory: string, ticket: string): number {
+  const target = continuationPath(resultsDirectory, ticket);
+  if (!existsSync(target)) return 0;
+  const parsed: unknown = JSON.parse(readFileSync(target, "utf8"));
+  if (!isObject(parsed) || typeof parsed.count !== "number" || !Number.isInteger(parsed.count)) {
+    throw new Error("continuation record is malformed");
+  }
+  return parsed.count;
+}
+
+/**
+ * Spends one same-worker continuation for `ticket`: granted while fewer than
+ * {@link MAX_CONTINUATIONS} were spent, after which the Coordinator charges a
+ * fresh `workerAttempts` retry instead.
+ */
+export function recordContinuation(resultsDirectory: string, ticket: string): ContinuationGrant {
+  const count = readContinuationCount(resultsDirectory, ticket);
+  if (count >= MAX_CONTINUATIONS) return { granted: false, count };
+  mkdirSync(resultsDirectory, { recursive: true });
+  writeFileSync(
+    continuationPath(resultsDirectory, ticket),
+    `${JSON.stringify({ count: count + 1 })}\n`,
+  );
+  return { granted: true, count: count + 1 };
 }
 
 function validateResult(result: WorkerResult): void {
@@ -89,6 +129,7 @@ export async function run(argv: string[]): Promise<void> {
   const resultsDirectory = path.join(resolveRunDir(root).path, "runs", runId, "results");
   const writeTicket = readFlag(argv, "--write");
   const readTicket = readFlag(argv, "--read");
+  const continueTicket = readFlag(argv, "--continue");
 
   try {
     if (writeTicket !== undefined) {
@@ -108,6 +149,12 @@ export async function run(argv: string[]): Promise<void> {
         reportPath,
         risk,
       });
+      return;
+    }
+    if (continueTicket !== undefined) {
+      const grant = recordContinuation(resultsDirectory, continueTicket);
+      console.log(JSON.stringify(grant));
+      if (!grant.granted) process.exitCode = 1;
       return;
     }
     if (readTicket !== undefined) {
