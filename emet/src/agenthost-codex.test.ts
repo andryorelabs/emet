@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -20,6 +20,11 @@ const scratch: string[] = [];
 afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+function git(cwd: string, ...args: string[]): void {
+  const result = Bun.spawnSync(["git", ...args], { cwd });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+}
 
 function fakeRun(args: string[], script: object) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "fake-codex-"));
@@ -49,6 +54,38 @@ describe("codexHost data", () => {
     );
     expect(codexHost.workerTranscriptRoot("/ignored", "/p")).toBe("/p/.emet/runs");
     expect(codexHost.workerTranscriptGlob).toBe("*/codex/*.jsonl");
+  });
+
+  test("transcript paths resolve through the git common dir from a worktree", () => {
+    const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "codex-host-runs-")));
+    scratch.push(base);
+    const main = path.join(base, "main");
+    const worktree = path.join(base, "wt");
+    mkdirSync(main);
+    git(main, "init", "-q", "-b", "trunk");
+    git(
+      main,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "i",
+    );
+    git(main, "worktree", "add", "-q", "-b", "wt", worktree);
+    const sharedRuns = path.join(main, ".git", ".emet", "runs");
+    expect(codexHost.workerTranscriptRoot(worktree)).toBe(sharedRuns);
+    expect(codexHost.workerTranscriptRoot("/ignored", worktree)).toBe(sharedRuns);
+    expect(codexHost.sessionTranscriptPath("slug", "run1", worktree)).toBe(
+      path.join(sharedRuns, "run1", "codex", "slug.jsonl"),
+    );
+    mkdirSync(path.join(main, ".emet", "runs", "run2", "dispatch"), { recursive: true });
+    expect(codexHost.sessionTranscriptPath("slug", "run2", worktree)).toBe(
+      path.join(main, ".emet", "runs", "run2", "codex", "slug.jsonl"),
+    );
   });
 
   test("sessions are wired to the Codex session store", async () => {

@@ -2,6 +2,7 @@ import path from "node:path";
 
 import type { AgentHost, HostRegistry, PluginInfo } from "./agenthost";
 import { listCodexSessions, resolveSessionRoot, startCodexSession } from "./codex-session";
+import { resolveRunDirSync, resolveRunsDirectoriesSync } from "./runs";
 
 const SKILLS_PLUGIN_ID = "mattpocock-skills@mattpocock";
 const SCAFFOLD_BRANCH_PATTERN = "^worktree-(agent-.+)$";
@@ -18,8 +19,10 @@ function sessionSlug(cwd: string): string {
   return cwd.replaceAll(/[/.]/g, "-");
 }
 
-function runRoot(home: string | undefined): string {
-  return path.join(home ?? process.cwd(), ".emet", "runs");
+/** The runs dir `emet dispatch` writes to: the git common dir's, via the single resolver. */
+function runRoot(root: string): string {
+  const [writeTarget] = resolveRunsDirectoriesSync(root);
+  return writeTarget ?? path.join(root, ".emet", "runs");
 }
 
 /** Extracts `major.minor.patch` from `codex --version` output, or `undefined`. */
@@ -67,8 +70,8 @@ export const codexHost: AgentHost = {
   anchorProcessName: "codex",
   sessionSlug,
   sessionTranscriptPath: (slug, runId, home) =>
-    path.join(runRoot(home), runId, "codex", `${slug}.jsonl`),
-  workerTranscriptRoot: (_cwd, home) => runRoot(home),
+    path.join(resolveRunDirSync(home ?? process.cwd(), runId), "codex", `${slug}.jsonl`),
+  workerTranscriptRoot: (cwd, home) => runRoot(home ?? cwd),
   workerTranscriptGlob: "*/codex/*.jsonl",
   transcriptFormat: "codex-jsonl",
   isAgentWorktree: (dir) => dir.includes(`${path.sep}.emet${path.sep}worktrees${path.sep}agent-`),
