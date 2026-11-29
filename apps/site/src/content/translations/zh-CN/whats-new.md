@@ -2,8 +2,18 @@
 title: 新功能
 description: emet 的发布说明：每个版本都有哪些变化。
 seoTitle: "emet 新功能：发布说明"
-sourceHash: 68a8e260bc8c91a3
+sourceHash: d1aec3b799b135eb
 ---
+
+## 0.24.0
+
+2026-11-29
+
+### 变更
+
+- `handoff.autoChain` 现在默认为 `true`：没有 `handoff.autoChain` 键时，一个干净且已合并、且仍有剩余波次的波次会启动下一个波次，而不是打印 `/emet:run --dispatch <spec-id>`。在 `handoff` 下设置 `"autoChain": false` 即可保留旧行为。
+- `review.dual` 现在默认为 `off`：没有 `review.dual` 设置的仓库只运行一个审查者，`emet assess` 会打印 `dualReview.run: false` 及原因 "review.dual is off"。使用 `auto` 时，双重审查只在 Claude Code 主机上运行，要求 `codex` 在 PATH 中、存在 `~/.codex/auth.json`，并且高级审查者的 Codex 模型可解析；否则 `emet assess` 会打印原因。
+- 默认的 Codex 模型除分诊（`gpt-6-luna`）外，所有角色均为 `gpt-5.6-terra`，备用模型为 `gpt-5.6-luna` 和 `gpt-6-luna`。
 
 ## 0.23.1
 

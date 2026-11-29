@@ -2,8 +2,18 @@
 title: 新機能
 description: emet のリリースノート。各バージョンでの変更点をまとめています。
 seoTitle: "emet の新機能: リリースノート"
-sourceHash: 68a8e260bc8c91a3
+sourceHash: d1aec3b799b135eb
 ---
+
+## 0.24.0
+
+2026-11-29
+
+### 変更
+
+- `handoff.autoChain` の既定値が `true` になりました。`handoff.autoChain` キーがない場合、クリーンにマージされ、残りのウェーブがあるウェーブは、`/emet:run --dispatch <spec-id>` を表示する代わりに次のウェーブを起動します。従来の動作を維持するには、`handoff` の下に `"autoChain": false` を設定してください。
+- `review.dual` の既定値が `off` になりました。`review.dual` の設定がないリポジトリでは 1 人のレビュアーだけが実行され、`emet assess` は理由 "review.dual is off" とともに `dualReview.run: false` を表示します。`auto` では、Claude Code ホスト上で `codex` が PATH にあり、`~/.codex/auth.json` が存在し、上位レビュアーの Codex モデルが解決できる場合にのみデュアルレビューが実行されます。そうでない場合は `emet assess` が理由を表示します。
+- 既定の Codex モデルは、トリアージ (`gpt-6-luna`) を除くすべてのロールで `gpt-5.6-terra` で、フォールバックは `gpt-5.6-luna` と `gpt-6-luna` です。
 
 ## 0.23.1
 

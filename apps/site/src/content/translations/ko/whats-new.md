@@ -2,8 +2,18 @@
 title: 새로운 소식
 description: emet 릴리스 노트. 각 버전에서 무엇이 바뀌었는지 정리합니다.
 seoTitle: "emet 새로운 소식: 릴리스 노트"
-sourceHash: 68a8e260bc8c91a3
+sourceHash: d1aec3b799b135eb
 ---
+
+## 0.24.0
+
+2026-11-29
+
+### 변경됨
+
+- `handoff.autoChain`의 기본값이 `true`가 되었습니다. `handoff.autoChain` 키가 없으면, 깔끔하게 병합되었고 남은 웨이브가 있는 웨이브는 `/emet:run --dispatch <spec-id>`를 출력하는 대신 다음 웨이브를 시작합니다. 이전 동작을 유지하려면 `handoff` 아래에 `"autoChain": false`를 설정하세요.
+- `review.dual`의 기본값이 `off`가 되었습니다. `review.dual` 설정이 없는 저장소는 리뷰어 한 명만 실행하며, `emet assess`는 "review.dual is off"라는 이유와 함께 `dualReview.run: false`를 출력합니다. `auto`에서는 Claude Code 호스트에서 `codex`가 PATH에 있고, `~/.codex/auth.json`이 있으며, 상위 리뷰어의 Codex 모델이 확인될 때만 듀얼 리뷰가 실행됩니다. 그렇지 않으면 `emet assess`가 이유를 출력합니다.
+- 기본 Codex 모델은 트리아지(`gpt-6-luna`)를 제외한 모든 역할에서 `gpt-5.6-terra`이며, 대체 모델은 `gpt-5.6-luna`와 `gpt-6-luna`입니다.
 
 ## 0.23.1
 
