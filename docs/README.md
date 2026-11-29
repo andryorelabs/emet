@@ -63,8 +63,10 @@ An index of every document in this repository. Terms follow [GLOSSARY.md](../GLO
 
 ## Specs
 
+- [`specs/coordinator-runtime.md`](specs/coordinator-runtime.md): the living spec of the coordinator runtime: memory search, subagent tool allowlists, auto-chain, the run directory resolver, guards, Orca tabs, prompt size, compaction recovery, worker continuation and setup budgets.
 - [`specs/dev-tooling.md`](specs/dev-tooling.md): the living spec of the dev tooling: toolchain pins matching the pin table, the pinned zizmor action, and major bumps fixed in code.
 - [`specs/promote-sync.md`](specs/promote-sync.md): the living spec of the promote sync: when the `main` to `develop` sync pull request opens, how it merges, why a skip is reported, and where the hold marker lives.
+- [`specs/review-pipeline.md`](specs/review-pipeline.md): the living spec of the review pipeline: generated-file exclusion, oversized packages, assess tiers, findings caps, dual review defaults and Codex model resolution.
 - [`specs/standalone-install.md`](specs/standalone-install.md): the living spec of the standalone install: the embedded install tree, `emet self install`, self-update, uninstall and doctor checks.
 - [`specs/translations.md`](specs/translations.md): the living spec of the Website translations: every published page current in each locale, and code, paths, links and front matter keys preserved.
 - [`specs/website.md`](specs/website.md): the living spec of the Website UI: shadcn base-nova components, React islands that hydrate on interaction, static controls and the production build audit.

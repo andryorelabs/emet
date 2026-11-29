@@ -1,8 +1,8 @@
-# Phases 6–7 — dispatch and per-worker implementation
+# Phase 6 — dispatch
 
 Loaded in every mode. Also load `worker-prompt.md` and `tracker-<kind>.md`
 (`<kind>` from `emet.config.json`'s `tracker.kind`) before Phase 6
-dispatches anything. Continues in `phases-8-review.md` (review and gate,
+dispatches anything. The worker's own steps live in `worker-prompt.md`. Continues in `phases-8-review.md` (review and gate,
 plus `reviewer-prompt.md`), `phases-8-landing.md` (landing and close-out) and `phases-9-handoff.md` (wave close and hand off).
 
 ## Phase 6 — Dispatch
@@ -67,29 +67,17 @@ single pool shared **host-wide**, by every coordinator on this machine across
 every repo, not just this one; see "Concurrency"). A denied reservation, a
 "no free slot", or a denial from the memory-headroom brake (distinct message —
 this host is low on `MemAvailable`, not merely out of slots) all drop that
-ticket from this wave; it does not get dispatched. **Never call the claims/slots mutex inline via `bun -e`** — an
-untypechecked snippet with its positional arguments in the wrong order is
-exactly how a real run lost its reservation silently and ended up with no
-mutex at all (see `${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`). Always go through the `emet`
-CLI. If dispatch is aborted after some slots were already acquired (e.g. a
+ticket from this wave; it does not get dispatched. **Never call the claims/slots mutex through an inline snippet** (`bun -e`):
+only the `emet` CLI (`${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`, INC-285). If dispatch is aborted after some slots were already acquired (e.g. a
 later ticket in the same batch fails its freshness re-check), release them
 with `emet slots --release --run <runId>` before ending the phase —
 otherwise those slots stay occupied until the wave's own
 `emet cleanup --run <runId>` at close-out.
 
 For each ticket in the batch, get its worktree lock reason _before_ the
-`Agent` call and put it in that worker's prompt:
-
-```
-emet lock-reason --run <runId> --ticket <ticket>
-```
-
-Never assemble that string yourself — it's the same INC-285 shape as calling
-the claims/slots functions through an inline `bun -e` snippet
-(`${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`), and it carries a `slug=` field only a command
-running in _your_ cwd can get right. `emet lock-reason` honors this repo's
-`worktree.lockReason` override if it has one, and refuses to emit a reason
-this CLI's own parser can't read back.
+`Agent` call with `emet lock-reason --run <runId> --ticket <ticket>` and paste
+it verbatim into that worker's prompt (`worker-prompt.md` says why you never
+assemble it yourself).
 
 Launch up to `concurrency.waveSize` `Agent` calls in parallel (single
 message, multiple tool uses), each with `isolation: "worktree"` **and
@@ -120,7 +108,7 @@ for the real runs that exposed each of these — the last one is what closes the
 gap where `Agent({isolation: "worktree"})` nests every agent worktree under
 the **main checkout's** `.claude/worktrees/`, never the launching worktree's
 own, when dispatched from a non-main worktree such as an Orca one). Fix
-whatever it flags before proceeding to Phase 7 — don't let a bad dispatch run
+whatever it flags before waiting on the workers — don't let a bad dispatch run
 unattended for a whole wave.
 
 Keep the dispatch prompt small — **the full spec and sibling ticket bodies do
@@ -141,19 +129,11 @@ all fell back to `grep` + full `Read` and blew past the context-budget
 targets above when this was left as a "prefer grep" aside instead of a named
 command — see `${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`).
 
-Do **not** instruct workers to use `LSP` — verified across 97 subagent
-transcripts, `LSP` never reaches a worker regardless of `subagent_type` or
-`isolation: "worktree"`: it's a tool wired into the _main_ session only, and
-`ToolSearch("select:LSP")` returns "No matching deferred tools found" from
-inside every worker, every time (see `${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`). A worker
-that needs a real `findReferences` can `SendMessage` the coordinator, which
-does have `LSP`.
-
-Include, too: **a worker never dispatches agents of its own** — no `Agent`
-calls, no forks, not even for a quick read-only lookup. Phase 7 step 6's
-`code-review`-nesting prohibition below is the specific incident this came
-from (`${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`), but the rule itself is general, not
-code-review-specific.
+Do **not** instruct workers to use `LSP`: it never reaches a worker
+(`${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`). A worker that needs a real `findReferences`
+can `SendMessage` the coordinator (you). Workers also never dispatch agents of their own, and
+never background `Bash` (no completion notification reaches them); the
+worker prompt states both.
 
 The coordinator's own forks (a quick read-only lookup, a parallel scoped
 question) need the same discipline the coordinator already applies to
@@ -178,81 +158,13 @@ Use a short resume note instead (e.g. "resume wave close-out for run
 `<runId>`") — one that tells the next turn what state it's picking back up,
 not one that re-invokes the command that started it.
 
-## Phase 7 — Per-worker implementation
+A worker never runs the repo's end-to-end suite when `docs/agents/emet.md`/
+`commands.fullSuite.singleton` marks it a shared resource: it runs once per
+wave, in Phase 8, over the merged result.
 
-Inside each worktree, in order:
-
-1. If `.emet/handoff-<own ticket>.md` already exists in this worktree (a
-   resumed session picking its own prior work back up), read it first and
-   enumerate its `dead-ends:` in your first message before touching anything
-   else — that's the contract, and it's checkable directly from the
-   transcript. Otherwise: first `git worktree lock "$(git rev-parse
-   --show-toplevel)" --reason '<the reason the dispatch prompt gave you>'`
-   — before anything else, and using that exact string rather than a
-   regenerated one (the coordinator produced it with `emet lock-reason` in
-   Phase 6; a worker regenerating it stamps its own worktree's slug, which
-   is the one value it cannot get right). Then bootstrap per
-   `docs/agents/emet.md` — **use the silent/quiet flags it specifies** —
-   then `git checkout -b <branchPrefix>-<n>-<slug>` (`ticket.branchPrefix`
-   from `emet.config.json`) using the ticket's own id and a slug from its
-   title.
-   This branch is local-only and never pushed — the coordinator merges it
-   locally into the wave's integration branch in Phase 8 — so its name exists
-   purely for local debugging traceability ("which worker produced this
-   commit"), not for any tracker automation: a tracker's own PR-linked
-   automation can only match a _pushed_ branch, and this one never reaches
-   the remote.
-2. Run the branch/base check from `worker-prompt.md` (exit 42, no
-   self-repair). You never write the tracker: the coordinator marks `onStart`
-   at dispatch and posts your decisions from the handoff note and results.
-3. Do not call `ToolSearch("select:LSP")` — `LSP` is not available inside a
-   worker (verified: it's wired only into the coordinator's session; see
-   `${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`). Read the
-   ticket. Read a sibling's ticket/comments only if you actually need to
-   align with a decision it made — the dispatch prompt gave you IDs, not
-   bodies, on purpose (see Phase 6). Use `rg -n '<symbol>'` (or `sg run -p
-   '<pattern>' -l` for a structural question) instead of a full `Read`
-   whenever the question is "where is this used"/"what does this export";
-   never `Read` a file over ~400 lines whole — locate first, then `Read`
-   with `offset`/`limit`. Never `Read` a raw log, an RSC/flight payload, or a
-   full `error-context.md` (use `limit: 30` — the useful lines are first) —
-   `grep`/`grep -o` for the specific thing being hunted instead.
-4. Before writing any code, load every skill listed in the ticket's
-   `## Project skills` section with the `Skill` tool; if one isn't available,
-   `Read` `.claude/skills/<name>/SKILL.md` in your worktree instead. Follow
-   them alongside `tdd`; where a project skill conflicts with the ticket's
-   own hand-off, the ticket wins — note the conflict in a ticket comment.
-   Implement with the `tdd` skill at the seams the spec/ticket already
-   named, reaching for `diagnosing-bugs` if something gets stuck.
-5. Write/update `.emet/handoff-<own ticket>.md` at its three fixed
-   triggers — first green test, each closed dead-end, before each E2E run
-   (`emet handoff --check` enforces the exact format and budget; run it
-   in step 6 below). This is continuous, not a step you do once at the end.
-6. Self-check with whatever fast, worktree-safe, non-agentic checks
-   `docs/agents/emet.md` names for this repo (`commands.selfCheck` in
-   `emet.config.json`), **plus `emet handoff --check
-   .emet/handoff-<own ticket>.md`** — run them yourself, don't invoke the
-   review of your own. You're already a subagent; a review dispatched from
-   inside a subagent is exactly what caused two workers to hang mid-review
-   in the run that prompted this rule (`${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`). The
-   coordinator reviews once, in Phase 8, over the whole wave's integration
-   branch, where there's no nesting and the full diff is visible at once.
-7. Record real decisions in the handoff note as you make them.
-8. Commit(s) using this repo's normal commit convention, with the ticket
-   trailer (`commit.trailer`/`commit.trailerPosition`, `emet.config.json`)
-   as the last line of the body (never the first token — see
-   `docs/agents/emet.md` for why).
-9. **Always report**, never silently: full report to a file, recorded with
-   `emet results --run <runId> --write <ticket> --status
-   <DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT> --report <path> --risk
-   "<Risk: …>"`; the final message is at most 15 lines and ends with the
-   `Risk:` line (`none` only after checking shared-code callers).
-
-A worker never runs the repo's end-to-end test suite if `docs/agents/
-emet.md`/`commands.fullSuite.singleton` marks it a shared/singleton
-resource — that runs once per wave, in Phase 8, over the merged result. When
-a worker does run its own scoped E2E, use whatever quiet,
-stop-on-first-failure invocation `docs/agents/emet.md`'s
-"Shared/singleton resources" names — nothing extra to pass.
+After the batch is dispatched, end the turn and wait for each worker's
+completion notification. Never `sleep`-poll, never read a background task's
+`.output` file, and run `emet ci --wait` and `emet chain` as background Bash
+calls too, waiting for their notifications.
 
 Next: Phase 8 is in `phases-8-review.md` and `phases-8-landing.md`.

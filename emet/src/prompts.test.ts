@@ -15,25 +15,78 @@ const AGENTS_DIRECTORY = join(REPO_ROOT, "agents");
 const BYTE_CEILINGS: Readonly<Record<string, number>> = {
   "commands/doctor.md": 570,
   "commands/init.md": 570,
-  "commands/run.md": 9600,
+  "commands/run.md": 8920,
   "commands/setup.md": 1150,
   "emet/reference/incidents.md": 12950,
-  "emet/reference/phases-1-5.md": 12590,
-  "emet/reference/phases-quick.md": 2050,
-  "emet/reference/phases-6-7-dispatch.md": 16905,
-  "emet/reference/phases-8-landing.md": 9000,
+  "emet/reference/phases-1-5.md": 12420,
+  "emet/reference/phases-quick.md": 1950,
+  "emet/reference/phases-6-7-dispatch.md": 11160,
+  "emet/reference/phases-8-landing.md": 8880,
   "emet/reference/phases-8-spec-landing.md": 3850,
   "emet/reference/living-specs.md": 1330,
-  "emet/reference/phases-8-review.md": 9950,
-  "emet/reference/phases-9-handoff.md": 7770,
+  "emet/reference/phases-8-review.md": 9940,
+  "emet/reference/phases-9-handoff.md": 7220,
   "emet/reference/reviewer-prompt.md": 4500,
   "emet/reference/tracker-github.md": 3930,
   "emet/reference/tracker-linear.md": 5400,
   "emet/reference/tracker-local.md": 1870,
-  "emet/reference/worker-prompt.md": 7880,
+  "emet/reference/worker-prompt.md": 7730,
   "agents/emet-reviewer.md": 2300,
   "agents/emet-worker.md": 1360,
 };
+
+/**
+ * Files a coordinator loads per mode (the largest `tracker-<kind>.md`
+ * counted), so a prompt split cannot hide growth behind per-file ceilings.
+ */
+const MODE_FILES: Readonly<Record<string, readonly string[]>> = {
+  default: [
+    "commands/run.md",
+    "emet/reference/phases-1-5.md",
+    "emet/reference/phases-6-7-dispatch.md",
+    "emet/reference/worker-prompt.md",
+    "emet/reference/tracker-linear.md",
+    "emet/reference/phases-8-review.md",
+    "emet/reference/reviewer-prompt.md",
+    "emet/reference/phases-8-landing.md",
+    "emet/reference/phases-8-spec-landing.md",
+    "emet/reference/phases-9-handoff.md",
+    "emet/reference/living-specs.md",
+  ],
+  dispatch: [
+    "commands/run.md",
+    "emet/reference/phases-6-7-dispatch.md",
+    "emet/reference/worker-prompt.md",
+    "emet/reference/tracker-linear.md",
+    "emet/reference/phases-8-review.md",
+    "emet/reference/reviewer-prompt.md",
+    "emet/reference/phases-8-landing.md",
+    "emet/reference/phases-8-spec-landing.md",
+    "emet/reference/phases-9-handoff.md",
+    "emet/reference/living-specs.md",
+  ],
+  quick: [
+    "commands/run.md",
+    "emet/reference/phases-quick.md",
+    "emet/reference/phases-6-7-dispatch.md",
+    "emet/reference/worker-prompt.md",
+    "emet/reference/tracker-linear.md",
+    "emet/reference/phases-8-review.md",
+    "emet/reference/reviewer-prompt.md",
+    "emet/reference/phases-8-landing.md",
+    "emet/reference/phases-9-handoff.md",
+    "emet/reference/living-specs.md",
+  ],
+};
+
+const MODE_CEILINGS: Readonly<Record<string, number>> = {
+  default: 80900,
+  dispatch: 68500,
+  quick: 66700,
+};
+
+/** Total ceiling for every `emet/templates/*.tpl` file together. */
+const TEMPLATES_CEILING = 21000;
 
 /**
  * Hard cap for every reference file, independent of its ceiling: a prompt over
@@ -75,6 +128,79 @@ describe("prompt byte budget", () => {
       expect(size).toBeLessThanOrEqual(present(ceiling));
     });
   }
+});
+
+/**
+ * Sums the byte sizes of repo files.
+ * @param paths Repo-relative file paths.
+ * @returns The total size in bytes.
+ */
+function totalBytes(paths: readonly string[]): number {
+  return paths.reduce((sum, path) => sum + readFileSync(join(REPO_ROOT, path)).byteLength, 0);
+}
+
+describe("per-mode and template byte budgets", () => {
+  for (const [mode, files] of Object.entries(MODE_FILES)) {
+    test(`${mode} mode loads at most ${MODE_CEILINGS[mode]} bytes`, () => {
+      expect(totalBytes(files)).toBeLessThanOrEqual(present(MODE_CEILINGS[mode]));
+    });
+  }
+
+  test("emet/templates/*.tpl stay within their total ceiling", () => {
+    const templates = readdirSync(join(REPO_ROOT, "emet/templates"))
+      .filter((name) => name.endsWith(".tpl"))
+      .map((name) => `emet/templates/${name}`);
+    expect(templates.length).toBeGreaterThan(0);
+    expect(totalBytes(templates)).toBeLessThanOrEqual(TEMPLATES_CEILING);
+  });
+});
+
+describe("coordinator prompt rules", () => {
+  test("run.md ends with FEATURE and the dispatch reference has no Phase 7", () => {
+    const lines = readFileSync(join(REPO_ROOT, "commands/run.md"), "utf8").trimEnd().split("\n");
+    expect(lines.at(-1)).toBe("FEATURE: $ARGUMENTS");
+    expect(readReference("phases-6-7-dispatch.md")).not.toContain("## Phase 7");
+  });
+
+  test("worker static rules precede the ticket and forbid backgrounded Bash", () => {
+    const worker = readReference("worker-prompt.md");
+    const rule = worker.indexOf("Never use `run_in_background: true`");
+    expect(rule).toBeGreaterThan(-1);
+    expect(rule).toBeLessThan(worker.indexOf("{{ticket_body}}"));
+    const heading = worker.indexOf("\n## Ticket\n");
+    expect(heading).toBeGreaterThan(-1);
+    expect(heading).toBeLessThan(worker.indexOf("{{ticket_body}}"));
+    expect(worker.slice(0, heading)).not.toMatch(/\{\{(ticket_|branch_name|handoff_path)/);
+  });
+
+  test("Phase 8 uses the full review-run call, the failure rule and the recheck model", () => {
+    const review = readReference("phases-8-review.md").replaceAll("\n", " ");
+    for (const required of [
+      "--run <runId> --ticket <ticket> --package <file>",
+      "continue with the Claude reviewer only",
+      "models.reviewer.recheck",
+      "`oversized`",
+    ]) {
+      expect(review).toContain(required);
+    }
+  });
+
+  test("Phase 5 launches wave 1 and the background rules are stated", () => {
+    expect(readReference("phases-1-5.md")).toContain("emet launch <spec-id> --wave 1");
+    expect(readReference("phases-8-landing.md")).toContain("**background** Bash call");
+    expect(readReference("phases-9-handoff.md")).toContain("**background** Bash call");
+    expect(readReference("phases-6-7-dispatch.md")).toContain("`sleep`-poll");
+  });
+
+  test("the tracker templates point to tracker-<kind>.md", () => {
+    for (const kind of ["github", "linear", "local"]) {
+      const template = readFileSync(
+        join(REPO_ROOT, `emet/templates/issue-tracker-${kind}.md.tpl`),
+        "utf8",
+      );
+      expect(template).toContain(`reference/tracker-${kind}.md`);
+    }
+  });
 });
 
 describe("reference hard cap", () => {
@@ -263,7 +389,7 @@ describe("dual review dispatch", () => {
     const review = readReference("phases-8-review.md");
     for (const required of [
       "dualReview.run: true",
-      "emet review-run --tier high",
+      "emet review-run --run <runId>",
       "emet review --merge <claude.json> <codex.json>",
       'agreement: "single"',
       "emet review --rule",

@@ -5,15 +5,16 @@ Continues `phases-8-review.md` (review and gate); the hand-off is in
 wave`); with `landing.unit: spec` follow `phases-8-spec-landing.md` instead
 (`emet spec-branch integrate|sync|land`).
 
+With `landing.mode: merge`, skip to **Merge mode** below: everything between
+here and it (the PR, the closing line and CI) is PR mode only.
+
 The coordinator writes a tracker-state transition only where
 `emet.config.json`'s `tracker.transitions` names it `coordinator` for
 `onPrOpen`/`onPrMerge` (see `references/tracker-<kind>.md`) — never where a
 tracker's own PR-linked automation already marks it `automatic` (e.g.
 Linear's GitHub integration). If green and nothing was flagged: push the
 integration branch once, open one PR for this wave (never one per ticket —
-that's what makes running the shared suite once per wave enough). Write its body by invoking the skill with `pr` and following
-its template. It
-lists "Rulings I made" (`emet review --rulings`) and closes every ticket this wave completed using this repo's tracker's
+that's what makes running the shared suite once per wave enough). Write its body with the `pr` skill's template; it lists "Rulings I made" (`emet review --rulings`) and closes every ticket this wave completed using this repo's tracker's
 closing-keyword convention (`docs/agents/issue-tracker.md` — a plain
 `commit.trailer` only links without closing; it's for a ticket this wave
 touches but doesn't finish).
@@ -39,7 +40,9 @@ it fixed in the final report.
 1. `pr.autoMerge: false` → leave the PR open, skip cleanup of this wave's
    branches, and say so in the report.
 2. Wait for CI with `emet ci --pr <n> --wait --rerun-flakes` (add
-   `--timeout-minutes <m>`, default 30). It polls the checks, reruns each failed
+   `--timeout-minutes <m>`, default 30) as a **background** Bash call, then end
+   the turn and wait for its notification; never `sleep`-poll or read its
+   `.output` file. It polls the checks, reruns each failed
    check once through `gh run rerun --failed` (a check that then passes is a
    Flake), never merges, and prints `state: pass | fail | env-fault | timeout`,
    the failed checks and `flakeReruns`. A PR with no checks at all is `pass`
