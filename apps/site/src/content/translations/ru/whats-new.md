@@ -2,8 +2,18 @@
 title: Что нового
 description: Примечания к выпускам emet: что изменилось в каждой версии.
 seoTitle: "Что нового в emet: примечания к выпускам"
-sourceHash: 68a8e260bc8c91a3
+sourceHash: d1aec3b799b135eb
 ---
+
+## 0.24.0
+
+2026-11-29
+
+### Изменено
+
+- `handoff.autoChain` теперь по умолчанию `true`: без ключа `handoff.autoChain` чистая, влитая волна, после которой остаются волны, запускает следующую вместо вывода `/emet:run --dispatch <spec-id>`. Чтобы сохранить прежнее поведение, задайте `"autoChain": false` в разделе `handoff`.
+- `review.dual` теперь по умолчанию `off`: репозиторий без настройки `review.dual` запускает одного ревьюера, а `emet assess` выводит `dualReview.run: false` с причиной "review.dual is off". При `auto` двойное ревью запускается только на хосте Claude Code, когда `codex` есть в PATH, существует `~/.codex/auth.json` и определяется модель Codex старшего ревьюера; иначе `emet assess` выводит причину.
+- Модели Codex по умолчанию: `gpt-5.6-terra` для всех ролей, кроме triage (`gpt-6-luna`), с запасными `gpt-5.6-luna` и `gpt-6-luna`.
 
 ## 0.23.1
 

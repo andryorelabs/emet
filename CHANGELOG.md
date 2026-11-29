@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-29
+
 ### Changed
 
 - `handoff.autoChain` now defaults to `true`: with no `handoff.autoChain` key, a clean, merged wave with more waves left launches the next one instead of printing `/emet:run --dispatch <spec-id>`. Set `"autoChain": false` under `handoff` to keep the old behaviour.
@@ -695,7 +697,8 @@ and this project adheres to
 - Per-repo configuration through `forge.config.json`.
 - `install.sh`, which installs the CLI, command and agents.
 
-[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.23.1...HEAD
+[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/andryorelabs/emet/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/andryorelabs/emet/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/andryorelabs/emet/compare/v0.22.2...v0.23.0
 [0.22.2]: https://github.com/andryorelabs/emet/compare/v0.22.1...v0.22.2
