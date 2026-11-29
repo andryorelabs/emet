@@ -167,7 +167,10 @@ describe("coordinator prompt rules", () => {
     const rule = worker.indexOf("Never use `run_in_background: true`");
     expect(rule).toBeGreaterThan(-1);
     expect(rule).toBeLessThan(worker.indexOf("{{ticket_body}}"));
-    expect(worker.indexOf("## Ticket")).toBeLessThan(worker.indexOf("{{ticket_body}}"));
+    const heading = worker.indexOf("\n## Ticket\n");
+    expect(heading).toBeGreaterThan(-1);
+    expect(heading).toBeLessThan(worker.indexOf("{{ticket_body}}"));
+    expect(worker.slice(0, heading)).not.toMatch(/\{\{(ticket_|branch_name|handoff_path)/);
   });
 
   test("Phase 8 uses the full review-run call, the failure rule and the recheck model", () => {

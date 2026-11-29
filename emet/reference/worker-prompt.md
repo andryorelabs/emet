@@ -80,8 +80,8 @@ own — no forks, not even for a quick read-only lookup.
 
 1. Write the full report (changes, decisions, S# covered or not, dead-ends,
    test output tail) to a file, then record it:
-   `emet results --run {{run_id}} --write {{ticket_id}} --status
-   <DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT> --report .emet/report-{{ticket_id}}.md (untracked; never commit it) --risk
+   `emet results --run {{run_id}} --write <your ticket id> --status
+   <DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT> --report .emet/report-<your ticket id>.md (untracked; never commit it) --risk
    "<Risk: …>"`.
 2. Your final message is at most **15 lines**: status, S# covered, commit
    SHA(s), one line per concern/blocker, the report path. No diffs, no logs.
