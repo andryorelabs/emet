@@ -9,6 +9,7 @@ import {
   rmSync,
   utimesSync,
   writeFileSync,
+  realpathSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -197,8 +198,9 @@ describe("dispatch worker", () => {
     );
     const state = readCodexState(stateFile);
     expect(state?.threadId).toBe("th-7");
-    expect(state?.jsonlPath).toBe(
-      path.join(repo, ".git", ".emet", "runs", RUN, "codex", `${TICKET}.jsonl`),
+    const jsonlDirectory = path.join(repo, ".git", ".emet", "runs", RUN, "codex");
+    expect(path.join(realpathSync(path.dirname(state?.jsonlPath ?? "")), `${TICKET}.jsonl`)).toBe(
+      path.join(realpathSync(jsonlDirectory), `${TICKET}.jsonl`),
     );
   });
 

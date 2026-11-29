@@ -1673,6 +1673,45 @@ function cacheWith(slugs: readonly string[]): string {
   return file;
 }
 
+describe("doctor on a Codex host", () => {
+  test("prints the Codex models warning when no role resolves against the cache", () => {
+    const repo = mkdtempSync(path.join(os.tmpdir(), "emet-doctor-codex-repo-"));
+    const codexHome = mkdtempSync(path.join(os.tmpdir(), "emet-doctor-codex-home-"));
+    try {
+      writeFileSync(
+        path.join(repo, "emet.config.json"),
+        JSON.stringify({ version: 1, agentHost: "codex" }),
+      );
+      writeFileSync(
+        path.join(codexHome, "models_cache.json"),
+        JSON.stringify({
+          models: [
+            { slug: "gpt-4o", visibility: "list", supported_reasoning_levels: [{ effort: "low" }] },
+          ],
+        }),
+      );
+      const result = Bun.spawnSync(
+        [process.execPath, path.join(import.meta.dir, "doctor.ts"), repo],
+        {
+          env: {
+            ...process.env,
+            PATH: codexHome,
+            HOME: codexHome,
+            CODEX_HOME: codexHome,
+            EMET_SKIP_DEPENDENCY_CHECKS: "1",
+          },
+        },
+      );
+      const stdout = result.stdout.toString();
+      expect(stdout).toContain("Codex models:");
+      expect(stdout).toContain("reviewerHigh");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(codexHome, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("findCodexRoleWarnings", () => {
   test("is silent when every role resolves", () => {
     expect(findCodexRoleWarnings(DEFAULT_FORGE_CONFIG, cacheWith(["gpt-6-luna"]))).toEqual([]);
