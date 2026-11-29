@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { readResult, writeResult } from "./results";
+import { readContinuationCount, readResult, recordContinuation, writeResult } from "./results";
 
 let directory: string;
 
@@ -44,6 +44,18 @@ describe("worker results", () => {
     expect(() => {
       writeResult(directory, "CLA-1", { status: "DONE", reportPath: "r.md", risk: "none" });
     }).toThrow(/risk/i);
+  });
+
+  test("grants exactly one continuation per ticket", () => {
+    expect(readContinuationCount(directory, "CLA-1")).toBe(0);
+    expect(recordContinuation(directory, "CLA-1")).toEqual({ granted: true, count: 1 });
+    expect(recordContinuation(directory, "CLA-1")).toEqual({ granted: false, count: 1 });
+    expect(recordContinuation(directory, "CLA-2")).toEqual({ granted: true, count: 1 });
+  });
+
+  test("a continuation record never shadows the ticket result", () => {
+    recordContinuation(directory, "CLA-1");
+    expect(readResult(directory, "CLA-1")).toBeNull();
   });
 
   test("reading a missing result returns null", () => {
