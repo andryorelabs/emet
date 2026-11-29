@@ -200,8 +200,15 @@ describe("createCatalog", () => {
     await engram.install();
     expect(env.calls).toEqual([
       ["brew", "install", "gentleman-programming/tap/engram"],
-      ["engram", "setup", "claude-code"],
+      ["engram", "setup", "claude-code", "--protocol=slim"],
     ]);
+  });
+
+  test("engram plan passes the slim protocol and the firecrawl-local label states its cost", async () => {
+    const catalog = createCatalog(fakeEnv());
+    const steps = await itemOf(catalog, "engram").plan();
+    expect(JSON.stringify(steps)).toContain("--protocol=slim");
+    expect(itemOf(catalog, "firecrawl-local").label).toContain("always loads");
   });
 
   test("engram is present only when the binary and the plugin are both found", async () => {
