@@ -73,41 +73,32 @@ instead of one session accumulating every wave in the run (see
 2. Hand off to the next wave. Chain only when Phase 8's `emet gate <ticket>
    --waves-remaining <n>` answered `chain` for every ticket of this wave (it
    folds in `handoff.autoChain`, the merged PR, the green integration suite,
-   and nothing flagged); anything else — `merge` without `chain`, `hold`,
-   `stop`, `defer` — is a human step. To chain, launch it yourself:
-   - Run `emet chain --spec <spec-id> --wave <n+1> --ticket <ticket> --tier
-     … --ci … --integration … --waves-remaining <n>` from the repo root, as
-     its own Bash call, with the same gate flags as Phase 8. It runs `emet
-     gate`, and only on `chain` checks readiness (host memory, free disk and
-     inodes in the repo and `/tmp`, the `orca` CLI) and launches like `emet
-     launch <spec-id> --wave <n+1>`. Any other decision, a blocking readiness
-     problem (`low-memory`, `low-disk`, `low-inodes`, `orca-unavailable`) or an
-     existing session for that spec and wave exits 1 with the reasons and
-     launches nothing: report them and use the manual path below. The launch
-     refuses when a live `emet-<spec-id>-*` session
-     already exists, starts a detached `codex exec` running `$emet:run --dispatch <spec-id>` and records its thread id, so `codex exec resume <id>` continues it. It prints one JSON line. It prints one JSON line:
+   and nothing flagged); anything else is a human step. To chain, run `emet
+   chain --spec <spec-id> --wave <n+1> --ticket <ticket> --tier … --ci …
+   --integration … --waves-remaining <n>` from the repo root, as its own
+   **background** Bash call, with the same gate flags as Phase 8; end the turn
+   and wait for its notification (never `sleep`-poll or read its `.output`
+   file). It runs `emet gate`, and only on `chain` checks readiness (host
+   memory, free disk and inodes in the repo and `/tmp`, the `orca` CLI) and
+   launches like `emet launch <spec-id> --wave <n+1>`. Any other decision, a
+   blocking readiness problem (`low-memory`, `low-disk`, `low-inodes`,
+   `orca-unavailable`) or a live session for that spec and wave exits 1 with
+   the reasons and launches nothing: report them and use the manual path below.
+   - The launch starts a detached `codex exec` running `$emet:run --dispatch <spec-id>` and records its thread id, so `codex exec resume <id>` continues it. It prints one JSON line. It prints one JSON line:
      `{ name, id, attach, orcaTab: { opened, reason } }`.
-   - The permission mode comes from the config (default
-     `bypassPermissions`), **not** from this session: in `auto` mode the
-     classifier can deny a step like `gh pr merge` mid-wave and leave the
-     wave half-finished. `permissions.deny` rules and the `emet guard`
-     hook still apply in bypass. If Codex refuses the launch in that
-     mode (the bypass warning was never accepted interactively), relaunch
-     by hand with this session's own mode and say so in the report.
-   - Put `name` and `attach` in this wave's report, plus `orcaTab.reason`
-     when `orcaTab.opened` is `false`. A failed tab never stops the chain:
-     the wave already runs in the background, so report the `codex exec resume <id>` command. If `emet launch` itself exits non-zero, fall through to the
-     manual path below and report why.
-   - `launcher: auto` detects Orca by asking its runtime (`orca status`),
-     not `$TERM_PROGRAM`: a detached `codex exec` session has no `TERM_PROGRAM`, so
-     an env check would never fire on a chained launch.
+   - The permission mode comes from the config (default `bypassPermissions`),
+     **not** from this session: in `auto` mode the classifier can deny a step
+     like `gh pr merge` mid-wave. `permissions.deny` rules and the `emet guard`
+     hook still apply in bypass. If Codex refuses the launch in that mode,
+     relaunch by hand with this session's own mode and say so in the report.
+   - Put `name` and `attach` in this wave's report, plus `orcaTab.reason` when
+     `orcaTab.opened` is `false`. A failed tab never stops the chain: report the
+     `codex exec resume <id>` command. If the chain itself exits non-zero, fall through
+     to the manual path below and report why.
 
-   The same command covers a launch the user asks for by hand ("run the
-   wave in another session", including wave 1 of a `--draft` spec): use
-   `emet launch <spec-id> --wave <n>`, never a bare `codex exec`, which
-   skips the Orca tab and the duplicate-session check.
-
-   Otherwise print, verbatim, the command for the next wave:
+   A launch the user asks for by hand uses `emet launch <spec-id> --wave <n>`,
+   never a bare `codex exec`, which skips the Orca tab and the duplicate-session
+   check. Otherwise print, verbatim, the command for the next wave:
    `$emet:run --dispatch <spec-id>`.
 
 3. End the session here. Unless auto-chained, a human runs that command to
