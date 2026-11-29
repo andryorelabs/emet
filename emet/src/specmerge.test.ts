@@ -278,10 +278,10 @@ describe("run", () => {
     expect(errors.join("\n")).toContain("usage: emet spec-merge");
   });
 
-  test("exits 2 when the run has no deltas directory", async () => {
+  test("exits 0 with nothing to merge when the run has no deltas", async () => {
     await run(["--spec", "s1", "--root", root]);
-    expect(process.exitCode).toBe(2);
-    expect(errors.join("\n")).toContain("no deltas at");
+    expect(process.exitCode).toBe(0);
+    expect(logs.join("\n")).toContain("nothing to merge");
   });
 
   test("merges every delta and prints the written paths", async () => {

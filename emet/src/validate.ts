@@ -28,6 +28,7 @@ export interface PlanTicket {
   readonly blockedBy: readonly string[];
   readonly newSurfaceLines?: number;
   readonly estimatedPeakTokens?: number;
+  readonly bodyLines?: number;
   readonly folded: boolean;
 }
 
@@ -43,7 +44,10 @@ interface ValidationFinding {
     | "dependency-cycle"
     | "unknown-blocker"
     | "undersized-ticket"
-    | "coupled-surface-split";
+    | "coupled-surface-split"
+    | "spec-too-long"
+    | "spec-item-too-long"
+    | "ticket-body-too-long";
   readonly message: string;
 }
 
@@ -53,6 +57,20 @@ export interface ValidationResult {
 }
 
 const SPEC_ITEM_START = /^\s*[-*]\s+\*\*(S\d+)\*\*/;
+export const MAX_SPEC_WORDS = 650;
+export const MAX_SPEC_ITEM_LINES = 3;
+
+/** Counts the words of the spec's `## Specs` section, or of the whole spec when it has none. */
+function countSpecWords(specMarkdown: string): number {
+  const section = /^##\s+Specs\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(specMarkdown);
+  const text = section?.[1] ?? specMarkdown;
+  return text.split(/\s+/).filter((word) => word.length > 0).length;
+}
+
+function countItemLines(text: string): number {
+  return text.split("\n").filter((line) => line.trim().length > 0).length;
+}
+
 const SCENARIO_MARKER = /\bscenario\b|\bwhen\b[\s\S]*\bthen\b/i;
 
 /** Maps each S# to the text of its item, up to the next S# item or heading. */
@@ -117,7 +135,17 @@ export function validatePlan(
     add("error", "no-tickets", "plan has no tickets; write one folded ticket");
 
   const covered = new Set(input.tickets.flatMap((ticket) => ticket.covers));
+  const specWords = countSpecWords(input.specMarkdown);
+  if (specWords > MAX_SPEC_WORDS)
+    add("warn", "spec-too-long", `spec has ${specWords} words (> ${MAX_SPEC_WORDS}); tighten it`);
   for (const [id, text] of specItems) {
+    const itemLines = countItemLines(text);
+    if (itemLines > MAX_SPEC_ITEM_LINES)
+      add(
+        "warn",
+        "spec-item-too-long",
+        `${id} spans ${itemLines} lines (> ${MAX_SPEC_ITEM_LINES}); shorten it`,
+      );
     if (!covered.has(id)) add("error", "uncovered-spec-item", `${id} is not covered by any ticket`);
     if (!SCENARIO_MARKER.test(text))
       add("error", "missing-scenario", `${id} has no acceptance scenario`);
@@ -128,6 +156,13 @@ export function validatePlan(
     for (const id of ticket.covers) {
       if (!specItems.has(id))
         add("error", "unknown-spec-item", `${ticket.id} covers ${id}, which is not in the spec`);
+    }
+    if (ticket.bodyLines !== undefined && ticket.bodyLines > inlineMaxLines) {
+      add(
+        "warn",
+        "ticket-body-too-long",
+        `${ticket.id} body has ${ticket.bodyLines} lines (> sizing.inlineMaxLines ${inlineMaxLines}); shorten it`,
+      );
     }
     if (
       !ticket.folded &&
@@ -202,6 +237,12 @@ function parseTickets(raw: unknown): PlanTicket[] {
       typeof candidate.newSurfaceLines === "number" ? candidate.newSurfaceLines : undefined;
     const estimatedPeakTokens =
       typeof candidate.estimatedPeakTokens === "number" ? candidate.estimatedPeakTokens : undefined;
+    const bodyLines =
+      typeof candidate.bodyLines === "number"
+        ? candidate.bodyLines
+        : typeof candidate.body === "string"
+          ? candidate.body.split("\n").length
+          : undefined;
     return {
       id,
       covers: stringsField(candidate.covers, "covers", id),
@@ -210,6 +251,7 @@ function parseTickets(raw: unknown): PlanTicket[] {
       blockedBy: stringsField(candidate.blockedBy, "blockedBy", id),
       ...(newSurfaceLines === undefined ? {} : { newSurfaceLines }),
       ...(estimatedPeakTokens === undefined ? {} : { estimatedPeakTokens }),
+      ...(bodyLines === undefined ? {} : { bodyLines }),
       folded: candidate.folded === true,
     };
   });

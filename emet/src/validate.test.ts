@@ -99,6 +99,37 @@ describe("validatePlan", () => {
     expect(codes(unknown)).toContain("unknown-blocker");
   });
 
+  test("warns on a spec over 650 words, an S# over three lines and a long ticket body", () => {
+    const longSpec = `## Specs\n- **S1**: ${"word ".repeat(800)}scenario: when a then b.\n`;
+    const wordy = validatePlan({
+      specMarkdown: longSpec,
+      tickets: [ticket({ id: "A", covers: ["S1"] })],
+    });
+    expect(wordy.ok).toBe(true);
+    expect(codes(wordy)).toEqual(["spec-too-long"]);
+
+    const tall = validatePlan({
+      specMarkdown: "## Specs\n- **S1**: a\n  b\n  c\n  d scenario: when a then b\n",
+      tickets: [ticket({ id: "A", covers: ["S1"] })],
+    });
+    expect(codes(tall)).toEqual(["spec-item-too-long"]);
+
+    const body = validatePlan({
+      specMarkdown: SPEC,
+      inlineMaxLines: 10,
+      tickets: [ticket({ id: "A", covers: ["S1", "S2"], bodyLines: 11 })],
+    });
+    expect(body.ok).toBe(true);
+    expect(codes(body)).toEqual(["ticket-body-too-long"]);
+
+    const fine = validatePlan({
+      specMarkdown: SPEC,
+      inlineMaxLines: 10,
+      tickets: [ticket({ id: "A", covers: ["S1", "S2"], bodyLines: 10 })],
+    });
+    expect(fine.findings).toEqual([]);
+  });
+
   test("warns (without failing) on small unfolded tickets", () => {
     const small = validatePlan({
       specMarkdown: SPEC,

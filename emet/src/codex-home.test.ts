@@ -70,6 +70,10 @@ describe("renderOverlayConfig", () => {
         'model = "gpt-x"',
         'model_reasoning_effort = "medium"',
         "",
+        "[agents]",
+        "max_threads = 4",
+        "max_depth = 1",
+        "",
         "[marketplaces.emet-marketplace]",
         'source_type = "local"',
         'source = "/opt/emet"',
@@ -92,6 +96,11 @@ describe("renderOverlayConfig", () => {
     expect(text).not.toContain("[projects.");
     expect(text).not.toContain("model");
     expect(text).not.toContain("hooks");
+  });
+
+  test("always sets the [agents] thread and depth limits", () => {
+    const text = renderOverlayConfig({ trustedDirectories: [] });
+    expect(text).toContain("[agents]\nmax_threads = 4\nmax_depth = 1\n");
   });
 
   test("never writes the ultra effort", () => {

@@ -16,6 +16,15 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/emet\" whats-new --hook --data-dir \"${CLAUDE_PLUGIN_DATA}\""
           }
         ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/emet\" status --compact"
+          }
+        ]
       }
     ],
     "PreToolUse": [

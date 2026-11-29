@@ -70,6 +70,12 @@ describe("outcomeCode", () => {
     expect(outcomeCode("review-package", 3)).toBe("bad-range");
   });
 
+  test("names the failure of a command whose exit 1 is not findings", () => {
+    expect(outcomeCode("review-run", 1)).toBe("review-run-failed");
+    expect(outcomeCode("verify", 1)).toBe("verify-failed");
+    expect(outcomeCode("review", 1)).toBe("findings");
+  });
+
   test("maps the shared exit codes", () => {
     expect(outcomeCode("status", 1)).toBe("findings");
     expect(outcomeCode("status", 2)).toBe("usage");

@@ -12,10 +12,9 @@ import type { AgentHost } from "./agenthost";
 import { claudeHost } from "./agenthost-claude";
 import { codexCostUsd, parseCodexJsonl } from "./codex-usage";
 import { resolveRepoRoot } from "./config";
-import { resolveRunDir } from "./names";
 import { isObject } from "./narrow";
 import { present } from "./present";
-import { readCompletionEvent } from "./runs";
+import { readCompletionEvent, resolveRunDir } from "./runs";
 
 const USAGE = `usage: emet metrics --run <id> [--root <dir>] [--json]`;
 
@@ -319,6 +318,15 @@ function readFlag(argv: string[], name: string): string | undefined {
   return index === -1 ? undefined : argv[index + 1];
 }
 
+/**
+ * The run ids whose directory may hold `tickets.json`: the id itself, then the
+ * spec run of a wave run id (`emet<spec>w<n>` or `spec<spec>w<n>` maps to `spec<spec>`).
+ */
+export function specRunIdsFor(runId: string): string[] {
+  const match = /^(?:emet|spec)(.+?)w\d+$/.exec(runId);
+  return match?.[1] === undefined ? [runId] : [runId, `spec${match[1]}`];
+}
+
 export async function run(argv: string[], host: AgentHost = claudeHost): Promise<void> {
   const runId = readFlag(argv, "--run") ?? argv.find((argument) => !argument.startsWith("--"));
   if (!runId || /[\\/]|^\.\.?$/.test(runId)) {
@@ -331,12 +339,14 @@ export async function run(argv: string[], host: AgentHost = claudeHost): Promise
     await Bun.$`git -C ${root} rev-parse --path-format=absolute --git-common-dir`.nothrow().quiet();
   const commonDirectory =
     commonDirectoryOutput.exitCode === 0 ? commonDirectoryOutput.stdout.toString().trim() : root;
+  const runDirectories = await Promise.all(
+    specRunIdsFor(runId).map((candidate) => resolveRunDir(root, candidate)),
+  );
   const ticketsPath =
-    [
-      path.join(resolveRunDir(commonDirectory).path, "runs", runId, "tickets.json"),
-      path.join(resolveRunDir(root).path, "runs", runId, "tickets.json"),
-    ].find((candidate) => existsSync(candidate)) ??
-    path.join(resolveRunDir(root).path, "runs", runId, "tickets.json");
+    runDirectories
+      .map((directory) => path.join(directory, "tickets.json"))
+      .find((candidate) => existsSync(candidate)) ??
+    path.join(present(runDirectories[0]), "tickets.json");
   if (!existsSync(ticketsPath)) {
     console.error(`emet metrics: no tickets.json at ${ticketsPath}`);
     process.exitCode = 1;

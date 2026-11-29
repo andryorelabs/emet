@@ -283,7 +283,7 @@ export function createCatalog(env: SetupEnv): readonly SetupItem[] {
           );
         }
         await runChecked(env, ["brew", "install", ENGRAM_BREW_FORMULA]);
-        await runChecked(env, ["engram", "setup", "claude-code"]);
+        await runChecked(env, ["engram", "setup", "claude-code", "--protocol=slim"]);
         return [
           { kind: "global-package", manager: "brew", name: ENGRAM_BREW_FORMULA },
           { kind: "plugin", pluginId: ENGRAM_PLUGIN_ID },
@@ -293,7 +293,7 @@ export function createCatalog(env: SetupEnv): readonly SetupItem[] {
         (await env.commandExists("brew"))
           ? [
               runStep(["brew", "install", ENGRAM_BREW_FORMULA]),
-              runStep(["engram", "setup", "claude-code"]),
+              runStep(["engram", "setup", "claude-code", "--protocol=slim"]),
             ]
           : [{ kind: "note", description: "Homebrew is not installed; the install would fail" }],
     },
@@ -372,7 +372,7 @@ export function createCatalog(env: SetupEnv): readonly SetupItem[] {
     {
       id: "firecrawl-local",
       label:
-        "Firecrawl Local MCP server (local scrape, crawl and map; web search goes to Firecrawl Cloud)",
+        "Firecrawl Local MCP server (local scrape, crawl and map; web search goes to Firecrawl Cloud; always loads about 30 tool definitions and a ~4 KB instruction block, roughly 6k tokens per session)",
       defaultOn: false,
       detect: async () =>
         (await env.commandExists("firecrawl-local")) &&

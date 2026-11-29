@@ -22,10 +22,9 @@ import { EmetError } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { buildLockReason, readLockReasonTemplate } from "./lockreason";
 import { listOpenQuestions } from "./mailbox";
-import { resolveRunDir } from "./names";
 import { errorMessage } from "./narrow";
 import { readResult } from "./results";
-import { runDirectory } from "./runs";
+import { resolveRunDir, runDirectory } from "./runs";
 import { listOccupiedSlots } from "./slots";
 
 const USAGE = `usage: emet dispatch --role worker --run <id> --ticket <id> --prompt-file <f> [--model <m>] [--effort <e>] [--root <dir>]
@@ -96,8 +95,8 @@ interface Paths {
   readonly dispatchRecord: string;
 }
 
-function pathsFor(root: string, runId: string, ticket: string): Paths {
-  const runDir = path.join(resolveRunDir(root).path, "runs", runId);
+async function pathsFor(root: string, runId: string, ticket: string): Promise<Paths> {
+  const runDir = await resolveRunDir(root, runId);
   const codexDir = path.join(runDir, "codex");
   return {
     runDir,
@@ -228,7 +227,7 @@ async function dispatchWorker(
   const { config } = await loadForgeConfigWithDefaults(root);
   configureTicketPattern(config.ticket.idPattern);
   const { anchorPid, sessionSlug } = await requireClaimAndSlot(runId, ticket, deps);
-  const paths = pathsFor(root, runId, ticket);
+  const paths = await pathsFor(root, runId, ticket);
   const baseline = readBaseline(paths.dispatchRecord);
   const { model, effort } = chooseModel(argv, config, deps.cachePath);
 
@@ -355,7 +354,7 @@ async function waitForWorker(argv: readonly string[], root: string): Promise<num
   if (timeoutSeconds !== undefined && !(timeoutSeconds >= 0)) {
     throw new DispatchError(`invalid --timeout: ${timeoutRaw}`, 2);
   }
-  const paths = pathsFor(root, runId, ticket);
+  const paths = await pathsFor(root, runId, ticket);
   if (readCodexState(paths.stateFile) === undefined) {
     throw new DispatchError(`no dispatched worker for ${ticket}`);
   }

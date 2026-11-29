@@ -25,6 +25,7 @@ The interview step reads primary sources when `interview.research` is on, and a 
 - Interview research and workers can read current library docs and JavaScript-rendered sites in the same way on every host that opts in.
 - A new release of either tool can break the install or the commands that call it; `emet setup` reports the failure and the manual command, and the run never depends on them.
 - The Firecrawl install is slow, because it compiles from source.
+- Amendment (spec 1055, S17): `firecrawl-local` is not free once registered. As an MCP server it loads about 30 tool definitions and a server instruction block of roughly 4 KB into every session that loads the server, about 6k tokens in total, whether or not the session browses. The `emet setup` label now says so, so the choice is made knowing the cost. The `engram` setup item also passes `--protocol=slim` to `engram setup claude-code`, which keeps Engram's always-loaded protocol text short.
 
 ## Alternatives considered
 

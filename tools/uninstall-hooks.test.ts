@@ -90,6 +90,7 @@ describe("emet uninstall hook coverage", () => {
     expect(sessionStart).toEqual([
       `"${SAMPLE_BIN}" setup --notice`,
       `"${SAMPLE_BIN}" whats-new --hook`,
+      `"${SAMPLE_BIN}" status --compact`,
       `"${SAMPLE_BIN}" self update --auto`,
     ]);
     expect(JSON.stringify(installedSettings())).not.toContain(DATA_DIR_ARGUMENT.trim());

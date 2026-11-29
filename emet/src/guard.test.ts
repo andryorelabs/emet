@@ -432,6 +432,34 @@ describe("stop hooks", () => {
     expect(second.decision).toBe("allow");
   });
 
+  test("Stop allows with background tasks or a closing question", async () => {
+    const deps = sessionDeps({
+      listSlots: () => Promise.resolve([]),
+      listClaims: () => Promise.resolve([heldClaim]),
+    });
+    const base: StopHookInput = { session_id: "sess-1" };
+    const decide = (extra: StopHookInput) =>
+      checkSessionStop({ ...base, ...extra }, [10, 500], deps);
+    expect((await decide({ background_tasks_running: true })).decision).toBe("allow");
+    expect((await decide({ last_assistant_message: "Shall I continue?\n" })).decision).toBe(
+      "allow",
+    );
+    expect((await decide({ last_assistant_message: "All done." })).decision).toBe("block");
+  });
+
+  test("SubagentStop still requires commit and handoff despite a question or background tasks", async () => {
+    const asking = await checkSubagentStop(
+      { cwd: worktreeCwd, last_assistant_message: "Which option do you want?" },
+      subagentDeps(0, []),
+    );
+    expect(asking.decision).toBe("block");
+    const backgrounded = await checkSubagentStop(
+      { cwd: worktreeCwd, background_tasks_running: true },
+      subagentDeps(0, []),
+    );
+    expect(backgrounded.decision).toBe("block");
+  });
+
   test("Stop blocks on a held claim alone", async () => {
     const deps = sessionDeps({
       listSlots: () => Promise.resolve([]),

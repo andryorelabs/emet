@@ -156,8 +156,16 @@ describe("assess run()", () => {
     const codexPath = path.join(binDirectory, "codex");
     await Bun.write(codexPath, "#!/bin/sh\n");
     await Bun.$`chmod +x ${codexPath}`.quiet();
+    const codexHome = realpathSync(mkdtempSync(path.join(os.tmpdir(), "assess-codex-home-")));
+    await Bun.write(path.join(codexHome, "auth.json"), "{}\n");
+    await Bun.write(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ version: 1, review: { dual: "auto" } }),
+    );
     const previousPath = process.env.PATH;
+    const previousCodexHome = process.env.CODEX_HOME;
     process.env.PATH = `${binDirectory}:${previousPath ?? ""}`;
+    process.env.CODEX_HOME = codexHome;
     try {
       const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
       expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
@@ -166,15 +174,60 @@ describe("assess run()", () => {
       });
     } finally {
       process.env.PATH = previousPath;
+      if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previousCodexHome;
+      rmSync(binDirectory, { recursive: true, force: true });
+      rmSync(codexHome, { recursive: true, force: true });
+    }
+  });
+
+  test("dualReview stays off by default even with codex on PATH", async () => {
+    await commitFile(".github/workflows/ci.yml", "name: ci\n");
+    const binDirectory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "assess-bin-")));
+    const codexPath = path.join(binDirectory, "codex");
+    await Bun.write(codexPath, "#!/bin/sh\n");
+    await Bun.$`chmod +x ${codexPath}`.quiet();
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${binDirectory}:${previousPath ?? ""}`;
+    try {
+      const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
+      expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
+        tier: "high",
+        dualReview: { run: false, reason: "review.dual is off" },
+      });
+    } finally {
+      process.env.PATH = previousPath;
       rmSync(binDirectory, { recursive: true, force: true });
     }
   });
 
   test("dualReview is false for a medium tier", async () => {
+    await Bun.write(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ version: 1, review: { dual: "auto" } }),
+    );
     await commitFile("src/app.ts", "export const a = 1\n");
     const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
       dualReview: { run: false, reason: expect.stringContaining("tier") as unknown },
+    });
+  });
+
+  test("dualReview names review.dual is off for a medium tier by default", async () => {
+    await commitFile("src/app.ts", "export const a = 1\n");
+    const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
+      dualReview: { run: false, reason: "review.dual is off" },
+    });
+  });
+
+  test("a diff touching only linguist-generated files is passive", async () => {
+    await commitFile(".gitattributes", "gen/** linguist-generated\n");
+    await commitFile("gen/out.ts", "export const generated = 1\n");
+    const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
+      tier: "passive",
+      reasons: ["generated-only diff"],
     });
   });
 });
