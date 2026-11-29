@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { COMMANDS } from "./commands";
 import { readContinuationCount, readResult, recordContinuation, run, writeResult } from "./results";
 
 let directory: string;
@@ -58,8 +59,18 @@ describe("worker results", () => {
     expect(readResult(directory, "CLA-1")).toBeNull();
   });
 
+  test("a continuation record is never a *.json file in the results directory", () => {
+    recordContinuation(directory, "CLA-1");
+    expect(readdirSync(directory).filter((name) => name.endsWith(".json"))).toEqual([]);
+  });
+
+  test("the results command declares --continue", () => {
+    const spec = COMMANDS.find((command) => command.name === "results");
+    expect(spec?.flags.map((flag) => flag.name)).toContain("--continue");
+  });
+
   test("rejects a malformed continuation record", () => {
-    writeFileSync(path.join(directory, "CLA-1.continuation.json"), '{"count":"two"}');
+    writeFileSync(path.join(directory, "CLA-1.continuation"), '{"count":"two"}');
     expect(() => readContinuationCount(directory, "CLA-1")).toThrow(/malformed/);
   });
 

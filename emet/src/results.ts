@@ -47,8 +47,9 @@ export interface ContinuationGrant {
   readonly count: number;
 }
 
+/** Kept without a `.json` suffix so scans of `results/*.json` never mistake it for a result. */
 function continuationPath(resultsDirectory: string, ticket: string): string {
-  return resultPath(resultsDirectory, `${ticket}.continuation`);
+  return resultPath(resultsDirectory, ticket).replace(/\.json$/, ".continuation");
 }
 
 /** Number of continuations already spent on `ticket` in this run. */

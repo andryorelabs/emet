@@ -470,6 +470,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       val("--root"),
       val("--write"),
       val("--read"),
+      val("--continue"),
       val("--status"),
       val("--report"),
       val("--risk"),
