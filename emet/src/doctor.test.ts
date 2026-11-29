@@ -26,6 +26,7 @@ import {
   createEnvironmentProbes,
   checkWorktreeForkBase,
   findCodexRoleWarnings,
+  run,
   findMergeCommitWarnings,
   parseAllowedMergeMethods,
   findSpecsWarnings,
@@ -1674,9 +1675,20 @@ function cacheWith(slugs: readonly string[]): string {
 }
 
 describe("doctor on a Codex host", () => {
-  test("prints the Codex models warning when no role resolves against the cache", () => {
+  test("prints the Codex models warning when no role resolves against the cache", async () => {
     const repo = mkdtempSync(path.join(os.tmpdir(), "emet-doctor-codex-repo-"));
     const codexHome = mkdtempSync(path.join(os.tmpdir(), "emet-doctor-codex-home-"));
+    const saved = {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      CODEX_HOME: process.env.CODEX_HOME,
+      SKIP: process.env.EMET_SKIP_DEPENDENCY_CHECKS,
+      exitCode: process.exitCode,
+    };
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((...parts: unknown[]) => {
+      lines.push(parts.join(" "));
+    });
     try {
       writeFileSync(
         path.join(repo, "emet.config.json"),
@@ -1690,26 +1702,30 @@ describe("doctor on a Codex host", () => {
           ],
         }),
       );
-      const result = Bun.spawnSync(
-        [process.execPath, path.join(import.meta.dir, "doctor.ts"), repo],
-        {
-          env: {
-            ...process.env,
-            PATH: codexHome,
-            HOME: codexHome,
-            CODEX_HOME: codexHome,
-            EMET_SKIP_DEPENDENCY_CHECKS: "1",
-          },
-        },
-      );
-      const stdout = result.stdout.toString();
-      expect(stdout).toContain("Codex models:");
-      expect(stdout).toContain("reviewerHigh");
+      process.env.PATH = codexHome;
+      process.env.HOME = codexHome;
+      process.env.CODEX_HOME = codexHome;
+      process.env.EMET_SKIP_DEPENDENCY_CHECKS = "1";
+      await run([repo]);
+      const output = lines.join("\n");
+      expect(output).toContain("Codex models:");
+      expect(output).toContain("reviewerHigh");
     } finally {
+      log.mockRestore();
+      for (const [key, value] of [
+        ["PATH", saved.PATH],
+        ["HOME", saved.HOME],
+        ["CODEX_HOME", saved.CODEX_HOME],
+        ["EMET_SKIP_DEPENDENCY_CHECKS", saved.SKIP],
+      ] as const) {
+        if (value === undefined) Reflect.deleteProperty(process.env, key);
+        else process.env[key] = value;
+      }
+      process.exitCode = saved.exitCode;
       rmSync(repo, { recursive: true, force: true });
       rmSync(codexHome, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 });
 
 describe("findCodexRoleWarnings", () => {
