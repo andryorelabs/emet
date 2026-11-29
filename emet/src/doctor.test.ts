@@ -1721,7 +1721,7 @@ describe("doctor on a Codex host", () => {
         if (value === undefined) Reflect.deleteProperty(process.env, key);
         else process.env[key] = value;
       }
-      process.exitCode = saved.exitCode;
+      process.exitCode = saved.exitCode ?? 0;
       rmSync(repo, { recursive: true, force: true });
       rmSync(codexHome, { recursive: true, force: true });
     }
