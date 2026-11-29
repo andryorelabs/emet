@@ -35,7 +35,9 @@ import { resolveLandingUnit } from "./landing-unit";
 import { BINARY, LEGACY_PRODUCT, PRODUCT } from "./names";
 import { isObject } from "./narrow";
 import { optionalProperty } from "./optional";
+import type { Phase } from "./phase";
 import { present } from "./present";
+import { describeCurrentRun, type CurrentRun } from "./runcurrent";
 import { classifyRun, resolveRunsDirectories, type RunVerdict } from "./runs";
 import { listOccupiedSlots } from "./slots";
 import { readSpecBranchState } from "./specbranch";
@@ -115,10 +117,12 @@ const RUN_ID_PATTERN = new RegExp(
   `^(?:${PRODUCT}|${LEGACY_PRODUCT})([a-z0-9][a-z0-9-]*)w(\\d+?)(\\d{6})$`,
 );
 
-const STATUS_USAGE = `usage: ${BINARY} status [--spec <id>] [--brief]
+const STATUS_USAGE = `usage: ${BINARY} status [--spec <id>] [--brief | --compact]
 
 Prints one JSON object, then a one-line summary. --brief prints at most three
-lines instead: state, what waits on a person, next action.
+lines instead: state, what waits on a person, next action. --compact prints at
+most 500 bytes (run, phase, wave, next command, reference to reload) and nothing
+when no run is active; the SessionStart "compact" hook runs it.
 
 "sessions" lists the latest attention state of each emet-owned session of this
 repo within the last 24 hours, ended sessions excluded; "blocked" is true when
@@ -301,6 +305,34 @@ export function briefLines(report: StatusReport): string[] {
   const state = `state: ${report.state}${report.spec ? ` (spec ${report.spec})` : ""}`;
   const waiting = waitingLine(report);
   return [state, ...(waiting ? [waiting] : []), BRIEF_NEXT_ACTION[report.state]];
+}
+
+export const COMPACT_MAX_BYTES = 500;
+
+const PHASE_REFERENCE: Readonly<Record<Exclude<Phase, "done" | "failed">, string>> = {
+  planning: "phases-1-5.md",
+  dispatch: "phases-6-7-dispatch.md",
+  working: "phases-6-7-dispatch.md",
+  review: "phases-8-review.md",
+  checking: "phases-8-landing.md",
+  landing: "phases-8-landing.md",
+};
+
+/**
+ * The compaction-recovery text of `status --compact`: run, phase, wave, next command and the
+ * reference to reload, capped at {@link COMPACT_MAX_BYTES}. `null` when no run is active.
+ */
+export function compactStatus(current: CurrentRun): string | null {
+  if (current.state === "none" || current.phase === null) return null;
+  if (current.phase === "done" || current.phase === "failed") return null;
+  const reference = PHASE_REFERENCE[current.phase];
+  const text = [
+    `${PRODUCT} run ${current.runId ?? "unknown"} is active after compaction.`,
+    `phase: ${current.phase}; wave: ${current.wave ?? "none"}${current.spec ? `; spec: ${current.spec}` : ""}`,
+    `next: ${BINARY} status --brief`,
+    `reload: ${reference} (reference/${reference}) before acting`,
+  ].join("\n");
+  return Buffer.from(text).subarray(0, COMPACT_MAX_BYTES).toString();
 }
 
 interface RawPullRequest {
@@ -623,6 +655,7 @@ export interface StatusDeps {
   readonly findStalledTranscripts: typeof findStalledTranscripts;
   readonly readSessionAttention: typeof readSessionAttention;
   readonly mainWorktreeRoot: typeof mainWorktreeRoot;
+  readonly describeCurrentRun: typeof describeCurrentRun;
 }
 
 const DEFAULT_STATUS_DEPS: StatusDeps = {
@@ -635,6 +668,7 @@ const DEFAULT_STATUS_DEPS: StatusDeps = {
   findStalledTranscripts,
   readSessionAttention,
   mainWorktreeRoot,
+  describeCurrentRun,
 };
 
 async function readSessions(deps: StatusDeps, repoRoot: string): Promise<SessionReport[]> {
@@ -668,8 +702,14 @@ export async function run(argv: string[], overrides: Partial<StatusDeps> = {}): 
     const spec = readSpecFlag(argv);
     const repoRoot = await deps.resolveRepoRoot();
     if (!repoRoot) {
+      if (argv.includes("--compact")) return;
       console.error(`${BINARY} status: not inside a git repository`);
       process.exitCode = 2;
+      return;
+    }
+    if (argv.includes("--compact")) {
+      const compact = compactStatus(deps.describeCurrentRun(repoRoot));
+      if (compact !== null) console.log(compact);
       return;
     }
     const { config } = await loadForgeConfigWithDefaults(repoRoot);

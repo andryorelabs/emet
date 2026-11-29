@@ -5,7 +5,7 @@ const CLAUDE_PLUGIN_BIN = '"${CLAUDE_PLUGIN_ROOT}/bin/emet"';
 const CLAUDE_DATA_DIR_ARGUMENT = ' --data-dir "${CLAUDE_PLUGIN_DATA}"';
 const CODEX_BARE_BIN = /(^|\s)emet(?=\s)/;
 const EMET_HOOK_COMMAND =
-  /^(?:[A-Za-z_][A-Za-z0-9_]*=\S+ )*(?:"[^"]*\/emet"|(?:\S*\/)?emet) (?:guard|setup --notice|whats-new --hook|self update --auto)(?: |$)/;
+  /^(?:[A-Za-z_][A-Za-z0-9_]*=\S+ )*(?:"[^"]*\/emet"|(?:\S*\/)?emet) (?:guard|setup --notice|whats-new --hook|self update --auto|status --compact)(?: |$)/;
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
