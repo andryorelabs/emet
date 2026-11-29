@@ -228,6 +228,28 @@ export async function acquireSlot(
   return null;
 }
 
+/**
+ * Slot for a worker continuation: the index `runId` already holds for
+ * `ticket` when its slot was never released, otherwise a fresh
+ * {@link acquireSlot} (so a continuation can be denied like any dispatch when
+ * the host is full). Never takes a second slot for the same ticket.
+ */
+export async function reacquireSlotForTicket(
+  cap: number,
+  runId: string,
+  anchorPid: number,
+  ticket: string,
+  slotsDirectory?: string,
+  classifyRunOptions?: Parameters<typeof classifyRun>[3],
+): Promise<number | null> {
+  const resolvedSlotsDirectory = slotsDirectory ?? (await resolveSlotsDirectory());
+  const held = (await listOccupiedSlots(resolvedSlotsDirectory, classifyRunOptions)).find(
+    (entry) => entry.holder.runId === runId && entry.holder.ticket === ticket,
+  );
+  if (held) return held.index;
+  return acquireSlot(cap, runId, anchorPid, ticket, resolvedSlotsDirectory, classifyRunOptions);
+}
+
 export function releaseSlot(slotsDirectory: string, index: number): void {
   releaseLock(slotDirectory(slotsDirectory, index));
 }

@@ -372,7 +372,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   {
     name: "status",
     summary: "per-wave Working, Checking, Ready or Needs-decision as JSON plus a summary line",
-    flags: [val("--spec"), bool("--brief")],
+    flags: [val("--spec"), bool("--brief"), bool("--compact")],
     run: runModule("status"),
   },
   {
@@ -470,6 +470,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       val("--root"),
       val("--write"),
       val("--read"),
+      val("--continue"),
       val("--status"),
       val("--report"),
       val("--risk"),

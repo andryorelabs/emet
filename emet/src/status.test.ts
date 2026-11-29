@@ -23,6 +23,8 @@ import {
   buildStatusReport,
   classifyChecks,
   closingIssueNumbers,
+  COMPACT_MAX_BYTES,
+  compactStatus,
   groupWorkers,
   localLandedBranches,
   parseCheckRollup,
@@ -539,6 +541,43 @@ describe("Codex workers judged by their jsonl", () => {
   });
 });
 
+const active = (phase: "review" | "planning", runId = "emet1055w2123456") => ({
+  runId,
+  spec: "1055",
+  wave: 2,
+  phase,
+  updatedAt: "2026-01-01T00:00:00Z",
+  state: "active" as const,
+});
+
+describe("compactStatus", () => {
+  test("names the phase and the reference to reload during Phase 8", () => {
+    const text = compactStatus(active("review"));
+    expect(text).toContain("phase: review");
+    expect(text).toContain("wave: 2");
+    expect(text).toContain("phases-8-review.md");
+    expect(text).toContain("next: emet status --brief");
+  });
+
+  test("stays within 500 bytes", () => {
+    const text = compactStatus(active("review", `emet${"x".repeat(2000)}`));
+    expect(Buffer.byteLength(text ?? "")).toBeLessThanOrEqual(COMPACT_MAX_BYTES);
+  });
+
+  test("is null without an active run", () => {
+    expect(
+      compactStatus({
+        runId: null,
+        spec: null,
+        wave: null,
+        phase: null,
+        updatedAt: null,
+        state: "none",
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("briefLines", () => {
   test("idle prints one state line and how to start", () => {
     const lines = briefLines(buildStatusReport([], null));
@@ -745,6 +784,36 @@ describe("run", () => {
     stdout = [];
     await run(["--help"], deps());
     expect(stdout[0]).toContain('"sessions"');
+  });
+
+  test("--compact prints the active run and nothing without one", async () => {
+    makeRepo();
+    const none = {
+      runId: null,
+      spec: null,
+      wave: null,
+      phase: null,
+      updatedAt: null,
+      state: "none" as const,
+    };
+    await run(["--compact"], deps({ describeCurrentRun: () => none }));
+    expect(stdout).toEqual([]);
+    await run(
+      ["--compact"],
+      deps({
+        describeCurrentRun: () => ({
+          runId: RUN_ID,
+          spec: "523",
+          wave: 7,
+          phase: "review",
+          updatedAt: "2026-01-01T00:00:00Z",
+          state: "active",
+        }),
+      }),
+    );
+    expect(stdout).toHaveLength(1);
+    expect(stdout[0]).toContain("phases-8-review.md");
+    expect(stderr).toEqual([]);
   });
 
   test("sessions are looked up under the main worktree root of a linked worktree", async () => {
