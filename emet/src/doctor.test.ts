@@ -25,6 +25,8 @@ import {
   checkTrackerTarget,
   createEnvironmentProbes,
   checkWorktreeForkBase,
+  findCodexRoleWarnings,
+  run,
   findMergeCommitWarnings,
   parseAllowedMergeMethods,
   findSpecsWarnings,
@@ -1657,5 +1659,90 @@ describe("codexConfigTomlPath", () => {
       "/x/codex/config.toml",
     );
     expect(codexConfigTomlPath({}, "/home/me")).toBe("/home/me/.codex/config.toml");
+  });
+});
+
+function cacheWith(slugs: readonly string[]): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "doctor-codex-"));
+  const file = path.join(dir, "models_cache.json");
+  const models = slugs.map((slug) => ({
+    slug,
+    visibility: "list",
+    supported_reasoning_levels: ["low", "medium", "high", "xhigh"].map((effort) => ({ effort })),
+  }));
+  writeFileSync(file, JSON.stringify({ models }));
+  return file;
+}
+
+describe("doctor on a Codex host", () => {
+  test("prints the Codex models warning when no role resolves against the cache", async () => {
+    const repo = mkdtempSync(path.join(os.tmpdir(), "emet-doctor-codex-repo-"));
+    const codexHome = mkdtempSync(path.join(os.tmpdir(), "emet-doctor-codex-home-"));
+    const saved = {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      CODEX_HOME: process.env.CODEX_HOME,
+      SKIP: process.env.EMET_SKIP_DEPENDENCY_CHECKS,
+      exitCode: process.exitCode,
+    };
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((...parts: unknown[]) => {
+      lines.push(parts.join(" "));
+    });
+    try {
+      writeFileSync(
+        path.join(repo, "emet.config.json"),
+        JSON.stringify({ version: 1, agentHost: "codex" }),
+      );
+      writeFileSync(
+        path.join(codexHome, "models_cache.json"),
+        JSON.stringify({
+          models: [
+            { slug: "gpt-4o", visibility: "list", supported_reasoning_levels: [{ effort: "low" }] },
+          ],
+        }),
+      );
+      process.env.PATH = codexHome;
+      process.env.HOME = codexHome;
+      process.env.CODEX_HOME = codexHome;
+      process.env.EMET_SKIP_DEPENDENCY_CHECKS = "1";
+      await run([repo]);
+      const output = lines.join("\n");
+      expect(output).toContain("Codex models:");
+      expect(output).toContain("reviewerHigh");
+    } finally {
+      log.mockRestore();
+      for (const [key, value] of [
+        ["PATH", saved.PATH],
+        ["HOME", saved.HOME],
+        ["CODEX_HOME", saved.CODEX_HOME],
+        ["EMET_SKIP_DEPENDENCY_CHECKS", saved.SKIP],
+      ] as const) {
+        if (value === undefined) Reflect.deleteProperty(process.env, key);
+        else process.env[key] = value;
+      }
+      process.exitCode = saved.exitCode ?? 0;
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(codexHome, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+describe("findCodexRoleWarnings", () => {
+  test("is silent when every role resolves", () => {
+    expect(findCodexRoleWarnings(DEFAULT_FORGE_CONFIG, cacheWith(["gpt-6-luna"]))).toEqual([]);
+  });
+
+  test("names each role that resolves to nothing", () => {
+    const warnings = findCodexRoleWarnings(DEFAULT_FORGE_CONFIG, cacheWith(["gpt-4o"]));
+    expect(warnings).toHaveLength(6);
+    expect(warnings.join("\n")).toContain("reviewerHigh");
+    expect(warnings.join("\n")).toContain("gpt-4o");
+  });
+
+  test("is silent when no models cache exists", () => {
+    expect(findCodexRoleWarnings(DEFAULT_FORGE_CONFIG, "/nonexistent/models_cache.json")).toEqual(
+      [],
+    );
   });
 });

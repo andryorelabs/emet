@@ -1,7 +1,9 @@
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import type { AgentHost, HostRegistry, PluginInfo } from "./agenthost";
 import { listCodexSessions, resolveSessionRoot, startCodexSession } from "./codex-session";
+import { resolveRunDirSync, resolveRunsDirectoriesSync } from "./runs";
 
 const SKILLS_PLUGIN_ID = "mattpocock-skills@mattpocock";
 const SCAFFOLD_BRANCH_PATTERN = "^worktree-(agent-.+)$";
@@ -18,8 +20,27 @@ function sessionSlug(cwd: string): string {
   return cwd.replaceAll(/[/.]/g, "-");
 }
 
-function runRoot(home: string | undefined): string {
-  return path.join(home ?? process.cwd(), ".emet", "runs");
+function holdsCodexTranscripts(runsDirectory: string): boolean {
+  try {
+    return readdirSync(runsDirectory).some((runId) =>
+      existsSync(path.join(runsDirectory, runId, "codex")),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The runs dir to read Codex transcripts from: the first candidate of the single
+ * resolver that already holds a `<run>/codex` directory, else its write target.
+ */
+function runRoot(root: string): string {
+  const candidates = resolveRunsDirectoriesSync(root);
+  return (
+    candidates.find((candidate) => holdsCodexTranscripts(candidate)) ??
+    candidates[0] ??
+    path.join(root, ".emet", "runs")
+  );
 }
 
 /** Extracts `major.minor.patch` from `codex --version` output, or `undefined`. */
@@ -67,8 +88,8 @@ export const codexHost: AgentHost = {
   anchorProcessName: "codex",
   sessionSlug,
   sessionTranscriptPath: (slug, runId, home) =>
-    path.join(runRoot(home), runId, "codex", `${slug}.jsonl`),
-  workerTranscriptRoot: (_cwd, home) => runRoot(home),
+    path.join(resolveRunDirSync(home ?? process.cwd(), runId), "codex", `${slug}.jsonl`),
+  workerTranscriptRoot: (cwd, home) => runRoot(home ?? cwd),
   workerTranscriptGlob: "*/codex/*.jsonl",
   transcriptFormat: "codex-jsonl",
   isAgentWorktree: (dir) => dir.includes(`${path.sep}.emet${path.sep}worktrees${path.sep}agent-`),

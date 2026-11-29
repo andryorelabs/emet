@@ -2,7 +2,7 @@
 title: 模型与推理强度
 description: emet 如何为每个角色选择模型和推理强度，以及哪些配置键可以修改它们。
 seoTitle: emet 的模型与推理强度
-sourceHash: 0807a288317cba93
+sourceHash: 9f3c52c50923fc8e
 ---
 
 `/emet` 会自动为每个角色选择模型和推理强度；运行中无需手动切换任何设置。前面的部分描述 Claude Code 宿主；[Codex 宿主](#codex-宿主)有自己的默认值。Claude Code 的所有配置键都在[配置参考](../reference/configuration.md#models)中。
@@ -64,14 +64,14 @@ sourceHash: 0807a288317cba93
 
 当 `agentHost` 为 `"codex"` 时，每个 worker 和 reviewer 都是各自独立的 `codex exec` 进程，按角色设置 `-m` 和 `model_reasoning_effort`。[`codex`](../reference/configuration.md) 部分的默认值如下：
 
-| 角色                    | 模型          | 强度                       | 备选                          |
-| ----------------------- | ------------- | -------------------------- | ----------------------------- |
-| 会话（`$emet:run`）     | `gpt-6.1-sol` | `medium` (`high` 规划期间) | 无                            |
-| Worker                  | `gpt-6.1-sol` | `medium`                   | `gpt-6.1-terra`, `gpt-6-luna` |
-| 带 `Model:` 行的 worker | `gpt-6.1-sol` | `xhigh`                    | `gpt-6-astra`                 |
-| Reviewer，`medium` 档   | `gpt-6.1-sol` | `high`                     | 无                            |
-| Reviewer，`high` 档     | `gpt-6-astra` | `high`                     | `gpt-6.1-sol`                 |
-| 分诊                    | `gpt-6-luna`  | `medium`                   | `gpt-6.1-terra`               |
+| 角色                    | 模型            | 强度                       | 备选                         |
+| ----------------------- | --------------- | -------------------------- | ---------------------------- |
+| 会话（`$emet:run`）     | `gpt-5.6-terra` | `medium` (`high` 规划期间) | `gpt-5.6-luna`, `gpt-6-luna` |
+| Worker                  | `gpt-5.6-terra` | `medium`                   | `gpt-5.6-luna`, `gpt-6-luna` |
+| 带 `Model:` 行的 worker | `gpt-5.6-terra` | `xhigh`                    | `gpt-5.6-luna`, `gpt-6-luna` |
+| Reviewer，`medium` 档   | `gpt-5.6-terra` | `high`                     | `gpt-5.6-luna`, `gpt-6-luna` |
+| Reviewer，`high` 档     | `gpt-5.6-terra` | `high`                     | `gpt-5.6-luna`, `gpt-6-luna` |
+| 分诊                    | `gpt-6-luna`    | `medium`                   | `gpt-5.6-luna`               |
 
 `emet dispatch` 和 `emet review-run` 会把每个 slug 与 `models_cache.json` 对照，该文件优先从运行的覆盖层主目录读取，否则从你真实的 Codex 主目录读取（只读）。缓存中列出且支持该强度的 slug 会保留；否则依次采用模型的升级目标、备选项，最后省略 `-m`，并记录每一次替换；当什么都解析不出时，`emet review-run` 会在调用模型之前失败，并指出角色和已列出的 slug。运行生成的覆盖层 `config.toml` 也带有解析出的 `model` 和 `model_reasoning_effort`。永远不会发送强度 `ultra`。`passive` 档不会启动 reviewer。
 

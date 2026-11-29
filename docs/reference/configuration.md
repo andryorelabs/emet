@@ -30,7 +30,7 @@ What happens after a wave closes, and the size limits of a worker's handoff note
 ```json
 {
   "handoff": {
-    "autoChain": false,
+    "autoChain": true,
     "launcher": "auto",
     "permissionMode": "bypassPermissions"
   }
@@ -39,7 +39,7 @@ What happens after a wave closes, and the size limits of a worker's handoff note
 
 - `maxLines` (default `60`): most lines a `.emet/handoff-<ticket>.md` note may have before `emet handoff --check` fails it.
 - `maxChars` (default `8000`, about 2k tokens): most characters a handoff note may have.
-- `autoChain` (default `false`): after a clean, merged wave with more waves left, launch the next one instead of printing `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` on Codex). On Claude Code the launch is `claude --bg`; on the Codex host it is a detached `codex exec`, which needs `codex` at `codex.minVersion` or newer. The requirements below are those of Claude Code. Inspect it with `claude agents` or `claude attach emet-<spec-id>-w<n>`. Requirements:
+- `autoChain` (default `true`): after a clean, merged wave with more waves left, launch the next one instead of printing `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` on Codex). On Claude Code the launch is `claude --bg`; on the Codex host it is a detached `codex exec`, which needs `codex` at `codex.minVersion` or newer. The requirements below are those of Claude Code. Inspect it with `claude agents` or `claude attach emet-<spec-id>-w<n>`. Requirements:
   1. `claude` on PATH, with `--bg` support.
   2. A trusted workspace. `--bg` runs non-interactively, so the trust dialog never shows; open `claude` interactively in the repo once and accept it.
   3. The bypass warning accepted once in an interactive session (`skipDangerousModePermissionPrompt`), since the next wave runs in `handoff.permissionMode`, not in the launching session's mode.
@@ -181,6 +181,7 @@ Model and effort per role for the Claude Code host; the Codex host reads [`codex
 
 - `worker.model` (default `sonnet`), `worker.effort` (default `medium`): the worker. A ticket's `Model:` line overrides `worker` for that worker only.
 - `reviewer.medium` and `reviewer.high` (default `opus`, `medium` each): the reviewer for each risk tier returned by `emet assess`. Raise `reviewer.high.effort` (for example to `high`) for more scrutiny on risky waves.
+- `reviewer.recheck` (default `sonnet`, `medium`): the model that re-checks findings after a fix round.
 - `triage` (default `haiku`): the cheap model for CI-log triage and passive-tier review. A failing check is handed to an agent on this model, which returns at most about 2k tokens with `file:line` pointers.
 - `escalation` (default `{ "sonnet": "opus" }`): the next model tier per model name, used when a ticket reaches its fix cap.
 
@@ -201,11 +202,13 @@ Read only when `agentHost` is `"codex"`. Every key is optional. Effort is one of
 ## review
 
 ```json
-{ "review": { "highRiskPaths": [], "dual": "auto" } }
+{ "review": { "highRiskPaths": [], "dual": "off", "contextLines": 3, "maxPackageBytes": 204800 } }
 ```
 
 - `highRiskPaths` (default `[]`): extra case-insensitive path substrings that force the `high` review tier in `emet assess`, on top of the built-in set (auth, security, payments, webhooks, CI, the installer, lockfiles, migrations and dangerous sinks such as raw SQL or pipe-to-shell).
-- `dual` (`"auto"` or `"off"`, default `"auto"`; `emet init` does not write it): controls the Dual review. With `auto`, a `high` wave on the Claude Code host with the `codex` binary on PATH runs two reviewers in parallel, the Claude reviewer and `emet review-run`, over the same package. The Coordinator merges their findings with `emet review --merge`, triages each single-reviewer finding (keep, or drop it with `emet review --rule`) and records only the Claude reviewer's Coverage verdicts. `off` always runs one reviewer. `emet assess` prints the decision as `dualReview: { run, reason }`.
+- `contextLines` (default `3`): lines of diff context (`-U<n>`) in the review package.
+- `maxPackageBytes` (default `204800`): the largest review package in bytes. `emet review-package` fails as `oversized` above it.
+- `dual` (`"auto"` or `"off"`, default `"off"`; `emet init` does not write it): controls the Dual review. With the default `off`, a repo with no `review.dual` setting runs one reviewer and `emet assess` prints `dualReview.run: false` with the reason "review.dual is off". With `auto`, a `high` wave on the Claude Code host with the `codex` binary on PATH, `~/.codex/auth.json` present and the high reviewer model resolving runs two reviewers in parallel, the Claude reviewer and `emet review-run`, over the same package. The Coordinator merges their findings with `emet review --merge`, triages each single-reviewer finding (keep, or drop it with `emet review --rule`) and records only the Claude reviewer's Coverage verdicts. Hosts are never mixed unless you set `auto`. `emet assess` prints the decision as `dualReview: { run, reason }`.
 
 ## memory
 

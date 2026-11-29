@@ -298,6 +298,7 @@ class StdioEngramClient implements EngramClient {
       content: input.content,
       type: input.type,
       topic_key: input.topicKey,
+      capture_prompt: false,
     });
   }
 

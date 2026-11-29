@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-29
+
+### Changed
+
+- `handoff.autoChain` now defaults to `true`: with no `handoff.autoChain` key, a clean, merged wave with more waves left launches the next one instead of printing `/emet:run --dispatch <spec-id>`. Set `"autoChain": false` under `handoff` to keep the old behaviour.
+- `review.dual` now defaults to `off`: a repo with no `review.dual` setting runs one reviewer, and `emet assess` prints `dualReview.run: false` with the reason "review.dual is off". With `auto`, the Dual review runs only on the Claude Code host with `codex` on PATH, `~/.codex/auth.json` present and the high reviewer's Codex model resolving; `emet assess` prints the reason when it does not.
+- The default Codex models are `gpt-5.6-terra` for every role but triage (`gpt-6-luna`), with the fallbacks `gpt-5.6-luna` and `gpt-6-luna`.
+
 ## [0.23.1] - 2026-11-28
 
 ### Fixed
@@ -689,7 +697,8 @@ and this project adheres to
 - Per-repo configuration through `forge.config.json`.
 - `install.sh`, which installs the CLI, command and agents.
 
-[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.23.1...HEAD
+[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/andryorelabs/emet/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/andryorelabs/emet/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/andryorelabs/emet/compare/v0.22.2...v0.23.0
 [0.22.2]: https://github.com/andryorelabs/emet/compare/v0.22.1...v0.22.2

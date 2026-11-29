@@ -9,6 +9,7 @@ import {
   rmSync,
   utimesSync,
   writeFileSync,
+  realpathSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -56,7 +57,7 @@ function deps(script: Record<string, unknown> = {}): DispatchDeps {
 }
 
 function writeDispatchRecord(commit: string): void {
-  const file = path.join(repo, ".emet", "runs", RUN, "dispatch", `${TICKET}.json`);
+  const file = path.join(repo, ".git", ".emet", "runs", RUN, "dispatch", `${TICKET}.json`);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ baseline: commit, surfaces: [] }));
 }
@@ -149,7 +150,15 @@ describe("dispatch worker", () => {
     expect(rules).toContain('pattern = ["git", "push"], decision = "forbidden"');
     expect(existsSync(path.join(home, "hooks.json"))).toBe(true);
 
-    const stateFile = path.join(repo, ".emet", "runs", RUN, "codex", `${TICKET}.state.json`);
+    const stateFile = path.join(
+      repo,
+      ".git",
+      ".emet",
+      "runs",
+      RUN,
+      "codex",
+      `${TICKET}.state.json`,
+    );
     expect(readCodexState(stateFile)?.pid).toBeGreaterThan(0);
 
     await waitUntil(() => existsSync(logFile));
@@ -178,11 +187,20 @@ describe("dispatch worker", () => {
     expect(code).toBe(0);
     expect(printed).toContain(`dispatched ${TICKET}: pid `);
     expect(printed).toContain("thread th-7");
-    const stateFile = path.join(repo, ".emet", "runs", RUN, "codex", `${TICKET}.state.json`);
+    const stateFile = path.join(
+      repo,
+      ".git",
+      ".emet",
+      "runs",
+      RUN,
+      "codex",
+      `${TICKET}.state.json`,
+    );
     const state = readCodexState(stateFile);
     expect(state?.threadId).toBe("th-7");
-    expect(state?.jsonlPath).toBe(
-      path.join(repo, ".emet", "runs", RUN, "codex", `${TICKET}.jsonl`),
+    const jsonlDirectory = path.join(repo, ".git", ".emet", "runs", RUN, "codex");
+    expect(path.join(realpathSync(path.dirname(state?.jsonlPath ?? "")), `${TICKET}.jsonl`)).toBe(
+      path.join(realpathSync(jsonlDirectory), `${TICKET}.jsonl`),
     );
   });
 
@@ -262,7 +280,15 @@ describe("dispatch --wait", () => {
   test("exits 124 on timeout while the worker is still running", async () => {
     await claimAndSlot();
     const sleeper = Bun.spawn(["sleep", "30"]);
-    const stateFile = path.join(repo, ".emet", "runs", RUN, "codex", `${TICKET}.state.json`);
+    const stateFile = path.join(
+      repo,
+      ".git",
+      ".emet",
+      "runs",
+      RUN,
+      "codex",
+      `${TICKET}.state.json`,
+    );
     mkdirSync(path.dirname(stateFile), { recursive: true });
     writeFileSync(stateFile, JSON.stringify({ pid: sleeper.pid }));
     const errors = spyOn(console, "error").mockReturnValue(undefined);
@@ -283,7 +309,7 @@ describe("dispatch --wait", () => {
   });
 
   function seedForeignWorker(): { jsonlPath: string; stateFile: string } {
-    const codexDir = path.join(repo, ".emet", "runs", RUN, "codex");
+    const codexDir = path.join(repo, ".git", ".emet", "runs", RUN, "codex");
     mkdirSync(codexDir, { recursive: true });
     const jsonlPath = path.join(codexDir, `${TICKET}.jsonl`);
     const stateFile = path.join(codexDir, `${TICKET}.state.json`);
@@ -334,7 +360,15 @@ describe("dispatch --wait", () => {
 
   function seedLiveWorker(): { sleeper: Bun.Subprocess } {
     const sleeper = Bun.spawn(["sleep", "30"]);
-    const stateFile = path.join(repo, ".emet", "runs", RUN, "codex", `${TICKET}.state.json`);
+    const stateFile = path.join(
+      repo,
+      ".git",
+      ".emet",
+      "runs",
+      RUN,
+      "codex",
+      `${TICKET}.state.json`,
+    );
     mkdirSync(path.dirname(stateFile), { recursive: true });
     writeFileSync(stateFile, JSON.stringify({ pid: sleeper.pid }));
     return { sleeper };
@@ -397,7 +431,7 @@ async function failure(argv: string[], dispatchDeps?: DispatchDeps) {
 }
 
 function seedState(pid: number): void {
-  const stateFile = path.join(repo, ".emet", "runs", RUN, "codex", `${TICKET}.state.json`);
+  const stateFile = path.join(repo, ".git", ".emet", "runs", RUN, "codex", `${TICKET}.state.json`);
   mkdirSync(path.dirname(stateFile), { recursive: true });
   writeFileSync(stateFile, JSON.stringify({ pid }));
 }
@@ -428,7 +462,7 @@ describe("dispatch worker refusals", () => {
 
   test("exits 1 when the dispatch record is missing", async () => {
     await claimAndSlot();
-    rmSync(path.join(repo, ".emet", "runs", RUN, "dispatch", `${TICKET}.json`));
+    rmSync(path.join(repo, ".git", ".emet", "runs", RUN, "dispatch", `${TICKET}.json`));
     const { code, messages } = await failure(dispatchArguments());
     expect(code).toBe(1);
     expect(messages).toContain("no dispatch record");
@@ -438,7 +472,7 @@ describe("dispatch worker refusals", () => {
   test("exits 1 when the dispatch record has no baseline", async () => {
     await claimAndSlot();
     writeFileSync(
-      path.join(repo, ".emet", "runs", RUN, "dispatch", `${TICKET}.json`),
+      path.join(repo, ".git", ".emet", "runs", RUN, "dispatch", `${TICKET}.json`),
       JSON.stringify({ surfaces: [] }),
     );
     const { code, messages } = await failure(dispatchArguments());

@@ -2,7 +2,7 @@
 title: モデルとエフォート
 description: emet がロールごとにモデルと推論エフォートをどう選ぶか、またそれを変更する設定キーを説明します。
 seoTitle: emet のモデルとエフォート
-sourceHash: 0807a288317cba93
+sourceHash: 9f3c52c50923fc8e
 ---
 
 `/emet` はロールごとにモデルと推論エフォートを自動で選びます。実行中に手動で切り替えるものはありません。最初のセクションは Claude Code ホストについてで、[Codex ホスト](#codex-host)には独自の既定値があります。Claude Code のすべてのキーは[設定リファレンス](../reference/configuration.md#models)にあります。
@@ -64,14 +64,14 @@ Claude Code では、コーディネーターが CI ログを丸ごと読むこ�
 
 `agentHost` を `"codex"` に設定すると、各ワーカーとレビュアーは、ロールごとに `-m` と `model_reasoning_effort` を設定した独立した `codex exec` プロセスになります。[`codex`](../reference/configuration.md) セクションの既定値は次のとおりです。
 
-| ロール                      | モデル        | エフォート                          | フォールバック                |
-| --------------------------- | ------------- | ----------------------------------- | ----------------------------- |
-| セッション（`$emet:run`）   | `gpt-6.1-sol` | `medium`（プランニング中は `high`） | なし                          |
-| ワーカー                    | `gpt-6.1-sol` | `medium`                            | `gpt-6.1-terra`, `gpt-6-luna` |
-| `Model:` 行があるワーカー   | `gpt-6.1-sol` | `xhigh`                             | `gpt-6-astra`                 |
-| レビュアー、`medium` ティア | `gpt-6.1-sol` | `high`                              | なし                          |
-| レビュアー、`high` ティア   | `gpt-6-astra` | `high`                              | `gpt-6.1-sol`                 |
-| トリアージ                  | `gpt-6-luna`  | `medium`                            | `gpt-6.1-terra`               |
+| ロール                      | モデル          | エフォート                          | フォールバック               |
+| --------------------------- | --------------- | ----------------------------------- | ---------------------------- |
+| セッション（`$emet:run`）   | `gpt-5.6-terra` | `medium`（プランニング中は `high`） | `gpt-5.6-luna`, `gpt-6-luna` |
+| ワーカー                    | `gpt-5.6-terra` | `medium`                            | `gpt-5.6-luna`, `gpt-6-luna` |
+| `Model:` 行があるワーカー   | `gpt-5.6-terra` | `xhigh`                             | `gpt-5.6-luna`, `gpt-6-luna` |
+| レビュアー、`medium` ティア | `gpt-5.6-terra` | `high`                              | `gpt-5.6-luna`, `gpt-6-luna` |
+| レビュアー、`high` ティア   | `gpt-5.6-terra` | `high`                              | `gpt-5.6-luna`, `gpt-6-luna` |
+| トリアージ                  | `gpt-6-luna`    | `medium`                            | `gpt-5.6-luna`               |
 
 `emet dispatch` と `emet review-run` は、各スラッグを `models_cache.json` に対して解決します。実行のオーバーレイホームから、なければ実際の Codex ホームから（読み取り専用で）読み取ります。そこに一覧されていてエフォートに対応しているスラッグはそのまま使い、そうでなければモデルのアップグレード先、次にフォールバックをたどり、それでも解決しなければ `-m` を省略し、すべての置き換えを記録します。何も解決できない場合、`emet review-run` はモデル呼び出しの前に、ロールと一覧にあるスラッグを示して失敗します。実行が生成するオーバーレイの `config.toml` にも、解決済みの `model` と `model_reasoning_effort` が含まれます。エフォート `ultra` は送信されません。`passive` ティアではレビュアーを起動しません。
 

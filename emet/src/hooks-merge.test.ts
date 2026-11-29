@@ -179,3 +179,16 @@ test("mergeClaudeHooks does not duplicate a legacy unquoted guard hook", () => {
   expect(countOf("PreToolUse")).toBe(1);
   expect(countOf("Stop")).toBe(1);
 });
+
+test("the compact SessionStart hook is added under its matcher, keeps foreign hooks and is idempotent", () => {
+  const existing = { hooks: { SessionStart: [foreign] } };
+  const first = mergeClaudeHooks(existing, claudeDefinitions, BIN);
+  const groups = groupsOf(first.settings, "SessionStart");
+  expect(groups[0]).toEqual(foreign);
+  const compact = groups.find((group) => group.matcher === "compact");
+  expect(JSON.stringify(compact)).toContain(`\\"${BIN}\\" status --compact`);
+  expect(first.added).toContain(`"${BIN}" status --compact`);
+  expect(mergeClaudeHooks(first.settings, claudeDefinitions, BIN).added).toEqual([]);
+  const { doc } = removeEmetHooks(first.settings);
+  expect(groupsOf(doc, "SessionStart")).toEqual([foreign]);
+});

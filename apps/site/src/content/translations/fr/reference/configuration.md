@@ -2,7 +2,7 @@
 title: Référence de configuration
 description: Chaque clé de emet.config.json avec sa valeur par défaut et sa signification.
 seoTitle: Référence de configuration d'emet
-sourceHash: d10a9e6169f1f7ea
+sourceHash: 88b4b132942fa39e
 ---
 
 Chaque clé de `emet.config.json`, avec sa valeur par défaut et sa signification. La source de vérité est [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json). Les termes suivent [GLOSSARY.md](../../GLOSSARY.md). Retour au [README](../../README.md).
@@ -35,7 +35,7 @@ Ce qui se passe après la clôture d'une vague, et les limites de taille de la n
 ```json
 {
   "handoff": {
-    "autoChain": false,
+    "autoChain": true,
     "launcher": "auto",
     "permissionMode": "bypassPermissions"
   }
@@ -44,7 +44,7 @@ Ce qui se passe après la clôture d'une vague, et les limites de taille de la n
 
 - `maxLines` (par défaut `60`) : nombre maximal de lignes qu'une note `.emet/handoff-<ticket>.md` peut avoir avant que `emet handoff --check` la rejette.
 - `maxChars` (par défaut `8000`, environ 2k tokens) : nombre maximal de caractères qu'une note de handoff peut avoir.
-- `autoChain` (par défaut `false`) : après une vague propre et fusionnée, s'il reste des vagues, lance la suivante au lieu d'afficher `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` sur Codex). Sur Claude Code, le lancement se fait avec `claude --bg` ; sur l'hôte Codex, c'est un `codex exec` détaché, qui exige `codex` en version `codex.minVersion` ou plus récente. Les prérequis ci-dessous sont ceux de Claude Code. Inspectez-la avec `claude agents` ou `claude attach emet-<spec-id>-w<n>`. Prérequis :
+- `autoChain` (par défaut `true`) : après une vague propre et fusionnée, s'il reste des vagues, lance la suivante au lieu d'afficher `/emet:run --dispatch <spec-id>` (`$emet:run --dispatch <spec-id>` sur Codex). Sur Claude Code, le lancement se fait avec `claude --bg` ; sur l'hôte Codex, c'est un `codex exec` détaché, qui exige `codex` en version `codex.minVersion` ou plus récente. Les prérequis ci-dessous sont ceux de Claude Code. Inspectez-la avec `claude agents` ou `claude attach emet-<spec-id>-w<n>`. Prérequis :
   1. `claude` dans le PATH, avec la prise en charge de `--bg`.
   2. Un espace de travail de confiance. `--bg` s'exécute de façon non interactive, donc la boîte de dialogue de confiance ne s'affiche jamais ; ouvrez `claude` en mode interactif dans le dépôt une fois et acceptez-la.
   3. L'avertissement de contournement accepté une fois dans une session interactive (`skipDangerousModePermissionPrompt`), puisque la vague suivante s'exécute dans `handoff.permissionMode`, et non dans le mode de la session qui la lance.
@@ -186,6 +186,7 @@ Modèle et effort par rôle pour l'hôte Claude Code ; l'hôte Codex lit plutôt
 
 - `worker.model` (par défaut `sonnet`), `worker.effort` (par défaut `medium`) : le worker. La ligne `Model:` d'un ticket remplace `worker` pour ce seul worker.
 - `reviewer.medium` et `reviewer.high` (par défaut `opus`, `medium` chacun) : le relecteur de chaque niveau de risque renvoyé par `emet assess`. Augmentez `reviewer.high.effort` (par exemple à `high`) pour plus de rigueur sur les vagues risquées.
+- `reviewer.recheck` (par défaut `sonnet`, `medium`) : le modèle qui revérifie les constats après un tour de correction.
 - `triage` (par défaut `haiku`) : le modèle économique pour le triage des logs de CI et la revue de niveau passif. Un check en échec est confié à un agent sur ce modèle, qui renvoie au plus environ 2k tokens avec des pointeurs `file:line`.
 - `escalation` (par défaut `{ "sonnet": "opus" }`) : le niveau de modèle suivant pour chaque nom de modèle, utilisé lorsqu'un ticket atteint son plafond de corrections.
 
@@ -206,11 +207,13 @@ Lu uniquement quand `agentHost` vaut `"codex"`. Toutes les clés sont facultativ
 ## review
 
 ```json
-{ "review": { "highRiskPaths": [], "dual": "auto" } }
+{ "review": { "highRiskPaths": [], "dual": "off", "contextLines": 3, "maxPackageBytes": 204800 } }
 ```
 
 - `highRiskPaths` (par défaut `[]`) : sous-chaînes de chemin supplémentaires, insensibles à la casse, qui forcent le niveau de revue `high` dans `emet assess`, en plus de l'ensemble intégré (authentification, sécurité, paiements, webhooks, CI, l'installateur, lockfiles, migrations et points sensibles dangereux comme le SQL brut ou le pipe-to-shell).
-- `dual` (`"auto"` ou `"off"`, par défaut `"auto"` ; `emet init` ne l'écrit pas) : pilote la Dual review. Avec `auto`, une vague `high` sur l'hôte Claude Code avec le binaire `codex` dans le PATH lance deux relecteurs en parallèle sur le même paquet : le relecteur Claude et `emet review-run`. Le Coordinator fusionne leurs constats avec `emet review --merge`, trie chaque constat d'un seul relecteur (le garder, ou l'écarter avec `emet review --rule`) et n'enregistre que les Coverage verdicts du relecteur Claude. `off` lance toujours un seul relecteur. `emet assess` affiche la décision sous la forme `dualReview: { run, reason }`.
+- `contextLines` (par défaut `3`) : lignes de contexte du diff (`-U<n>`) dans le paquet de relecture.
+- `maxPackageBytes` (par défaut `204800`) : la taille maximale du paquet de relecture en octets. `emet review-package` échoue avec `oversized` au-delà.
+- `dual` (`"auto"` ou `"off"`, par défaut `"off"` ; `emet init` ne l'écrit pas) : pilote la Dual review. Avec `auto`, une vague `high` sur l'hôte Claude Code avec le binaire `codex` dans le PATH lance deux relecteurs en parallèle sur le même paquet : le relecteur Claude et `emet review-run`. Le Coordinator fusionne leurs constats avec `emet review --merge`, trie chaque constat d'un seul relecteur (le garder, ou l'écarter avec `emet review --rule`) et n'enregistre que les Coverage verdicts du relecteur Claude. `off` lance toujours un seul relecteur. `emet assess` affiche la décision sous la forme `dualReview: { run, reason }`. Sans réglage `review.dual`, un seul relecteur tourne et `emet assess` affiche `dualReview.run: false` avec la raison « review.dual is off ». `auto` exige en plus `~/.codex/auth.json` et un modèle de relecteur `high` résolu ; les hôtes ne sont jamais mélangés sauf si vous définissez `auto`.
 
 ## memory
 

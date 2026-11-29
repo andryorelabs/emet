@@ -2,8 +2,18 @@
 title: Nouveautés
 description: Notes de version d'emet : ce qui a changé dans chaque version.
 seoTitle: Nouveautés d'emet : notes de version
-sourceHash: 68a8e260bc8c91a3
+sourceHash: d1aec3b799b135eb
 ---
+
+## 0.24.0
+
+2026-11-29
+
+### Modifié
+
+- `handoff.autoChain` vaut désormais `true` par défaut : sans la clé `handoff.autoChain`, une vague propre et fusionnée, avec d'autres vagues restantes, lance la suivante au lieu d'afficher `/emet:run --dispatch <spec-id>`. Définissez `"autoChain": false` sous `handoff` pour conserver l'ancien comportement.
+- `review.dual` vaut désormais `off` par défaut : un dépôt sans réglage `review.dual` exécute un seul relecteur, et `emet assess` affiche `dualReview.run: false` avec la raison « review.dual is off ». Avec `auto`, la revue duale ne s'exécute que sur l'hôte Claude Code, avec `codex` dans le PATH, `~/.codex/auth.json` présent et le modèle Codex du relecteur élevé résolu ; `emet assess` affiche la raison dans le cas contraire.
+- Les modèles Codex par défaut sont `gpt-5.6-terra` pour tous les rôles sauf le triage (`gpt-6-luna`), avec les modèles de repli `gpt-5.6-luna` et `gpt-6-luna`.
 
 ## 0.23.1
 

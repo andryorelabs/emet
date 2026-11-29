@@ -9,6 +9,7 @@ import {
   acquireSlot,
   isSlotStale,
   listOccupiedSlots,
+  reacquireSlotForTicket,
   releaseAllSlotsForRun,
   releaseSlot,
   releaseSlotIfOwned,
@@ -120,6 +121,65 @@ describe("acquireSlot / releaseSlot / releaseAllSlotsForRun", () => {
   test("releaseAllSlotsForRun on a missing slots directory returns an empty list", async () => {
     rmSync(slotsDirectory, { recursive: true, force: true });
     expect(await releaseAllSlotsForRun("run-a", slotsDirectory)).toEqual([]);
+  });
+});
+
+describe("reacquireSlotForTicket", () => {
+  let slotsDirectory: string;
+  const options = { isAnchorAliveFn: (pid: number) => pid === LIVE_MARKER_PID };
+
+  beforeEach(() => {
+    slotsDirectory = mkdtempSync(path.join(os.tmpdir(), "emet-slots-test-"));
+  });
+
+  afterEach(() => {
+    rmSync(slotsDirectory, { recursive: true, force: true });
+  });
+
+  test("reuses the slot the ticket still holds", async () => {
+    const first = expectSlot(
+      await acquireSlot(4, "run-a", LIVE_MARKER_PID, "AO-1", slotsDirectory, options),
+    );
+    const again = await reacquireSlotForTicket(
+      4,
+      "run-a",
+      LIVE_MARKER_PID,
+      "AO-1",
+      slotsDirectory,
+      options,
+    );
+    expect(again).toBe(first);
+    expect((await listOccupiedSlots(slotsDirectory, options)).length).toBe(1);
+  });
+
+  test("acquires a fresh slot after the worker's slot was released", async () => {
+    const first = expectSlot(
+      await acquireSlot(4, "run-a", LIVE_MARKER_PID, "AO-1", slotsDirectory, options),
+    );
+    releaseSlot(slotsDirectory, first);
+    const again = await reacquireSlotForTicket(
+      4,
+      "run-a",
+      LIVE_MARKER_PID,
+      "AO-1",
+      slotsDirectory,
+      options,
+    );
+    expect(again).not.toBeNull();
+    expect((await listOccupiedSlots(slotsDirectory, options)).length).toBe(1);
+  });
+
+  test("is denied when every slot is occupied by others", async () => {
+    await acquireSlot(1, "run-b", LIVE_MARKER_PID, "AO-9", slotsDirectory, options);
+    const again = await reacquireSlotForTicket(
+      1,
+      "run-a",
+      LIVE_MARKER_PID,
+      "AO-1",
+      slotsDirectory,
+      options,
+    );
+    expect(again).toBeNull();
   });
 });
 

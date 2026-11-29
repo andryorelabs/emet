@@ -2,7 +2,7 @@
 title: 모델과 추론 강도
 description: emet이 역할마다 모델과 추론 강도를 어떻게 고르는지, 그리고 이를 바꾸는 설정 키를 설명합니다.
 seoTitle: emet의 모델과 추론 강도
-sourceHash: 0807a288317cba93
+sourceHash: 9f3c52c50923fc8e
 ---
 
 `/emet`은 역할마다 모델과 추론 강도(effort)를 자동으로 선택합니다. 실행 중에 수동으로 바꿀 것은 없습니다. 첫 번째 섹션들은 Claude Code 호스트를 설명하며, [Codex 호스트](#codex-호스트)에는 별도의 기본값이 있습니다. Claude Code의 모든 키는 [설정 레퍼런스](../reference/configuration.md#models)에 있습니다.
@@ -64,14 +64,14 @@ Claude Code에서 코디네이터는 CI 로그를 통째로 읽지 않습니다.
 
 `agentHost`를 `"codex"`로 설정하면 각 워커와 리뷰어는 역할별로 `-m`과 `model_reasoning_effort`가 지정된 독립적인 `codex exec` 프로세스가 됩니다. [`codex`](../reference/configuration.md) 섹션의 기본값은 다음과 같습니다.
 
-| 역할                    | 모델          | 추론 강도                 | 대체 모델                     |
-| ----------------------- | ------------- | ------------------------- | ----------------------------- |
-| 세션 (`$emet:run`)      | `gpt-6.1-sol` | `medium` (`high` 계획 중) | 없음                          |
-| 워커                    | `gpt-6.1-sol` | `medium`                  | `gpt-6.1-terra`, `gpt-6-luna` |
-| `Model:` 줄이 있는 워커 | `gpt-6.1-sol` | `xhigh`                   | `gpt-6-astra`                 |
-| 리뷰어, `medium` 티어   | `gpt-6.1-sol` | `high`                    | 없음                          |
-| 리뷰어, `high` 티어     | `gpt-6-astra` | `high`                    | `gpt-6.1-sol`                 |
-| 분류                    | `gpt-6-luna`  | `medium`                  | `gpt-6.1-terra`               |
+| 역할                    | 모델            | 추론 강도                 | 대체 모델                    |
+| ----------------------- | --------------- | ------------------------- | ---------------------------- |
+| 세션 (`$emet:run`)      | `gpt-5.6-terra` | `medium` (`high` 계획 중) | `gpt-5.6-luna`, `gpt-6-luna` |
+| 워커                    | `gpt-5.6-terra` | `medium`                  | `gpt-5.6-luna`, `gpt-6-luna` |
+| `Model:` 줄이 있는 워커 | `gpt-5.6-terra` | `xhigh`                   | `gpt-5.6-luna`, `gpt-6-luna` |
+| 리뷰어, `medium` 티어   | `gpt-5.6-terra` | `high`                    | `gpt-5.6-luna`, `gpt-6-luna` |
+| 리뷰어, `high` 티어     | `gpt-5.6-terra` | `high`                    | `gpt-5.6-luna`, `gpt-6-luna` |
+| 분류                    | `gpt-6-luna`    | `medium`                  | `gpt-5.6-luna`               |
 
 `emet dispatch`와 `emet review-run`은 각 슬러그를 `models_cache.json`과 대조합니다. 이 파일은 실행의 오버레이 홈에서, 없으면 실제 Codex 홈에서(읽기 전용으로) 읽습니다. 캐시에 있고 해당 추론 강도를 지원하는 슬러그는 그대로 쓰고, 아니면 모델의 업그레이드 대상, 그다음 대체 모델을 따르고, 마지막에는 `-m`을 생략하며, 모든 대체를 기록합니다. 아무것도 확정되지 않으면 `emet review-run`은 모델 호출 전에 역할과 목록에 있는 슬러그를 밝히며 실패합니다. 실행이 생성하는 오버레이 `config.toml`에도 확정된 `model`과 `model_reasoning_effort`가 들어갑니다. 추론 강도 `ultra`는 전송되지 않습니다. `passive` 티어는 리뷰어를 시작하지 않습니다.
 

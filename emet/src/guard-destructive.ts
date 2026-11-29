@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { BINARY, LEGACY_RUN_DIR, RUN_DIR } from "./names";
@@ -19,7 +20,7 @@ interface ToolHookInput {
 const ALLOW: DestructiveVerdict = { decision: "allow" };
 
 const SEGMENT_SEPARATOR = /\|\||&&|[;|&\n]/;
-const INERT_COMMANDS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "gh"]);
+const INERT_COMMANDS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "jq", "gh"]);
 const WRAPPER_COMMANDS = new Set([
   "env",
   "sudo",
@@ -36,6 +37,31 @@ const WRAPPER_COMMANDS = new Set([
   "stdbuf",
   "ionice",
 ]);
+/**
+ * Commands that only read a heredoc body as data. A body is skipped only when
+ * every command of the opener's pipeline is one of these (or `git commit`, or
+ * a bare redirection to a file); any other opener, including a wrapper such as
+ * `sudo -u bob`, `docker exec` or `ssh`, has its body scanned.
+ */
+const HEREDOC_DATA_COMMANDS = new Set([
+  "cat",
+  "tee",
+  "echo",
+  "printf",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "jq",
+  "gh",
+  "wc",
+  "head",
+  "tail",
+  "sort",
+  "uniq",
+]);
+const HEREDOC_OPERATOR = /<<-?\s*(["']?)[A-Za-z_][A-Za-z0-9_]*\1/g;
+const FILE_REDIRECTION = /\d*(?:>>?|<)&?\s*(?:"[^"]*"|'[^']*'|[^\s|;&]+)/g;
 const SQL_CLIENTS = /\b(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse-client)\b/;
 
 interface DestructiveRule {
@@ -92,6 +118,91 @@ function isInertSegment(segment: string): boolean {
   return INERT_COMMANDS.has(leadingCommandWord(segment));
 }
 
+/**
+ * Splits `line` at command separators that sit outside quotes, so a quoted
+ * argument such as `grep "a; b" file` stays one segment. An unterminated quote
+ * falls back to a plain split.
+ */
+function splitSegments(line: string): string[] {
+  const segments: string[] = [];
+  let quote: string | null = null;
+  let start = 0;
+  let index = 0;
+  while (index < line.length) {
+    const char = line.charAt(index);
+    if (quote !== null) {
+      if (char === "\\" && quote === '"') index++;
+      else if (char === quote) quote = null;
+    } else if (char === "\\") {
+      index++;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (/[;|&]/.test(char)) {
+      segments.push(line.slice(start, index));
+      while (/[;|&]/.test(line.charAt(index + 1))) index++;
+      start = index + 1;
+    }
+    index++;
+  }
+  if (quote !== null) return line.split(SEGMENT_SEPARATOR);
+  segments.push(line.slice(start));
+  return segments;
+}
+
+/**
+ * The pipeline of `line` (its `|`-joined commands, outside quotes) that holds
+ * `needle`: the commands that can read the heredoc on stdin.
+ */
+function pipelineHolding(line: string, needle: string): string[] {
+  const statements: string[] = [];
+  let quote: string | null = null;
+  let start = 0;
+  let index = 0;
+  while (index < line.length) {
+    const char = line.charAt(index);
+    const next = line.charAt(index + 1);
+    if (quote !== null) {
+      if (char === "\\" && quote === '"') index++;
+      else if (char === quote) quote = null;
+    } else if (char === "\\") {
+      index++;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (
+      char === ";" ||
+      (char === "&" && next === "&") ||
+      (char === "|" && next === "|") ||
+      (char === "&" && !/[<>]/.test(line.charAt(index - 1)) && next !== ">")
+    ) {
+      statements.push(line.slice(start, index));
+      if (next === char) index++;
+      start = index + 1;
+    }
+    index++;
+  }
+  statements.push(line.slice(start));
+  const statement = statements.find((candidate) => candidate.includes(needle)) ?? line;
+  return statement.split(/(?<!\|)\|(?!\|)/);
+}
+
+function readsHeredocAsData(command: string): boolean {
+  const stripped = command
+    .replaceAll(HEREDOC_OPERATOR, " ")
+    .replaceAll(FILE_REDIRECTION, " ")
+    .trim()
+    .replace(/^[("'$]+/, "")
+    .trim();
+  if (stripped.length === 0) return true;
+  if (/^git\s+commit\b/.test(stripped)) return true;
+  const firstWord = stripped.split(/\s+/)[0] ?? "";
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(firstWord)) return false;
+  return HEREDOC_DATA_COMMANDS.has(path.basename(firstWord));
+}
+
+function heredocBodyIsData(line: string, opener: string): boolean {
+  return pipelineHolding(line, opener).every((command) => readsHeredocAsData(command));
+}
+
 const PIPED_TO_SHELL = /\|\s*(?:(?:sudo|env|doas)\s+)*(?:\S*\/)?(?:ba|z|da|k)?sh\b/;
 
 function substitutionBodies(segment: string): string[] {
@@ -119,7 +230,7 @@ export function findDestructiveOperation(command: string): string | null {
       else if (skipHeredocBody) continue;
     }
     const inBody = heredocTerminator !== null;
-    for (const segment of inBody ? [line] : line.split(SEGMENT_SEPARATOR)) {
+    for (const segment of inBody ? [line] : splitSegments(line)) {
       if (segment.trim().length === 0) continue;
       if (!inBody && isInertSegment(segment) && !pipedToShell) {
         for (const body of substitutionBodies(segment)) {
@@ -135,9 +246,7 @@ export function findDestructiveOperation(command: string): string | null {
       const opener = /<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
       if (opener) {
         heredocTerminator = opener[2] ?? null;
-        const openerSegment =
-          line.split(SEGMENT_SEPARATOR).find((candidate) => candidate.includes(opener[0])) ?? line;
-        skipHeredocBody = !pipedToShell && isInertSegment(openerSegment);
+        skipHeredocBody = !pipedToShell && heredocBodyIsData(line, opener[0]);
       }
     }
   }
@@ -234,6 +343,13 @@ export function matchesSurface(surface: string, relative: string): boolean {
   return new Bun.Glob(surface.replace(UNESCAPED_BRACKET, "\\$&")).match(relative);
 }
 
+function isInsideTemporaryDirectory(absolute: string): boolean {
+  return [os.tmpdir(), "/tmp"].some((directory) => {
+    const relative = path.relative(directory, absolute);
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  });
+}
+
 export function checkEditSurface(
   input: ToolHookInput,
   loadSurface: (cwd: string) => SurfaceFile | null = loadSurfaceFile,
@@ -248,6 +364,7 @@ export function checkEditSurface(
   for (const target of targets) {
     const relative = path.relative(surface.root, path.resolve(cwd, target));
     const inside = !relative.startsWith("..") && !path.isAbsolute(relative);
+    if (!inside && isInsideTemporaryDirectory(path.resolve(cwd, target))) continue;
     const allowed =
       inside &&
       (RUN_DIRECTORIES.some((runDirectory) => relative.startsWith(`${runDirectory}${path.sep}`)) ||

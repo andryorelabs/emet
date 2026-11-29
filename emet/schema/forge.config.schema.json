@@ -365,8 +365,8 @@
         },
         "autoChain": {
           "type": "boolean",
-          "default": false,
-          "description": "When true, a wave that closes cleanly with a non-empty frontier launches the next wave itself with `claude --bg \"/emet --dispatch <spec-id>\"` instead of printing the command for a human to paste."
+          "default": true,
+          "description": "When true (the default), a wave that closes cleanly with a non-empty frontier launches the next wave itself with `claude --bg \"/emet --dispatch <spec-id>\"` instead of printing the command for a human to paste."
         },
         "launcher": {
           "type": "string",
@@ -680,6 +680,23 @@
                 }
               },
               "description": "Reviewer for the high tier."
+            },
+            "recheck": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "default": "sonnet"
+                },
+                "effort": {
+                  "type": "string",
+                  "enum": ["low", "medium", "high", "xhigh", "max"],
+                  "default": "medium"
+                }
+              },
+              "description": "Model that re-checks findings after a fix round."
             }
           }
         },
@@ -732,7 +749,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "model": { "type": "string", "minLength": 1, "default": "gpt-6.1-sol" },
+                "model": { "type": "string", "minLength": 1, "default": "gpt-5.6-terra" },
                 "effort": {
                   "type": "string",
                   "enum": ["low", "medium", "high", "xhigh", "max"],
@@ -789,8 +806,20 @@
         "dual": {
           "type": "string",
           "enum": ["auto", "off"],
-          "default": "auto",
-          "description": "Dual review. `auto` has `emet assess` ask for a second Codex reviewer on a high-tier wave when the agent host is claude and `codex` is on PATH; `off` never does."
+          "default": "off",
+          "description": "Dual review. `off` (the default) never asks for a second Codex reviewer. `auto` has `emet assess` ask for one on a high-tier wave only when the agent host is claude, `codex` is on PATH, `~/.codex/auth.json` exists and the high reviewer model resolves."
+        },
+        "contextLines": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 3,
+          "description": "Lines of diff context (`-U<n>`) in the review package."
+        },
+        "maxPackageBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 204800,
+          "description": "Largest review package in bytes; `emet review-package` fails as oversized above it."
         }
       }
     },

@@ -2,7 +2,7 @@
 title: 配置参考
 description: emet.config.json 中的每个键，包括其默认值和含义。
 seoTitle: emet 配置参考
-sourceHash: d10a9e6169f1f7ea
+sourceHash: 88b4b132942fa39e
 ---
 
 `emet.config.json` 中的每个键，及其默认值和含义。权威来源是 [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json)。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。返回 [README](../../README.md)。
@@ -35,7 +35,7 @@ sourceHash: d10a9e6169f1f7ea
 ```json
 {
   "handoff": {
-    "autoChain": false,
+    "autoChain": true,
     "launcher": "auto",
     "permissionMode": "bypassPermissions"
   }
@@ -44,7 +44,7 @@ sourceHash: d10a9e6169f1f7ea
 
 - `maxLines`（默认 `60`）：`.emet/handoff-<ticket>.md` 笔记在被 `emet handoff --check` 判为不通过之前最多可以有的行数。
 - `maxChars`（默认 `8000`，约 2k 个 token）：交接笔记最多可以有的字符数。
-- `autoChain`（默认 `false`）：在一个干净且已合并的波次之后，如果还有剩余波次，就启动下一个波次，而不是打印 `/emet:run --dispatch <spec-id>`（Codex 上是 `$emet:run --dispatch <spec-id>`）。在 Claude Code 上用 `claude --bg` 启动；在 Codex 宿主上是分离的 `codex exec`，需要版本不低于 `codex.minVersion` 的 `codex`。下面的要求是 Claude Code 的要求。可用 `claude agents` 或 `claude attach emet-<spec-id>-w<n>` 查看。要求：
+- `autoChain`（默认 `true`）：在一个干净且已合并的波次之后，如果还有剩余波次，就启动下一个波次，而不是打印 `/emet:run --dispatch <spec-id>`（Codex 上是 `$emet:run --dispatch <spec-id>`）。在 Claude Code 上用 `claude --bg` 启动；在 Codex 宿主上是分离的 `codex exec`，需要版本不低于 `codex.minVersion` 的 `codex`。下面的要求是 Claude Code 的要求。可用 `claude agents` 或 `claude attach emet-<spec-id>-w<n>` 查看。要求：
   1. PATH 中有 `claude`，并且支持 `--bg`。
   2. 受信任的工作区。`--bg` 以非交互方式运行，因此信任对话框不会出现；请在该仓库中以交互方式打开一次 `claude` 并接受。
   3. 在交互会话中已接受一次绕过警告（`skipDangerousModePermissionPrompt`），因为下一个波次运行在 `handoff.permissionMode` 指定的模式下，而不是启动它的会话的模式。
@@ -186,6 +186,7 @@ Claude Code 宿主上每个角色的模型和推理强度；Codex 宿主改为�
 
 - `worker.model`（默认 `sonnet`）、`worker.effort`（默认 `medium`）：工作者。工单中的 `Model:` 行只会覆盖该工作者的 `worker`。
 - `reviewer.medium` 和 `reviewer.high`（默认均为 `opus`、`medium`）：`emet assess` 返回的每个风险层级所对应的评审者。若想对高风险波次加强审查，可以提高 `reviewer.high.effort`（例如提高到 `high`）。
+- `reviewer.recheck`（默认 `sonnet`、`medium`）：在一轮修复之后复核问题的模型。
 - `triage`（默认 `haiku`）：用于 CI 日志分诊和 passive 层级评审的廉价模型。失败的检查会交给使用该模型的代理，它最多返回约 2k 个 token，并附带 `file:line` 指引。
 - `escalation`（默认 `{ "sonnet": "opus" }`）：按模型名称给出的下一个模型层级，在工单达到修复次数上限时使用。
 
@@ -206,11 +207,13 @@ Claude Code 宿主上每个角色的模型和推理强度；Codex 宿主改为�
 ## review
 
 ```json
-{ "review": { "highRiskPaths": [], "dual": "auto" } }
+{ "review": { "highRiskPaths": [], "dual": "off", "contextLines": 3, "maxPackageBytes": 204800 } }
 ```
 
 - `highRiskPaths`（默认 `[]`）：额外的、不区分大小写的路径子串，在内置集合（认证、安全、支付、webhook、CI、安装程序、锁文件、迁移，以及原始 SQL 或管道传给 shell 之类的危险敏感调用）之外，在 `emet assess` 中强制进入 `high` 评审层级。
-- `dual`（`"auto"` 或 `"off"`，默认 `"auto"`；`emet init` 不会写入它）：控制 Dual review。使用 `auto` 时，Claude Code 宿主上的 `high` 波次在 PATH 中有 `codex` 二进制文件时，会对同一个包并行运行两个评审者：Claude 评审者和 `emet review-run`。协调者用 `emet review --merge` 合并它们的问题，对只有一个评审者提出的每个问题进行分诊（保留，或用 `emet review --rule` 丢弃），并且只记录 Claude 评审者的 Coverage verdicts。`off` 始终只运行一个评审者。`emet assess` 将该决定输出为 `dualReview: { run, reason }`。
+- `contextLines`（默认 `3`）：评审包中 diff 上下文的行数（`-U<n>`）。
+- `maxPackageBytes`（默认 `204800`）：评审包的最大字节数。超过时 `emet review-package` 以 `oversized` 失败。
+- `dual`（`"auto"` 或 `"off"`，默认 `"off"`；`emet init` 不会写入它）：控制 Dual review。使用 `auto` 时，Claude Code 宿主上的 `high` 波次在 PATH 中有 `codex` 二进制文件时，会对同一个包并行运行两个评审者：Claude 评审者和 `emet review-run`。协调者用 `emet review --merge` 合并它们的问题，对只有一个评审者提出的每个问题进行分诊（保留，或用 `emet review --rule` 丢弃），并且只记录 Claude 评审者的 Coverage verdicts。`off` 始终只运行一个评审者。`emet assess` 将该决定输出为 `dualReview: { run, reason }`。没有 `review.dual` 设置时只运行一个评审者，`emet assess` 会打印 `dualReview.run: false` 并给出原因 "review.dual is off"。`auto` 还要求存在 `~/.codex/auth.json` 且 `high` 评审者模型可解析；除非你设置 `auto`，否则不会混用宿主。
 
 ## memory
 

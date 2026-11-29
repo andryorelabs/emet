@@ -88,7 +88,7 @@ describe.skipIf(!codexE2eEnabled())("codex e2e", () => {
     git(repo, "config", "user.email", "e2e@example.invalid");
     git(repo, "commit", "-q", "--allow-empty", "-m", "init");
     baseline = git(repo, "rev-parse", "HEAD");
-    const record = path.join(repo, ".emet", "runs", RUN, "dispatch", `${TICKET}.json`);
+    const record = path.join(repo, ".git", ".emet", "runs", RUN, "dispatch", `${TICKET}.json`);
     mkdirSync(path.dirname(record), { recursive: true });
     writeFileSync(record, JSON.stringify({ baseline, surfaces: ["hello.txt"] }));
   });
@@ -131,7 +131,15 @@ describe.skipIf(!codexE2eEnabled())("codex e2e", () => {
       );
       expect(code).toBe(0);
 
-      const stateFile = path.join(repo, ".emet", "runs", RUN, "codex", `${TICKET}.state.json`);
+      const stateFile = path.join(
+        repo,
+        ".git",
+        ".emet",
+        "runs",
+        RUN,
+        "codex",
+        `${TICKET}.state.json`,
+      );
       const state = readCodexState(stateFile);
       if (state === undefined) throw new Error("dispatch wrote no state file");
       workerPid = state.pid;

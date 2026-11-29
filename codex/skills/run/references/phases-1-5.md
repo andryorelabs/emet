@@ -197,5 +197,9 @@ Now that the plan is approved, in this exact order:
 
 **`--draft` stops here.** Print the spec issue's ID as the handle for a
 later `--dispatch <spec-id>` — in this session or a fresh one — and end the
-run. Don't continue into Phase 6. The default mode continues straight into
-Phase 6, same as it always has.
+run. Don't continue into Phase 6.
+
+The default mode hands wave 1 to a fresh session: with `handoff.autoChain` on
+(the default), run `emet launch <spec-id> --wave 1` from the repo root as its
+own Bash call, report its `name` and `attach`, and end this session. If it
+exits non-zero, or `autoChain` is off, continue into Phase 6 here.
