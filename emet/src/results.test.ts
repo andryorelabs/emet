@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { readContinuationCount, readResult, recordContinuation, writeResult } from "./results";
+import { readContinuationCount, readResult, recordContinuation, run, writeResult } from "./results";
 
 let directory: string;
 
@@ -56,6 +56,27 @@ describe("worker results", () => {
   test("a continuation record never shadows the ticket result", () => {
     recordContinuation(directory, "CLA-1");
     expect(readResult(directory, "CLA-1")).toBeNull();
+  });
+
+  test("rejects a malformed continuation record", () => {
+    writeFileSync(path.join(directory, "CLA-1.continuation.json"), '{"count":"two"}');
+    expect(() => readContinuationCount(directory, "CLA-1")).toThrow(/malformed/);
+  });
+
+  test("results --continue grants once then exits 1", async () => {
+    const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+    const previousExitCode = process.exitCode;
+    try {
+      await run(["--run", "run-1", "--continue", "CLA-1", "--root", directory]);
+      expect(logSpy).toHaveBeenLastCalledWith('{"granted":true,"count":1}');
+      expect(process.exitCode).toBe(previousExitCode);
+      await run(["--run", "run-1", "--continue", "CLA-1", "--root", directory]);
+      expect(logSpy).toHaveBeenLastCalledWith('{"granted":false,"count":1}');
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = previousExitCode;
+      logSpy.mockRestore();
+    }
   });
 
   test("reading a missing result returns null", () => {
