@@ -4,24 +4,16 @@ Load `reviewer-prompt.md` before the review below. Dispatch is in
 `phases-6-7-dispatch.md`; landing and close-out continue in
 `phases-8-landing.md`; the hand-off is in `phases-9-handoff.md`.
 
-**Re-read this section before each fix/review round** — after a compaction or
-a long CI-fix loop the exact steps (ledger, round caps, what counts as a
-blocker) are the first thing to drift; reload this file rather than working
-from memory.
+Re-read this file only when the compaction hook (`emet status --compact`) names
+it; otherwise keep working from the context you have.
 
 ## Phase 8 — Wave close-out
 
-As each worker's completion notification arrives — not once the whole wave is
-done — release that worker's own slot: `emet slots --release --run <runId>
---ticket <ticket>`. Slot lifetime is per-worker, not per-wave: a worker that
-finished in minute 2 of a 40-minute wave should free its slot for the next
-ticket immediately, not sit on it until this whole phase closes out. `emet
-cleanup --run <runId>` at the end of this phase stays the backstop that
-releases anything still held (a worker that never reported, one flagged and
-left for a human) — it is not the primary release path anymore. A ticket
-retried in Phase 9 re-acquires its own slot from scratch and can be denied
-exactly like a fresh dispatch (no free slot, or the memory brake) if the host
-has filled up since.
+As each worker's completion notification arrives, release its slot: `emet
+slots --release --run <runId> --ticket <ticket>`. Slot lifetime is per-worker,
+not per-wave. `emet cleanup --run <runId>` at the end stays the backstop for
+anything still held. A ticket retried in Phase 9 re-acquires its slot from
+scratch and can be denied like a fresh dispatch.
 
 Before merging any worker's branch, confirm a final
 `.emet/handoff-<ticket>.md` in its worktree and that the worktree is still
@@ -34,17 +26,17 @@ worker: `emet results --run <runId> --read <ticket>` (status, report path,
 `Risk:` line; no result = no report), then `emet verify <ticket> --run
 <runId> --worktree <its worktree>` — commits beyond the dispatch baseline, paths inside the edit
 surfaces, `handoff --check`, `commands.workerScopedSuite`. Exit 1 means the
-branch is neither reviewed nor merged: `emet gate <ticket>` decides retry or
-defer against `budgets.workerAttempts`. You post the worker's decisions and
+branch is neither reviewed nor merged. Unless the failure is the base check,
+first continue the same worker once: re-acquire its slot (`emet slots
+--acquire`), send it the failed checks as a message and wait for its notification,
+then `emet verify` again. Only if that still fails does `emet gate <ticket>`
+decide retry or defer against `budgets.workerAttempts` (a fresh worker). You post the worker's decisions and
 final status to its ticket (workers never write the tracker).
 
 Also run `emet usage --session <this coordinator session>` and, per worker,
 flag (report, don't block the merge on) any full `Read` over
-`usage.oversizedReadLines` lines — same "flag in Phase 9's report" treatment
-as the check above. This is the backstop for Phase 7 step 3
-(locate-before-`Read` discipline): see `references/incidents.md`'s "The
-handoff note's 0-of-4 wave" for the measured run where the prose-only
-version of this instruction was followed by none of four workers.
+`usage.oversizedReadLines` lines, as the check above (the backstop for the
+worker prompt's locate-before-`Read` rule; see `references/incidents.md`).
 
 Merge this wave's worker branches, in dependency order, into one integration branch named
 `<type>/<slug>` — the `<type>` matching this repo's own convention (`feat`,
@@ -52,7 +44,7 @@ Merge this wave's worker branches, in dependency order, into one integration bra
 commit type dominates the wave, resolving any merge conflicts inline, the `<slug>` describing what the wave
 actually contains (e.g. `test/unit-test-foundation` for a wave whose commits
 are mostly `test(...)`). This is the branch that gets pushed — never the
-workers' own local `<branchPrefix>-<n>-<slug>` branches from Phase 7, and
+workers' own local `<branchPrefix>-<n>-<slug>` branches from Phase 6, and
 never a bare, slash-less name improvised on the spot.
 
 This name has no run or ticket discriminator, so two waves in different
@@ -68,7 +60,7 @@ the spec remains outside it), whatever `landing.unit` is, read
 `references/living-specs.md` and follow it before `emet assess`.
 
 Review here, once, over the full integration branch — this is the review
-Phase 7 deliberately deferred. First route it by risk: run
+dispatch deliberately deferred. First route it by risk: run
 `emet assess --base <trunk> --head <integration branch> [--risk-line "<first non-none Risk: line>"]`. It prints JSON
 `{tier, reasons, reviewer:{model,effort}}`, and the tier decides:
 
@@ -86,15 +78,18 @@ Phase 7 deliberately deferred. First route it by risk: run
 A worker's `Risk:` line other than `none` can only raise the tier you take
 from `emet assess`, never lower it. Package the diff first: `emet
 review-package <base> <head> --out <file>` (exit 3 on an empty or
-non-descendant range — fix the range, don't review nothing) and pass the
-reviewer that path. Run `emet review-run --run <runId> --ticket <ticket> --package <file> --tier <medium|high> --coverage-out <file>` once; it builds the reviewer prompt itself (add `--browser-verify true` when `emet assess` printed `browserVerify.run: true`) — single-pass, never a fan-out (nesting
+non-descendant range — fix the range, don't review nothing; problem
+`oversized` means it exceeds `review.maxPackageBytes`: build one package per
+ticket commit range and review each separately) and pass the reviewer that path. Run `emet review-run --run <runId> --ticket <ticket> --package <file> --tier <medium|high> --coverage-out <file>` once; it builds the reviewer prompt itself (add `--browser-verify true` when `emet assess` printed `browserVerify.run: true`) — single-pass, never a fan-out (nesting
 hung workers and a fan-out roster hung ~1h45m; `references/incidents.md`).
 Fallback if `emet review-run` is unavailable: the `code-review` skill at `--level
 low|medium`. `/code-review ultra` is a manual, opt-in step only.
 Dual review: only when `emet assess` printed `dualReview.run: true`, run
-`emet:emet-reviewer` and `emet review-run --tier high --coverage-out <file>` in
-parallel over the same package, each writing its own findings file. Otherwise one reviewer runs, as
-above.
+`emet:emet-reviewer` and `emet review-run --run <runId> --ticket <ticket>
+--package <file> --tier high --coverage-out <file>` in parallel over the same
+package, each writing its own findings file. A non-zero `review-run` exit: continue
+with the Claude reviewer only, note it once in the report, and do not retry.
+Otherwise one reviewer runs, as above.
 
 Browser axis: pass `--browser-verify true` to `emet review-run` only when `emet assess` printed `browserVerify.run: true`; otherwise omit the flag.
 
@@ -109,7 +104,7 @@ Covers S#>`. List pre-existing findings in the wave report without fixing
 them. The CLI enforces triage order (intent_gap, bad_plan, patch, defer) and the
 `budgets.reviewRounds` cap, and exits 1 while findings are open. Fix, then
 with `gate.onHold: stop` (or when no fix round applies) re-dispatch
-`emet:emet-reviewer` with the "Recheck variant: stop-mode re-review" (ledger
+`emet:emet-reviewer` on `models.reviewer.recheck` (default sonnet/medium) with the "Recheck variant: stop-mode re-review" (ledger
 plus the diff from the reviewed sha only) and record again through `review
 --findings`, also after any CI fix. Under `fix-and-continue`, use the fix round
 below instead.
@@ -123,7 +118,7 @@ for "Rulings I made" in the final report and PR body.
 findings do not end the wave: `emet gate` answers `hold` with `next:
 "fix-findings"` while `budgets.fixRounds` (default 2) has rounds left. Fix the
 open findings, then end the round with a recheck: re-dispatch
-`emet:emet-reviewer` with the "Recheck variant: fix round" over only the findings that were open
+`emet:emet-reviewer` on `models.reviewer.recheck` with the "Recheck variant: fix round" over only the findings that were open
 when the round began and the fix diff. The reviewer emits a JSON array of
 `{id, resolved}` with one entry per finding open at round start (not the
 findings array minus the fixed ones); record those verdicts with `emet
@@ -136,7 +131,7 @@ findings still open. `gate.onHold: stop` keeps the older behavior: `hold` and
 `stop` leave the PR open for a human.
 
 Then run `commands.fullSuite` exactly once over the merged result (the
-Phase 7 singleton, if any). Red blocks the PR and `autoChain`; a first red answers `hold` with `next:
+singleton, if any). Red blocks the PR and `autoChain`; a first red answers `hold` with `next:
 "rerun-failed-specs"`: rerun only the failed specs in isolation and pass the
 result again as `--integration`, and a second red answers `stop`. Finally ask
 the one decision: `emet gate <ticket> --tier <assess tier> --ci

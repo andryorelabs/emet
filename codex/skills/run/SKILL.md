@@ -3,8 +3,6 @@ name: run
 description: "One-shot feature pipeline — interview, spec, tickets, one OK, then parallel worktree agents implement, test, and merge unattended. Use when the user wants a feature taken from an idea to merged code in one approved run."
 ---
 
-FEATURE: the text the user gave after `$emet:run`
-
 ## Modes
 
 Parse `the user's arguments` for a leading `--draft`, `--dispatch <spec-id>` or `--quick`
@@ -14,12 +12,13 @@ flag and for `--no-promote` before anything else. When `the user's arguments` ca
 Phase 5, or at the start of `--dispatch`), run `emet promote --spec <spec-id>
 --hold`. A session without `--no-promote` never holds the spec:
 
-- **No flag** (default): Phases 1–5 plus the first wave in this session; each
-  later wave runs in its own session — `$emet:run --dispatch <spec-id>` by hand,
-  or auto-launched when `handoff.autoChain` is on (see Phase 9 in
-  `references/phases-9-handoff.md`).
-  To run a wave in another session, always use `emet launch <spec-id> --wave
-  <n>` — never a bare `codex exec`.
+- **No flag** (default): Phases 1–5 in this session; with `handoff.autoChain` on,
+  Phase 5 ends by starting wave 1 in a fresh session (`emet launch <spec-id>
+  --wave 1`), and each later wave chains the same way (Phase 9, in
+  `references/phases-9-handoff.md`); with it off, this
+  session runs wave 1 and later waves are `$emet:run --dispatch <spec-id>` by
+  hand. Always use `emet launch <spec-id> --wave <n>` for another session, never
+  a bare `claude --bg`.
 - **`--quick <feature>`**: a Quick run, one folded ticket and one landing. Read
   `references/phases-quick.md` instead of Phases 1–5;
   rejected with `--draft` or `--dispatch`.
@@ -72,8 +71,9 @@ keep going; report everything at the end.
 
 ## Phase index
 
-Load only what the current mode needs — never both reference files at once
-unless the run continues from Phase 5 straight into Phase 6.
+Load only what the current mode needs, when you reach it. Call `emet` from
+`PATH`. Never `sleep`-poll or read a background task's `.output` file: end the
+turn and wait for its completion notification.
 
 - **Phases 1–5** (default and `--draft` only): interview → spec → tickets →
   the one approval → materialize. Read
@@ -88,26 +88,19 @@ unless the run continues from Phase 5 straight into Phase 6.
   wave merges into `spec/<id>` (`emet spec-branch`) and the spec lands once;
   read `references/phases-8-spec-landing.md`. Either way a wave's
   review stays its own and a repo's E2E singleton (if any) runs once per wave.
-  Lifecycle of one wave:
-  1. Dispatch the unblocked tickets; workers implement in worktrees.
-  2. Integration plus review on the wave's integration branch.
-  3. One PR with one `Closes #<n>` line per ticket, or in merge mode one local
-     merge; in spec mode `emet spec-branch integrate`, no PR until the final wave.
-  4. Merged when `pr.autoMerge` is on and checks pass (`emet ci` waits for
-     them; CI fixes up to `pr.maxCiFixAttempts`; in merge mode
-     `commands.selfCheck` stands in for CI); open findings hold for up to
-     `budgets.fixRounds` fix rounds (`gate.onHold`); left open when autoMerge
-     is off, anything was flagged, or fix rounds or CI fixes ran out.
-  5. If merged, `emet tracker close` for the wave's tickets (GitHub tracker),
-     then `emet cleanup --run <runId>`. Then the Phase 9 hand-off: if
-     more tickets can run, `emet chain` starts the next wave in a new session; if none can,
-     the run ends with the final report. Details in `references/phases-9-handoff.md`.
+  Lifecycle: dispatch the unblocked tickets (workers implement in worktrees),
+  integrate and review on the wave's integration branch, land it (PR, local
+  merge, or `emet spec-branch integrate`), close the tickets and run `emet
+  cleanup --run <runId>`, then hand off: `emet chain` starts the next wave in a
+  new session when more tickets can run, otherwise the run ends with the final
+  report. Details in `references/phases-8-landing.md`
+  and `phases-9-handoff.md`.
 - **Phases 6–9** (every mode): dispatch → per-worker implementation → wave
   close-out → wave close and hand off. Read
   `references/phases-6-7-dispatch.md` when you reach Phase 6
-  (Phase 8 lives in `phases-8-review.md` and `phases-8-landing.md`, Phase 9 in `phases-9-handoff.md`;
-  load each when you reach it, and re-read Phase 8 before every fix/review
-  round), along with `references/worker-prompt.md` (the dispatch prompt
+  (Phase 8 lives in `phases-8-review.md` and `phases-8-landing.md`, Phase 9 in
+  `phases-9-handoff.md`; load each when you reach it and re-read one only when
+  the compaction hook names it), along with `references/worker-prompt.md` (the dispatch prompt
   template) and `references/tracker-<kind>.md` (`<kind>` from
   `emet.config.json`'s `tracker.kind`) for this repo's literal tracker
   calls. Workers dispatch with `emet dispatch --role worker` and Phase 8's review runs with `emet review-run`; both resolve their model and effort from the `codex` section of `emet.config.json`.
@@ -138,3 +131,5 @@ loads `phases-6-7-dispatch.md`:
    dispatch) for that trigger — never where it's `automatic`.
 5. Always report — success, failure, or blocked — never end a wave or a
    session silently.
+
+FEATURE: the text the user gave after `$emet:run`

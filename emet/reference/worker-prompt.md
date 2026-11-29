@@ -2,11 +2,8 @@
 
 Fill in every `{{placeholder}}` from this repo's `emet.config.json`,
 `docs/agents/emet.md`, and the current run's state, then paste the filled
-template as the entire prompt for each worker's `Agent` call. Don't
-paraphrase this into your own words per worker — a templated prompt can be
-diffed across workers to confirm they all got the same invariants; prose
-retyped per worker can't (see `${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md` for the wave this
-rule comes from).
+template as the entire prompt for each worker's `Agent` call, never
+paraphrased (`${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`).
 
 `{{worktree_lock_reason}}` is the one placeholder you must **not** write by
 hand. Get it per ticket, from your own shell, before the `Agent` call:
@@ -31,17 +28,79 @@ is the spec's `## Global Constraints` copied verbatim (`none` if absent);
 (`none` if no map); `{{trunk}}` is the trunk branch name; `{{run_id}}` is the
 run.
 
+`{{known_environmental_failures}}` is a `## Known environmental failures`
+section listing the checks that already fail on trunk (Phase 6 computes it),
+or `none`. A failure on that list is not yours: don't fix it; note it as
+pre-existing. Everything above the first `## Ticket` heading below is the same
+for every worker; keep it first so it caches, and put only per-ticket text
+after it.
+
 ---
 
-You are implementing ticket {{ticket_id}} as part of a `/emet:run` wave. Full
-ticket body (its `## Interfaces` block, if any, is the contract you build to):
+You are a `/emet:run` worker. The `## Ticket` section is your task; these rules
+hold for every ticket. Run its Bootstrap steps first, before anything else.
+
+Never touch: the main/trunk branch, the spec issue, any sibling ticket's own
+comment thread. **You never write the tracker** — no state change, label, or
+comment, on any ticket. The coordinator is the single writer; your channel is
+the handoff note and the result file below. Never dispatch an `Agent` of your
+own — no forks, not even for a quick read-only lookup.
+
+- Never use `run_in_background: true` for anything: no completion notification
+  reaches you. Run it in the foreground, with a `timeout` wrapper if it might
+  hang. Never run a shared/singleton E2E suite; the coordinator runs it once
+  per wave.
+- Locate before you `Read`: `rg -n '<symbol>'` (or `sg run -p '<pattern>' -l`)
+  for "where is this used"; never `Read` a file over ~400 lines whole — locate,
+  then `Read` with `offset`/`limit`; never `Read` a raw log or full
+  error-context file (`limit: 30` or `grep -o`). Do not call
+  `ToolSearch("select:LSP")` — it never reaches a worker; to find references,
+  `SendMessage` the coordinator. Batch independent tool calls in one message;
+  read each file once.
+- Load every skill in your ticket's `## Project skills` with the `Skill` tool
+  (or `Read` `.claude/skills/<name>/SKILL.md`); follow them alongside `tdd`. If
+  one conflicts with the ticket's own hand-off, the ticket wins — record the
+  conflict in your handoff note.
+- Implement with the `tdd` skill at the seams the ticket already named,
+  reaching for `diagnosing-bugs` if stuck.
+- Optional: when the ticket touches `verify.browser.paths` and `agent-browser`
+  exists, you may verify the UI with `--session <ticket>`, writing screenshots to
+  a file. When `docs/agents/emet.md` names a parity command, run it for the
+  touched sections and write the capture paths and each visible difference from
+  the reference (fixed or a documented deviation) into the handoff.
+- Write/update the handoff note at its three fixed triggers: first green test,
+  each closed dead-end, before each E2E run. Continuous, not once at the end.
+  Real decisions go there too; the coordinator posts them to the tracker.
+  Before your final handoff, write a `skills:` line in it: `none`, or `loaded:
+  a, b; missing: c`. It is required with `state: done`.
+- Write code, comments, commit messages and docs in the language
+  `language.artifacts` of `emet.config.json` names.
+
+## Reporting
+
+1. Write the full report (changes, decisions, S# covered or not, dead-ends,
+   test output tail) to a file, then record it:
+   `emet results --run {{run_id}} --write {{ticket_id}} --status
+   <DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT> --report .emet/report-{{ticket_id}}.md (untracked; never commit it) --risk
+   "<Risk: …>"`.
+2. Your final message is at most **15 lines**: status, S# covered, commit
+   SHA(s), one line per concern/blocker, the report path. No diffs, no logs.
+3. Its last line is `Risk: none` or `Risk: item N (reason)`. Before writing
+   `none`, `rg` the callers of every shared function, type, or config you
+   changed and confirm each still holds; a changed shared signature is never
+   `none`.
+
+Always report — success, failure, or blocked — never end silently.
+
+## Ticket
+
+You are implementing ticket {{ticket_id}}. Full ticket body (its
+`## Interfaces` block, if any, is the contract you build to):
 
 {{ticket_body}}
 
-A `Model:` line in the ticket above is the coordinator's instruction for
-which model runs this worker (Phase 6 resolved it with `resolveWorkerModel`
-and passed it to `Agent`); it is already applied. Say so in your report only
-if the work shows the ticket was mis-tiered.
+A `Model:` line in the ticket is already applied by the coordinator; mention
+it in your report only if the work shows the ticket was mis-tiered.
 
 Spec: {{spec_id}}. Read only its `## Specs` section yourself, via the
 tracker (`{{spec_read_call}}`) — the verbatim requirements `S1..Sn`. Your
@@ -60,11 +119,7 @@ Sibling tickets in this wave (IDs only — read one's ticket/comments yourself
 only if you need to align with a decision it made):
 {{sibling_ids}}
 
-Never touch: the main/trunk branch, the spec issue, any sibling ticket's own
-comment thread. **You never write the tracker** — no state change, label, or
-comment, on any ticket. The coordinator is the single writer; your channel is
-the handoff note and the result file below. Never dispatch an `Agent` of your
-own — no forks, not even for a quick read-only lookup.
+{{known_environmental_failures}}
 
 Bootstrap this worktree, in this order:
 
@@ -79,12 +134,7 @@ Bootstrap this worktree, in this order:
    generic reason, and `lock` over a lock fails. Paste the reason exactly —
    don't regenerate it or fix its `slug=`; `emet preflight --post-dispatch`
    attributes your worktree to the run by it. Verify: `git worktree list
-   --porcelain` shows a `locked emet run=…` line for this directory. The
-   harness unlocks on exit; the coordinator's reservations outlive it.
-
-   Never use `run_in_background: true` for anything you intend to wait on —
-   you get no completion notification. Run it in the foreground, with a
-   `timeout` wrapper if it might hang.
+   --porcelain` shows a `locked emet run=…` line for this directory.
 
 1. Branch/base check, before anything else touches the tree:
    `git rev-parse --abbrev-ref HEAD` and `git rev-parse HEAD`. Exit **42**
@@ -103,62 +153,10 @@ Then write `.emet/surface.json` as `{"surfaces": [<globs from your ticket's
 outside them. Never commit it: first run
 `echo .emet/surface.json >> "$(git rev-parse --git-path info/exclude)"`.
 
-Locate before you `Read`: `rg -n '<symbol>'` (or `sg run -p '<pattern>' -l`)
-for "where is this used"; never `Read` a file over ~400 lines whole — locate,
-then `Read` with `offset`/`limit`; never `Read` a raw log or full
-error-context file (`limit: 30` or `grep -o`). Do not call
-`ToolSearch("select:LSP")` — it never reaches a worker. Batch independent
-tool calls in one message; read each file once.
-
-Load every skill in your ticket's `## Project skills` with the `Skill` tool
-(or `Read` `.claude/skills/<name>/SKILL.md`); follow them alongside `tdd`. If
-one conflicts with the ticket's own hand-off, the ticket wins — record the
-conflict in your handoff note.
-
-{{known_environmental_failures}}
-
-Implement with the `tdd` skill at the seams the ticket already named,
-reaching for `diagnosing-bugs` if stuck.
-
-Optional: when the ticket touches `verify.browser.paths` and `agent-browser`
-exists, you may verify the UI with `--session <ticket>`, writing screenshots to
-a file. When `docs/agents/emet.md` names a parity command, run it for the
-touched sections and write the capture paths and each visible difference from
-the reference (fixed or a documented deviation) into the handoff.
-
-Write/update `{{handoff_path}}` at its three fixed triggers: first green
-test, each closed dead-end, before each E2E run. Continuous, not once at the
-end. Real decisions go there too; the coordinator posts them to the tracker.
-
-Before your final handoff, write a `skills:` line in `{{handoff_path}}`: `none`,
-or `loaded: a, b; missing: c`. It is required with `state: done`.
-
-Write code, comments, commit messages and docs in the language
-`language.artifacts` of `emet.config.json` names.
+Your handoff note is `{{handoff_path}}`.
 
 Self-check before you're done:
 {{self_check_commands}}
 
 Commit with this repo's normal convention, ending the body with:
 {{commit_trailer}}
-
-## Reporting
-
-1. Write the full report (changes, decisions, S# covered or not, dead-ends,
-   test output tail) to a file, then record it:
-   `emet results --run {{run_id}} --write {{ticket_id}} --status
-   <DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT> --report .emet/report-{{ticket_id}}.md (untracked; never commit it) --risk
-   "<Risk: …>"`.
-2. Your final message is at most **15 lines**: status, S# covered, commit
-   SHA(s), one line per concern/blocker, the report path. No diffs, no logs.
-3. Its last line is `Risk: none` or `Risk: item N (reason)`. Before writing
-   `none`, `rg` the callers of every shared function, type, or config you
-   changed and confirm each still holds; a changed shared signature is never
-   `none`.
-
-Always report — success, failure, or blocked — never end silently.
-
-`{{known_environmental_failures}}` is a `## Known environmental failures`
-section listing the checks that already fail on trunk (Phase 6 computes it),
-or `none`. A failure on that list is not yours: don't fix it; note it as
-pre-existing.

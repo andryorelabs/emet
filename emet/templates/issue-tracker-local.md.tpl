@@ -75,16 +75,7 @@ tracker writer.
 
 ## Spec and ticket blocks
 
-- `spec.md`: `## Specs` (`- **S1**: …`, one per line), then
-  `## Global Constraints` (rules every worker and reviewer must obey; copied verbatim
-  into each brief) and `## Review Focus` (inputs the spec implies but nothing
-  tests; each gets a test).
-- Ticket files: `Covers: S…` under the title, then `## Interfaces`
-  (`Consumes:` / `Produces:` with signatures), `## Project skills`,
-  `## Allowed edit surfaces`, `## Context budget`.
-- Every S# needs an acceptance scenario (`Scenario: WHEN … THEN …`); `emet
-  validate` enforces coverage, scenarios, disjoint wave surfaces and acyclic
-  blockers before approval.
+Spec: `## Specs`, `## Global Constraints`, `## Review Focus`. Ticket: `Covers: S…`, `## Interfaces`, `## Project skills`, `## Allowed edit surfaces`, `## Context budget`. The literal calls and transitions live in `${CLAUDE_PLUGIN_ROOT}/emet/reference/tracker-local.md`.
 
 ## Who writes state transitions
 
