@@ -31,8 +31,8 @@ const BYTE_CEILINGS: Readonly<Record<string, number>> = {
   "emet/reference/tracker-linear.md": 5400,
   "emet/reference/tracker-local.md": 1870,
   "emet/reference/worker-prompt.md": 7880,
-  "agents/emet-reviewer.md": 2180,
-  "agents/emet-worker.md": 1230,
+  "agents/emet-reviewer.md": 2300,
+  "agents/emet-worker.md": 1360,
 };
 
 /**
@@ -270,6 +270,54 @@ describe("dual review dispatch", () => {
       "Only the Claude reviewer's coverage",
     ]) {
       expect(review).toContain(required);
+    }
+  });
+});
+
+/**
+ * Reads one frontmatter field of an agent file as a trimmed list.
+ * @param agent The agent file name under `agents/`.
+ * @param field The frontmatter key.
+ * @returns The comma-separated values of the field.
+ */
+function agentToolList(agent: string, field: string): string[] {
+  const text = readFileSync(join(AGENTS_DIRECTORY, agent), "utf8");
+  const line = text.split("\n").find((candidate) => candidate.startsWith(`${field}:`));
+  return (line ?? "")
+    .slice(field.length + 1)
+    .split(",")
+    .map((tool) => tool.trim())
+    .filter((tool) => tool !== "");
+}
+
+describe("subagent tool allowlists", () => {
+  test("the worker allows only local tools and no Artifact, firecrawl or MCP tool", () => {
+    const tools = agentToolList("emet-worker.md", "tools");
+    expect(tools.toSorted()).toEqual(
+      [
+        "Bash",
+        "Edit",
+        "Glob",
+        "Grep",
+        "LSP",
+        "Read",
+        "SendMessage",
+        "Skill",
+        "ToolSearch",
+        "Write",
+      ].toSorted(),
+    );
+    expect(tools.some((tool) => /^(?:mcp__|Artifact)/.test(tool))).toBe(false);
+    expect(agentToolList("emet-worker.md", "disallowedTools")).toEqual(["Agent", "mcp__engram__*"]);
+  });
+
+  test("the reviewer is read-only and cannot call Agent or engram", () => {
+    expect(agentToolList("emet-reviewer.md", "tools").toSorted()).toEqual(
+      ["Bash", "Glob", "Grep", "Read"].toSorted(),
+    );
+    const denied = agentToolList("emet-reviewer.md", "disallowedTools");
+    for (const tool of ["Agent", "mcp__engram__*", "Edit", "Write", "NotebookEdit"]) {
+      expect(denied).toContain(tool);
     }
   });
 });

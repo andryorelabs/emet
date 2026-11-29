@@ -3,6 +3,7 @@ name: emet-worker
 description: emet Phase 7 worktree worker — dispatched only by /emet:run Phase 6, never invoked by a user.
 model: sonnet
 effort: medium
+tools: Bash, Read, Edit, Write, Glob, Grep, Skill, LSP, ToolSearch, SendMessage
 disallowedTools: Agent, mcp__engram__*
 ---
 

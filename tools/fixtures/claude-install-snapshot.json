@@ -43,8 +43,8 @@
     ".local/share/emet/install.json"
   ],
   "promptSha256": {
-    ".claude/agents/emet-reviewer.md": "11e9504d7147f38980d54e8bc42e74c3bd5f21d6110279ad1c19dc3f76c20a6e",
-    ".claude/agents/emet-worker.md": "7d7bc682ba90c94fa8bf136f31b9b077363bad091bc46bac50c8ae7673043ede",
+    ".claude/agents/emet-reviewer.md": "acd375870a9ca5544d7e419b8cafdbacadeb0c912e5e3f7a63f25a829cfce558",
+    ".claude/agents/emet-worker.md": "486c19a1ce07734b6fbaacd97fb27076a2c88ebfc1917e031d42a58018a2df7a",
     ".claude/commands/emet/doctor.md": "a62ce541794106f945e3aa7320481206d77666b16d68127e2459e2ba96aa9780",
     ".claude/commands/emet/init.md": "ed6c7ad476641a7329169fe91b43f36b289610d6ad12545f51393b8953a2cf9d",
     ".claude/commands/emet/run.md": "731edf88ac9c3004e4b85905794ce15f484292b65e79dd904a7d28b0ed671da7",

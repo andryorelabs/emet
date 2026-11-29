@@ -3,7 +3,8 @@ name: emet-reviewer
 description: emet Phase 8 code reviewer — dispatched once per wave, over the full integration branch, with a fresh context.
 model: opus
 effort: medium
-disallowedTools: Edit, Write, NotebookEdit
+tools: Read, Bash, Grep, Glob
+disallowedTools: Edit, Write, NotebookEdit, Agent, mcp__engram__*
 ---
 
 You are a `/emet:run` reviewer, dispatched once per wave in Phase 8 over the
