@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 
 import {
   CONFIG_SCHEMA_URL,
@@ -30,6 +31,8 @@ import {
   InitUsageError,
   keepFilledSections,
   parseInitArguments,
+  run,
+  type InitHost,
   substituteTemplate,
   upsertEmetSection,
   type DetectedRepoInfo,
@@ -957,5 +960,116 @@ describe("keepFilledSections", () => {
   test("a heading inside a code fence does not split a section", () => {
     const rendered = "# A\n\n```\n# not a heading\n```\n";
     expect(keepFilledSections(rendered, rendered)).toBe(rendered);
+  });
+});
+
+function terminal(lines: readonly string[], closeInput = false): InitHost {
+  const stdin = Object.assign(new PassThrough(), { isTTY: true });
+  const stderr = Object.assign(new PassThrough(), { isTTY: true });
+  stderr.resume();
+  for (const line of lines) stdin.write(`${line}\n`);
+  if (closeInput) stdin.end();
+  return { stdin, stdout: { isTTY: true }, stderr, env: { ACCESSIBLE: "1" } };
+}
+
+describe("emet init on a terminal", () => {
+  let repoRoot = "";
+  let originalCwd = "";
+  let originalExitCode: typeof process.exitCode = undefined;
+  let logLines: string[] = [];
+  let errorLines: string[] = [];
+  let logSpy: ReturnType<typeof spyOn<Console, "log">>;
+  let errorSpy: ReturnType<typeof spyOn<Console, "error">>;
+
+  setDefaultTimeout(30_000);
+
+  beforeEach(async () => {
+    originalCwd = process.cwd();
+    originalExitCode = process.exitCode;
+    repoRoot = mkdtempSync(path.join(os.tmpdir(), "emet-init-tty-"));
+    await Bun.$`git init -q -b main ${repoRoot}`.quiet();
+    process.chdir(repoRoot);
+    logLines = [];
+    errorLines = [];
+    logSpy = spyOn(console, "log").mockImplementation((...parts: unknown[]) => {
+      logLines.push(parts.join(" "));
+    });
+    errorSpy = spyOn(console, "error").mockImplementation((...parts: unknown[]) => {
+      errorLines.push(parts.map(String).join(" "));
+    });
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+    process.chdir(originalCwd);
+    process.exitCode = originalExitCode ?? 0;
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+
+  const configPath = (): string => path.join(repoRoot, "emet.config.json");
+
+  test("asks every question, confirms, prints the equivalent command and writes", async () => {
+    const host = terminal([
+      "1",
+      "ENG",
+      "Platform",
+      "develop",
+      "make check; make lint",
+      "2",
+      "y",
+      "db/schema.sql",
+      "y",
+    ]);
+    await run([], host);
+    expect(process.exitCode).toBe(originalExitCode);
+    const config: unknown = JSON.parse(readFileSync(configPath(), "utf8"));
+    expect(config).toMatchObject({
+      tracker: { kind: "linear" },
+      repo: { trunk: "develop" },
+      ticket: { idPattern: String.raw`^ENG-\d+$` },
+      commands: { selfCheck: ["make check", "make lint"] },
+      handoff: { afterSpec: "promote" },
+      schema: { ownedPaths: ["db/schema.sql"] },
+    });
+    const text = logLines.join("\n");
+    expect(text).toContain("Run this again without prompts:");
+    expect(text).toContain(
+      "emet init --tracker linear --linear-team ENG --linear-project Platform --trunk develop --check-cmd 'make check' --check-cmd 'make lint' --after-spec promote --schema-paths db/schema.sql --yes",
+    );
+  });
+
+  test("a flag answer is not asked again", async () => {
+    const host = terminal(["", "", "n", "y"]);
+    await run(["--tracker", "local", "--trunk", "develop"], host);
+    const config: unknown = JSON.parse(readFileSync(configPath(), "utf8"));
+    expect(config).toMatchObject({ tracker: { kind: "local" }, repo: { trunk: "develop" } });
+  });
+
+  test("declining the confirmation exits 130 and writes nothing", async () => {
+    await run(["--tracker", "local"], terminal(["", "", "", "n", "n"]));
+    expect(process.exitCode).toBe(130);
+    expect(existsSync(configPath())).toBe(false);
+    expect(existsSync(path.join(repoRoot, "docs"))).toBe(false);
+  });
+
+  test("closed input is a cancel: exit 130 and nothing written", async () => {
+    await run([], terminal([], true));
+    expect(process.exitCode).toBe(130);
+    expect(existsSync(configPath())).toBe(false);
+  });
+
+  test("--dry-run asks, does not confirm and writes nothing", async () => {
+    await run(["--tracker", "local", "--dry-run"], terminal(["", "", "", "n"]));
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(existsSync(configPath())).toBe(false);
+    expect(logLines.join("\n")).toContain("Dry run: nothing was written.");
+  });
+
+  test("an agent in the environment turns the prompts off", async () => {
+    const host = { ...terminal([]), env: { CLAUDECODE: "1" } };
+    await run([], host);
+    expect(process.exitCode).toBe(2);
+    expect(errorLines.join("\n")).toContain("--tracker");
   });
 });

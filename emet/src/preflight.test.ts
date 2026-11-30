@@ -989,7 +989,7 @@ describe("findTodoMarkers", () => {
     const templatesDirectory = path.join(import.meta.dir, "..", "templates");
     const expectedMarkerCounts: Record<string, number> = {
       "emet.md.tpl": 3,
-      "issue-tracker-linear.md.tpl": 2,
+      "issue-tracker-linear.md.tpl": 1,
       "issue-tracker-github.md.tpl": 1,
       "issue-tracker-local.md.tpl": 0,
       "triage-labels-linear.md.tpl": 1,
