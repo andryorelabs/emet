@@ -152,6 +152,27 @@ describe("self", () => {
   });
 });
 
+describe("config", () => {
+  test("declares its flags", () => {
+    expect(findCommand("config")?.flags).toEqual([
+      { name: "--dry-run", value: false },
+      { name: "--json", value: false },
+      { name: "--yes", value: false },
+      { name: "--no-input", value: false },
+    ]);
+  });
+
+  test("runs the config module, which explains a key without a terminal", async () => {
+    const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      expect(await findCommand("config")?.run(["explain", "repo.trunk", "--no-input"])).toBe(0);
+      expect(String(logSpy.mock.calls[0]?.[0])).toContain("repo.trunk");
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+});
+
 describe("whats-new", () => {
   test("declares its flags", () => {
     expect(findCommand("whats-new")?.flags).toEqual([
