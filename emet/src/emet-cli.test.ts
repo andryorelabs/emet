@@ -280,10 +280,11 @@ describe("value flags without a value", () => {
     for (const [name, value] of Object.entries(process.env)) {
       if (value !== undefined && !stripped.has(name)) env[name] = value;
     }
-    const result = Bun.spawnSync(
-      ["script", "-qec", `bun ${entry} init --tracker nope`, "/dev/null"],
-      { env: env, stdin: new Blob(["x"]) },
-    );
+    const scriptArgs =
+      process.platform === "darwin"
+        ? ["script", "-q", "/dev/null", "bun", entry, "init", "--tracker", "nope"]
+        : ["script", "-qec", `bun ${entry} init --tracker nope`, "/dev/null"];
+    const result = Bun.spawnSync(scriptArgs, { env: env, stdin: new Blob(["x"]) });
     const output = result.stdout.toString();
     const failIndex = output.indexOf("\u2717");
     expect(failIndex).toBeGreaterThanOrEqual(0);
