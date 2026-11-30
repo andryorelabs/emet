@@ -212,7 +212,10 @@ async function handleTopLevel(
 
 function reportUnknownCommand(name: string, json: boolean): void {
   const suggestions = suggestCommand(name, COMMANDS);
-  const hint = suggestions.length > 0 ? `Did you mean ${suggestions.join(", ")}? ` : "";
+  const hint =
+    suggestions.length > 0
+      ? `Did you mean ${suggestions.map((suggestion) => `emet ${suggestion}`).join(", ")}? `
+      : "";
   reportUsageError(
     json,
     `unknown command "${name}"`,
@@ -247,7 +250,7 @@ async function runHelpCommand(
     reportUnknownCommand(name, flags.json);
     return;
   }
-  await runHelp(spec, [], flags.json);
+  await runHelp(spec, ["--help"], flags.json);
 }
 
 /** Global flags the dispatcher forwards to a command only when that command declares them. */

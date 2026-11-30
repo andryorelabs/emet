@@ -104,7 +104,7 @@ describe("emet CLI", () => {
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe(
-      'emet: unknown command "doctr". Did you mean doctor? Run `emet help`.\n',
+      'emet: unknown command "doctr". Did you mean emet doctor? Run `emet help`.\n',
     );
   });
 
@@ -113,7 +113,7 @@ describe("emet CLI", () => {
     expect(result.exitCode).toBe(2);
     expect(parseEnvelope(result.stdout)).toMatchObject({
       ok: false,
-      error: { code: "usage", fix: "Did you mean doctor? Run `emet help`." },
+      error: { code: "usage", fix: "Did you mean emet doctor? Run `emet help`." },
     });
   });
 
@@ -139,10 +139,18 @@ describe("emet CLI", () => {
     expect(parseEnvelope(runCli(["help", "init", "--json"]).stdout)).toEqual(json);
   });
 
+  test("help <command> for a command with its own help never runs the command", () => {
+    for (const name of ["map", "status", "land"]) {
+      const viaHelp = runCli(["help", name]);
+      expect(viaHelp.stdout).toBe(runCli([name, "--help"]).stdout);
+      expect(viaHelp.stdout).toContain("usage:");
+    }
+  });
+
   test("help for an unknown command suggests like the dispatcher does", () => {
     const result = runCli(["help", "doctr"]);
     expect(result.exitCode).toBe(2);
-    expect(result.stderr).toContain("Did you mean doctor?");
+    expect(result.stderr).toContain("Did you mean emet doctor?");
   });
 
   test("--help --json wraps the usage in an envelope", () => {
