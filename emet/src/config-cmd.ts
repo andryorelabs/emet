@@ -75,7 +75,11 @@ function keysOf(section: Section): readonly ConfigKeySpec[] {
 
 /** A config value as the text `config set` takes and `config get` prints. */
 function valueText(value: unknown): string {
-  if (Array.isArray(value)) return value.join(",");
+  if (Array.isArray(value)) {
+    return value.every((item) => typeof item === "string")
+      ? value.join(",")
+      : JSON.stringify(value);
+  }
   if (value === undefined || value === null) return "";
   return typeof value === "string" ? value : JSON.stringify(value);
 }
@@ -256,10 +260,22 @@ async function editSection(
 ): Promise<ConfigPatch | Cancelled> {
   const patch: Record<string, string> = {};
   for (const spec of keysOf(section)) {
+    const current = valueText(currentValue(config, spec));
+    const unrepresentable =
+      spec.type === "enum" &&
+      spec.values !== undefined &&
+      readPath(config, spec.path) !== undefined &&
+      !spec.values.includes(current);
+    if (unrepresentable) {
+      console.log(
+        `${spec.path} keeps its current value (${current}); use \`emet config set\` to replace it.`,
+      );
+      continue;
+    }
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: one question at a time
     const answer = await askKey(adapter, spec, config);
     if (isCancelled(answer)) return CANCELLED;
-    patch[spec.path] = answer;
+    if (answer !== current) patch[spec.path] = answer;
   }
   return patch;
 }

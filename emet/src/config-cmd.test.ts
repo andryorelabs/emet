@@ -229,7 +229,6 @@ describe("menu", () => {
         "wave",
         "merge",
         true,
-        "none",
         "review",
         true,
       ],
@@ -250,14 +249,38 @@ describe("menu", () => {
         "landing.mode=merge",
         "landing.unit=wave",
         "landing.specMergeMethod=merge",
-        "landing.pushSpecBranch=true",
-        "handoff.afterSpec=none",
       ],
       context(),
     );
     expect(wizardRoot).toBe(root);
     expect(readFileSync(configPath(), "utf8").length).toBeGreaterThan(0);
     expect(wizardText).toBe(readFileSync(configPath(), "utf8"));
+  });
+
+  test("opening Landing and changing one key matches config set and keeps the afterSpec rule list", async () => {
+    const before = readJson();
+    const { adapter } = scriptedAdapter([
+      "landing",
+      "merge",
+      "spec",
+      "squash",
+      true,
+      "review",
+      true,
+    ]);
+    expect(await runConfig([], context({ adapter }))).toBe(0);
+    const menuText = readFileSync(configPath(), "utf8");
+    expect(asRecord(readJson().handoff).afterSpec).toEqual(asRecord(before.handoff).afterSpec);
+
+    rmSync(configPath());
+    copyFileSync(FIXTURE, configPath());
+    await runConfig(["set", "landing.mode=merge"], context());
+    expect(readFileSync(configPath(), "utf8")).toBe(menuText);
+  });
+
+  test("get prints a rule list as JSON", async () => {
+    expect(await runConfig(["get", "handoff.afterSpec"], context())).toBe(0);
+    expect(JSON.parse(stdout.at(-1) ?? "")).toEqual(asRecord(readJson().handoff).afterSpec);
   });
 
   test("quit and declining the save write nothing", async () => {
