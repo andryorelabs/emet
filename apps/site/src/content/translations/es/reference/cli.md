@@ -2,7 +2,7 @@
 title: Referencia de la CLI
 description: Cada subcomando de emet, las compuertas y los registros, los códigos de salida y las variables de entorno.
 seoTitle: Referencia de la CLI de emet
-sourceHash: 5f612062f6f49bcc
+sourceHash: 4be7d1bb9fd9aad5
 ---
 
 Cada subcomando de `emet`, las compuertas y los registros, los códigos de salida y las variables de entorno. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md). Volver al [README](../../README.md). Cada comando imprime su uso con `--help`.
@@ -12,6 +12,13 @@ Cada subcomando de `emet`, las compuertas y los registros, los códigos de salid
 Tres comandos de barra envuelven la CLI dentro de Claude Code: `/emet:run` (el pipeline), `/emet:init` (`emet init`) y `/emet:doctor` (`emet doctor .`). En Codex son las skills `$emet:run`, `$emet:init` y `$emet:doctor`. Un `emet` en una terminal normal requiere `emet self install`; de lo contrario, ejecuta `! emet <subcommand>` dentro de una sesión.
 
 `emet <command> [...args]`. `emet --version` imprime la versión.
+
+`emet --help` lista los comandos que usa una persona, agrupados como Configurar (Set up), Trabajar (Work) y Mantener (Maintain), con algunos ejemplos; los comandos internos de plomería quedan ocultos. `emet help --all` lista todos los comandos. `emet help <command>` equivale a `emet <command> --help`: describe cada bandera, sus valores permitidos y sus posicionales, con ejemplos. `--help --json` devuelve los mismos datos. Un comando mal escrito imprime una línea con hasta tres coincidencias cercanas y termina con `2`:
+
+```text
+✗ unknown command "doctr"
+Try: Did you mean emet doctor? Run `emet help`.
+```
 
 En cualquier repositorio git:
 
@@ -42,9 +49,37 @@ Renombra un repositorio heredado a los nombres de emet.
 
 Detecta automáticamente el gestor de paquetes, la rama troncal, el tipo de tracker y el modo after-spec (consulta [`handoff.afterSpec`](configuration.md#handoff)). Establece [`schema.ownedPaths`](configuration.md#schema) cuando encuentra un esquema de Prisma (`prisma/schema.prisma` o una carpeta `prisma/schema/`) o una carpeta de migraciones de Drizzle (`drizzle/` junto a un `drizzle.config.*`), y escribe `emet.config.json` y los archivos `docs/agents/*.md`.
 
+En una terminal interactiva pregunta por el tracker, la clave del equipo y el proyecto de Linear (solo Linear), la rama trunk, el comando de comprobación, el modo after-spec y si el repositorio tiene archivos compartidos de esquema o de migraciones. Cada pregunta muestra qué es y qué cambia, y su valor por defecto es el detectado. Antes de escribir imprime un resumen y pide confirmación; después imprime `Run this again without prompts:` con el comando equivalente. Las secciones de prosa (bootstrap del worktree, recursos compartidos, estructura del monorepo) quedan como marcadores `TODO(emet):` que debes completar. Consulta [Modos](#modos) para saber cuándo pregunta.
+
+Cada pregunta tiene una bandera:
+
 - `--tracker linear|github|local`: `--tracker local` configura el tracker local.
+- `--linear-team <key>` y `--linear-project <name>`: solo Linear.
+- `--trunk <branch>`
+- `--check-cmd <command>`: el comando de autocomprobación, guardado en [`commands.selfCheck`](configuration.md#commands).
 - `--after-spec release|promote|none`
-- `--force`
+- `--schema-paths <paths>`: separadas por comas; se guardan en [`schema.ownedPaths`](configuration.md#schema).
+- `--yes`: acepta los valores detectados.
+- `--dry-run`: imprime los archivos y el diff y no escribe nada.
+- `--no-input`: nunca pregunta; termina con `2` cuando falta un valor obligatorio, nombrando la bandera.
+- `--force`: sobrescribe los archivos generados pero conserva las respuestas que ya están en `emet.config.json` y en los docs; los TODO que ya completaste no se vuelven a añadir.
+
+`emet preflight` remite los marcadores `TODO(emet):` sobrantes a `emet config` y `emet init`.
+
+### `emet config`
+
+Edita `emet.config.json` sin tocar el JSON a mano. En una terminal interactiva, `emet config` abre un menú de secciones: Tracker, Branches, Landing, Self-check, Schema, Concurrency, Review & save y Quit. Cada entrada muestra su valor actual y una explicación de una línea; al elegirla pregunta las cuestiones de esa sección con los valores ya rellenados, cada una con su explicación. «Review & save» imprime el diff de `emet.config.json` en un recuadro y pide confirmación. Antes de eso no se escribe nada, y solo cambia `emet.config.json`.
+
+Los subcomandos funcionan sin terminal:
+
+- `emet config get <key>`: imprime el valor actual.
+- `emet config set <key>=<value> ...`: valida cada valor contra el [catálogo de configuración](../../GLOSSARY.md) y el cargador de configuración, y luego escribe el archivo. Un valor incorrecto, como `tracker.kind=nope`, termina con `2`, lista los valores permitidos por stderr y no escribe nada.
+- `emet config explain [<key>|<section>]`: sin argumento lista cada sección con sus claves; con una clave imprime qué es, sus valores permitidos, su valor por defecto, un ejemplo y qué cambia.
+- `--dry-run`: imprime el diff y no escribe nada.
+- `--json`: imprime un único sobre por stdout.
+- `--yes`, `--no-input`: consulta [Modos](#modos).
+
+Las claves que maneja el editor se listan en la [referencia de configuración](configuration.md#claves-que-maneja-el-editor).
 
 ### `emet doctor`
 
@@ -130,9 +165,11 @@ Una segunda ejecución no cambia nada; un archivo editado se conserva y la nueva
 
 ### `emet self update`
 
-`emet self update [latest|X.Y.Z]` descarga la versión, verifica `SHA256SUMS` (y la atestación cuando `gh` está presente) y la deja preparada. El cambio del enlace simbólico y de los archivos instalados ocurre solo cuando no hay ningún slot de worker retenido; de lo contrario queda pendiente hasta el siguiente inicio de sesión. Un fallo deja intacta la versión actual y se registra en el journal. La versión anterior se conserva para volver atrás y las más antiguas se eliminan. No hace nada en instalaciones como plugin.
+`emet self update [latest|X.Y.Z]` descarga la versión, verifica `SHA256SUMS` (y la atestación cuando `gh` está presente) y la deja preparada. El cambio del enlace simbólico y de los archivos instalados ocurre solo cuando no hay ningún slot de worker retenido. Cuando un slot lo bloquea, el comando imprime `Not applied yet: slot <n> is held by <ticket> (<repo>)` y la actualización se aplica en el siguiente inicio de sesión después de que el slot se libere.
 
-- `--auto [off|on]`: lo que ejecuta el hook `SessionStart`. Se ejecuta como máximo una vez al día, desacoplado y en silencio cuando no hay conexión; `off` u `on` lo activa o desactiva. `EMET_AUTO_UPDATE=0` también lo desactiva.
+Cuando ya hay una versión preparada, volver a ejecutar el comando la aplica sin descargarla de nuevo, y `emet doctor` remite una actualización pendiente a este comando. Un fallo deja intacta la versión actual y se registra en el journal. La versión anterior se conserva para volver atrás y las más antiguas se eliminan. No hace nada en instalaciones como plugin.
+
+- `--auto [off|on]`: lo que ejecuta el hook `SessionStart`, como un proceso hijo desacoplado en segundo plano. Comprueba como máximo una vez al día y prepara la versión, o la aplica cuando no hay ningún slot retenido. Cada resultado se registra en el journal como un evento `self.update` con `origin: "auto"` y un resultado de `offline`, `failed`, `staged` o `updated`. La hora de la comprobación se guarda solo después de que una comprobación termine, así que una comprobación sin conexión o fallida se reintenta en el siguiente inicio de sesión. `off` u `on` lo activa o desactiva. `EMET_AUTO_UPDATE=0` también lo desactiva.
 
 ### `emet uninstall`
 
@@ -530,16 +567,43 @@ Una bandera desconocida también termina con `2` y nombra la bandera. Ctrl-C ter
 
 Todos los comandos las aceptan; las banderas propias de cada comando se listan con `emet <command> --help`.
 
-| Bandera      | Efecto                                                                                                             |
-| ------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `--json`     | Imprime un único sobre `{ok, data, error: {code, message, fix}}` por stdout, también para `--help` y `--version`.  |
-| `--no-color` | Desactiva el color ANSI. El color también respeta `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb` y si la salida es un TTY. |
-| `--verbose`  | Imprime la traza de un error inesperado. Sin ella, el catch de nivel superior imprime un error de una línea.       |
-| `--help`     | Imprime el uso del comando.                                                                                        |
+| Bandera      | Efecto                                                                                                                                          |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`     | Imprime un único sobre `{ok, data, error: {code, reason, message, fix, next}}` por stdout, también para `--help` y `--version`. Nunca pregunta. |
+| `--yes`      | Acepta todos los valores detectados o por defecto sin preguntar. Nunca pregunta.                                                                |
+| `--no-input` | Nunca pregunta; termina con `2` nombrando la bandera cuando falta un valor obligatorio. Prevalece sobre `--yes`.                                |
+| `--no-color` | Desactiva el color ANSI. El color también respeta `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb` y si cada flujo es un TTY.                             |
+| `--verbose`  | Imprime la traza de un error inesperado. Sin ella, los errores no llevan traza.                                                                 |
+| `--help`     | Imprime el uso del comando.                                                                                                                     |
 
-`emet --version` imprime la versión; `emet --version --json` imprime `{"ok": true, "data": {"version": ...}, "error": null}`. Con `--json`, un comando que falla termina con su código habitual e imprime `ok: false` con un `code` de error de `findings`, `usage`, `internal`, `slice-timeout`, `expired`, `bad-range` o `exit-<n>`; lo que el comando haya impreso por stdout es el `data` del sobre.
+`emet --version` imprime la versión; `emet --version --json` imprime `{"ok": true, "data": {"version": ...}, "error": null}`. Con `--json`, un comando que falla termina con su código habitual e imprime `ok: false`. Su error lleva un `reason` estable, el `message` real y `next`, una lista de entradas `{command, argv}` con lo que hay que ejecutar. Lo que el comando haya impreso por stdout es el `data` del sobre.
 
-En un TTY, `emet` imprime por stderr un aviso de una línea cuando se conoce una versión más nueva. Lo comprueba como máximo una vez al día, guarda la respuesta en caché, nunca espera a la red y permanece en silencio con `--json` o sin TTY.
+### Modos
+
+Una sola decisión, el modo, indica a cada comando si puede preguntar, qué formato imprimir, si usar color y cómo tratar el consentimiento. Ningún comando comprueba la terminal por su cuenta. Se aplica la primera regla que corresponda:
+
+1. `--yes`, `--no-input` o `--json` en la línea de comandos: no interactivo.
+2. `CI` definida: no interactivo.
+3. Un agente detectado mediante `CLAUDECODE`, `CODEX_SANDBOX`, `CODEX_THREAD_ID`, `CODEX_CI` o `AI_AGENT`: no interactivo.
+4. Stdin o stderr no es un TTY: no interactivo.
+5. En otro caso: interactivo.
+
+Una pregunta nunca se muestra en un modo no interactivo, y cada pregunta tiene una bandera, así que un script o un agente puede responderla. `ACCESSIBLE=1` sustituye los prompts redibujados por prompts de línea numerados. Un stdin cerrado cuenta como cancelación. Ctrl+C o Escape cancela, no escribe nada, restaura la terminal y termina con `130`.
+
+### Errores
+
+Un error imprime como máximo ocho líneas y ninguna traza: `✗ <what failed>`, la causa y luego `Try:` con lo que hay que ejecutar. Un error de uso termina con `2`, incluida una bandera de valor sin valor (`--tracker`). Pasa `--verbose` para ver la traza.
+
+```text
+✗ emet init: --tracker must be one of linear|github|local, got "nope"
+Try: Run `emet init --help` for the accepted flags.
+```
+
+### Banner, color y avisos
+
+En una terminal interactiva el banner se imprime por stderr, nunca antes de un error y nunca con `--json`. `emet --help | cat` no imprime banner ni códigos ANSI. Las líneas de estado usan un único conjunto de símbolos: `✓ ✗ ! ↑ ◇ ◆`.
+
+Cuando se conoce una versión más nueva, `emet` imprime un aviso de una línea por stderr después de la salida propia del comando. Aparece solo para una persona en una terminal interactiva, no bajo un agente, `CI` ni `--json`, como máximo una vez al día. Indica que hay que ejecutar `emet self update`, nombra una actualización preparada y el slot que la bloquea, y permanece en silencio en instalaciones como plugin. `EMET_NO_UPDATE_NOTIFIER=1` lo desactiva. La comprobación guarda su respuesta en caché y nunca espera a la red.
 
 ## Variables de entorno
 
@@ -554,6 +618,8 @@ Variables orientadas al usuario. Una variable anula el valor de configuración c
 | `EMET_MEM_RESERVE_GIB`        | Margen de memoria en GiB que debe seguir libre; se deniega una adquisición cuando la memoria disponible es menor. Por defecto 8. También alimenta el tope `auto` de workers.                                   |
 | `EMET_MEM_PER_WORKER_GIB`     | Memoria en GiB que se asume por worker cuando `maxLiveWorkers` es `auto`. Por defecto 2. Auméntala para un stack más pesado por worker, como una suite E2E guiada por navegador por worktree.                  |
 | `EMET_CPU_OVERSUBSCRIBE`      | Multiplicador de CPU para el tope `auto` de workers. Por defecto 1.                                                                                                                                            |
+| `EMET_NO_UPDATE_NOTIFIER`     | `EMET_NO_UPDATE_NOTIFIER=1` desactiva el aviso, una vez al día, de que existe una versión más nueva.                                                                                                           |
+| `ACCESSIBLE`                  | `ACCESSIBLE=1` cambia los prompts interactivos por prompts de línea numerados, sin redibujado.                                                                                                                 |
 | `EMET_AUTO_UPDATE`            | `EMET_AUTO_UPDATE=0` desactiva `emet self update --auto`: termina con 0 sin una llamada de red. Igual que `emet self update --auto off`.                                                                       |
 | `EMET_AGENT_HOST`             | `codex` hace que `emet guard` lea la entrada de hook de Codex. Lo definen los hooks de Codex; déjala sin definir en Claude Code.                                                                               |
 

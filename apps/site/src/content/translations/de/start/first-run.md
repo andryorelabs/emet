@@ -2,7 +2,7 @@
 title: Erster Lauf
 description: Die Installation mit emet doctor prüfen und emet zum ersten Mal ausführen.
 seoTitle: Erster Lauf mit emet
-sourceHash: 7daec76e45f50b8c
+sourceHash: 1b9afd26f7915456
 ---
 
 Die Installation mit `emet doctor` prüfen und emet zum ersten Mal ausführen. Zuerst emet installieren; siehe [Installation](install.md).
@@ -21,6 +21,12 @@ In jedem Repo zuerst den Skill `setup-matt-pocock-skills` ausführen (`/setup-ma
 emet init          # autodetects package manager, trunk branch, tracker kind
 emet preflight     # confirms the repo is dispatch-ready
 ```
+
+In einem Terminal stellt `emet init` ein paar Fragen: den Tracker, das Linear-Team und -Projekt (nur Linear), den Trunk-Branch, den Check-Befehl, was passiert, nachdem eine Spec gelandet ist, und ob das Repo gemeinsame Schema- oder Migrationsdateien hat. Jede Frage erklärt, was sie ist und was sie ändert, und die Vorgabe ist das, was emet erkannt hat, sodass Enter sie übernimmt. Bevor etwas geschrieben wird, gibt es eine Zusammenfassung aus und bittet dich um Bestätigung, dann gibt es einen Befehl `Run this again without prompts:` aus. Jede Frage hat ein Flag (`--tracker`, `--linear-team`, `--linear-project`, `--trunk`, `--check-cmd`, `--after-spec`, `--schema-paths`). `--yes` übernimmt die erkannten Werte, `--dry-run` zeigt die Dateien und den Diff und schreibt nichts, und `--no-input` schlägt fehl, statt zu fragen. Strg+C bricht ab und schreibt nichts.
+
+Ohne Terminal, unter einem Agenten oder in CI fragt emet nie: Es verwendet die Flags und die erkannten Werte und endet mit `2` und nennt das Flag, wenn ein erforderlicher Wert, etwa `--tracker`, fehlt.
+
+Um eine Einstellung später zu ändern, `emet config` ausführen. Es öffnet ein Menü mit Abschnitten, zeigt jeden aktuellen Wert mit einer einzeiligen Erklärung und gibt den Diff von `emet.config.json` aus, bevor es schreibt. `emet config explain` beschreibt jeden Schlüssel; `emet config set <key>=<value>` ändert einen ohne Terminal. Siehe die [Konfigurationsreferenz](../reference/configuration.md#schlüssel-die-der-editor-behandelt).
 
 Innerhalb einer Sitzung macht `/emet:init` dasselbe wie `emet init` (`$emet:init` unter Codex). `emet init` hinterlässt in den erzeugten `docs/agents/*.md`-Dateien eine `TODO(emet):`-Markierung für alles, was es nicht selbst ableiten kann, etwa eine gemeinsame Testdatenbank-Sperre oder die Schema-Zuständigkeit; diese ausfüllen. `emet preflight` verweigert den Dispatch, solange eine übrig ist.
 
