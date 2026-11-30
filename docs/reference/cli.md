@@ -8,6 +8,13 @@ Three slash commands wrap the CLI inside Claude Code: `/emet:run` (the pipeline)
 
 `emet <command> [...args]`. `emet --version` prints the version.
 
+`emet --help` lists the commands a person uses, grouped as Set up, Work and Maintain, with a few examples; plumbing commands are hidden. `emet help --all` lists every command. `emet help <command>` equals `emet <command> --help`: it describes every flag, its allowed values and its positionals, with examples. `--help --json` returns the same data. A mistyped command prints one line with up to three close matches and exits `2`:
+
+```text
+✗ unknown command "doctr"
+Try: Did you mean emet doctor? Run `emet help`.
+```
+
 In any git repo:
 
 ```bash
@@ -37,19 +44,37 @@ Renames a legacy repo to the emet names.
 
 Autodetects the package manager, trunk branch, tracker kind and after-spec mode (see [`handoff.afterSpec`](configuration.md#handoff)). It sets [`schema.ownedPaths`](configuration.md#schema) when it finds a Prisma schema (`prisma/schema.prisma` or a `prisma/schema/` folder) or a Drizzle migrations folder (`drizzle/` next to a `drizzle.config.*`), and writes `emet.config.json` and the `docs/agents/*.md` files.
 
+On an interactive terminal it asks for the tracker, the Linear team key and project (Linear only), the trunk branch, the check command, the after-spec mode and whether the repo has shared schema or migration files. Each question shows what it is and what it changes, and defaults to the detected value. Before writing, it prints a summary and asks to confirm, then prints `Run this again without prompts:` with the equivalent command. The prose sections (worktree bootstrap, shared resources, monorepo layout) stay as `TODO(emet):` markers for you to fill in. See [Modes](#modes) for when it asks.
+
+Every question has a flag:
+
 - `--tracker linear|github|local`: `--tracker local` sets up the local tracker.
+- `--linear-team <key>` and `--linear-project <name>`: Linear only.
+- `--trunk <branch>`
+- `--check-cmd <command>`: the self-check command, stored in [`commands.selfCheck`](configuration.md#commands).
 - `--after-spec release|promote|none`
-- `--force`
+- `--schema-paths <paths>`: comma-separated; stored in [`schema.ownedPaths`](configuration.md#schema).
+- `--yes`: accept the detected values.
+- `--dry-run`: print the files and the diff and write nothing.
+- `--no-input`: never ask; fail with exit `2` when a required value is missing, naming the flag.
+- `--force`: overwrite the generated files but keep the answers already in `emet.config.json` and the docs; TODOs you already filled are not added back.
+
+`emet preflight` points leftover `TODO(emet):` markers to `emet config` and `emet init`.
 
 ### `emet config`
 
-Edits `emet.config.json` without hand-editing JSON. On an interactive terminal it opens a section menu; each entry shows its current value and what it changes, and nothing is written until you confirm the diff.
+Edits `emet.config.json` without hand-editing JSON. On an interactive terminal, `emet config` opens a section menu: Tracker, Branches, Landing, Self-check, Schema, Concurrency, Review & save and Quit. Each entry shows its current value and a one-line explanation; choosing it asks that section's questions pre-filled, each with its explanation. "Review & save" prints the diff of `emet.config.json` in a box and asks to confirm. Nothing is written before that, and only `emet.config.json` changes.
 
-- `get <key>`: prints the current value.
-- `set <key>=<value> ...`: validates against the config catalog and writes the file.
-- `explain [<key>|<section>]`: prints what a key is, its allowed values, default and an example.
+The subcommands work without a terminal:
+
+- `emet config get <key>`: prints the current value.
+- `emet config set <key>=<value> ...`: validates every value against the [config catalog](../../GLOSSARY.md) and the config loader, then writes the file. A bad value, such as `tracker.kind=nope`, exits `2`, lists the allowed values on stderr and writes nothing.
+- `emet config explain [<key>|<section>]`: with no argument it lists every section with its keys; with a key it prints what the key is, its allowed values, its default, an example and what it changes.
 - `--dry-run`: prints the diff and writes nothing.
-- `--json`
+- `--json`: prints one envelope on stdout.
+- `--yes`, `--no-input`: see [Modes](#modes).
+
+The keys the editor handles are listed in the [configuration reference](configuration.md#keys-the-editor-handles).
 
 ### `emet doctor`
 
@@ -135,9 +160,11 @@ A second run changes nothing; an edited file is kept and the new version lands b
 
 ### `emet self update`
 
-`emet self update [latest|X.Y.Z]` downloads the release, verifies `SHA256SUMS` (and the attestation when `gh` is present) and stages it. The swap of the symlink and installed files happens only when no worker slot is held; otherwise it stays pending until the next session start. A failure leaves the current version untouched and is recorded in the journal. The previous version is kept for rollback and older ones are pruned. It does nothing for plugin installs.
+`emet self update [latest|X.Y.Z]` downloads the release, verifies `SHA256SUMS` (and the attestation when `gh` is present) and stages it. The swap of the symlink and installed files happens only when no worker slot is held. When a slot blocks it, the command prints `Not applied yet: slot <n> is held by <ticket> (<repo>)` and the update applies at the next session start after the slot frees.
 
-- `--auto [off|on]`: what the `SessionStart` hook runs. It runs at most once a day, detached and silent when offline; `off` or `on` toggles it. `EMET_AUTO_UPDATE=0` also disables it.
+When a version is already staged, running the command again applies it without downloading again, and `emet doctor` points a pending update at this command. A failure leaves the current version untouched and is recorded in the journal. The previous version is kept for rollback and older ones are pruned. It does nothing for plugin installs.
+
+- `--auto [off|on]`: what the `SessionStart` hook runs, as a detached background child. It checks at most once a day and stages the release, or applies it when no slot is held. Every outcome is journaled as a `self.update` event with `origin: "auto"` and an outcome of `offline`, `failed`, `staged` or `updated`. The check time is recorded only after a check finished, so an offline or failed check is retried at the next session start. `off` or `on` toggles it. `EMET_AUTO_UPDATE=0` also disables it.
 
 ### `emet uninstall`
 
@@ -537,16 +564,43 @@ An unknown flag also exits `2` and names the flag. Ctrl-C exits `130`.
 
 Every command accepts these; each command's own flags are listed by `emet <command> --help`.
 
-| Flag         | Effect                                                                                                          |
-| ------------ | --------------------------------------------------------------------------------------------------------------- |
-| `--json`     | Prints one envelope `{ok, data, error: {code, message, fix}}` on stdout, for `--help` and `--version` too.      |
-| `--no-color` | Disables ANSI color. Color also honours `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb` and whether the output is a TTY. |
-| `--verbose`  | Prints the stack of an unexpected error. Without it the top-level catch prints a one-line error.                |
-| `--help`     | Prints the command's usage.                                                                                     |
+| Flag         | Effect                                                                                                                                  |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`     | Prints one envelope `{ok, data, error: {code, reason, message, fix, next}}` on stdout, for `--help` and `--version` too. Never prompts. |
+| `--yes`      | Accepts every detected or default value without asking. Never prompts.                                                                  |
+| `--no-input` | Never prompts; fails with exit `2` naming the flag when a required value is missing. Outranks `--yes`.                                  |
+| `--no-color` | Disables ANSI color. Color also honours `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb` and whether each stream is a TTY.                        |
+| `--verbose`  | Prints the stack of an unexpected error. Without it errors have no stack trace.                                                         |
+| `--help`     | Prints the command's usage.                                                                                                             |
 
-`emet --version` prints the version; `emet --version --json` prints `{"ok": true, "data": {"version": ...}, "error": null}`. Under `--json` a failing command exits with its usual code and prints `ok: false` with an error `code` of `findings`, `usage`, `internal`, `slice-timeout`, `expired`, `bad-range` or `exit-<n>`; whatever the command printed on stdout is the envelope's `data`.
+`emet --version` prints the version; `emet --version --json` prints `{"ok": true, "data": {"version": ...}, "error": null}`. Under `--json` a failing command exits with its usual code and prints `ok: false`. Its error carries a stable `reason`, the real `message` and `next`, a list of `{command, argv}` entries for what to run. Whatever the command printed on stdout is the envelope's `data`.
 
-On a TTY, `emet` prints a one-line notice on stderr when a newer release is known. It checks at most once a day, caches the answer, never waits on the network, and stays silent under `--json` or without a TTY.
+### Modes
+
+One decision, the mode, tells every command whether it may ask, which format to print, whether to use color and how to treat consent. No command checks the terminal on its own. The first rule that applies wins:
+
+1. `--yes`, `--no-input` or `--json` on the command line: non-interactive.
+2. `CI` set: non-interactive.
+3. An agent detected through `CLAUDECODE`, `CODEX_SANDBOX`, `CODEX_THREAD_ID`, `CODEX_CI` or `AI_AGENT`: non-interactive.
+4. Stdin or stderr is not a TTY: non-interactive.
+5. Otherwise: interactive.
+
+A prompt never runs in a non-interactive mode, and every question has a flag, so a script or an agent can answer it. `ACCESSIBLE=1` replaces the redrawn prompts with numbered line prompts. Closed stdin counts as a cancel. Ctrl+C or Escape cancels, writes nothing, restores the terminal and exits `130`.
+
+### Errors
+
+An error prints at most eight lines and no stack trace: `✗ <what failed>`, the cause, then `Try:` with what to run. A usage error exits `2`, including a value flag given with no value (`--tracker`). Pass `--verbose` to see the stack.
+
+```text
+✗ emet init: --tracker must be one of linear|github|local, got "nope"
+Try: Run `emet init --help` for the accepted flags.
+```
+
+### Banner, color and notices
+
+On an interactive terminal the banner prints on stderr, never before an error and never with `--json`. `emet --help | cat` prints no banner and no ANSI codes. Status lines use one set of symbols: `✓ ✗ ! ↑ ◇ ◆`.
+
+When a newer release is known, `emet` prints a one-line notice on stderr after the command's own output. It appears only for a person on an interactive terminal, not under an agent, `CI` or `--json`, at most once a day. It says to run `emet self update`, names a staged update and the slot that blocks it, and stays silent on plugin installs. `EMET_NO_UPDATE_NOTIFIER=1` turns it off. The check caches its answer and never waits on the network.
 
 ## Environment variables
 
@@ -561,6 +615,8 @@ User-facing variables. A variable overrides the matching config value when set.
 | `EMET_MEM_RESERVE_GIB`        | Memory headroom in GiB that must stay free; an acquire is denied when available memory is below it. Default 8. It also feeds the `auto` worker cap.                                    |
 | `EMET_MEM_PER_WORKER_GIB`     | Memory in GiB assumed per worker when `maxLiveWorkers` is `auto`. Default 2. Raise it for a heavier per-worker stack, such as a browser-driven E2E suite per worktree.                 |
 | `EMET_CPU_OVERSUBSCRIBE`      | CPU multiplier for the `auto` worker cap. Default 1.                                                                                                                                   |
+| `EMET_NO_UPDATE_NOTIFIER`     | `EMET_NO_UPDATE_NOTIFIER=1` turns off the once-a-day notice that a newer release exists.                                                                                               |
+| `ACCESSIBLE`                  | `ACCESSIBLE=1` swaps the interactive prompts for numbered line prompts with no redraw.                                                                                                 |
 | `EMET_AUTO_UPDATE`            | `EMET_AUTO_UPDATE=0` disables `emet self update --auto`: it exits 0 without a network call. Same as `emet self update --auto off`.                                                     |
 | `EMET_AGENT_HOST`             | `codex` makes `emet guard` read Codex hook input. Set by the Codex hooks; leave it unset on Claude Code.                                                                               |
 
