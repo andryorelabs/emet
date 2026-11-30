@@ -27,13 +27,12 @@ function runCli(args: string[]): { stdout: string; stderr: string; exitCode: num
 }
 
 describe("emet --help", () => {
-  test("lists exactly the COMMANDS registry names plus --version", () => {
-    const result = runCli(["--help"]);
+  test("help --all lists exactly the COMMANDS registry names", () => {
+    const result = runCli(["help", "--all"]);
     const listed = result.stdout
       .split("\n")
-      .filter((line) => /^ {2}\S/.test(line))
-      .map((line) => line.trim().split(/\s+/)[0] ?? "")
-      .filter((name) => name !== "--version");
+      .filter((line) => /^ {2}\S/.test(line) && !line.startsWith("  emet "))
+      .map((line) => line.trim().split(/\s+/)[0] ?? "");
     const registered = COMMANDS.map((command) => command.name);
     const missing = registered.filter((name) => !listed.includes(name));
     const extra = listed.filter((name) => !registered.includes(name));
@@ -98,6 +97,60 @@ describe("emet CLI", () => {
 
   test("an unknown command exits 2", () => {
     expect(runCli(["nope"]).exitCode).toBe(2);
+  });
+
+  test("a mistyped command prints one line with the closest command and emet help", () => {
+    const result = runCli(["doctr"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(
+      'emet: unknown command "doctr". Did you mean emet doctor? Run `emet help`.\n',
+    );
+  });
+
+  test("a mistyped command under --json is one failure envelope with the suggestion", () => {
+    const result = runCli(["doctr", "--json"]);
+    expect(result.exitCode).toBe(2);
+    expect(parseEnvelope(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "usage", fix: "Did you mean emet doctor? Run `emet help`." },
+    });
+  });
+
+  test("root help groups human commands, hides plumbing and ends with the docs link", () => {
+    const result = runCli(["--help"]);
+    expect(result.exitCode).toBe(0);
+    for (const title of ["Set up", "Work", "Maintain"])
+      expect(result.stdout).toContain(`${title}\n`);
+    expect(result.stdout).not.toContain("  claims ");
+    expect(result.stdout).toContain("emet help --all");
+    expect(result.stdout).toContain("https://emet.andryore.dev");
+    expect(runCli(["help"]).stdout).toBe(result.stdout);
+  });
+
+  test("help <command> equals <command> --help and --json returns the same data", () => {
+    const viaHelp = runCli(["help", "init"]);
+    const viaFlag = runCli(["init", "--help"]);
+    expect(viaHelp.exitCode).toBe(0);
+    expect(viaHelp.stdout).toBe(viaFlag.stdout);
+    expect(viaHelp.stdout).toContain("--tracker <linear|github|local>");
+    const json = parseEnvelope(runCli(["init", "--help", "--json"]).stdout);
+    expect(json).toMatchObject({ ok: true, data: { name: "init", usage: viaHelp.stdout } });
+    expect(parseEnvelope(runCli(["help", "init", "--json"]).stdout)).toEqual(json);
+  });
+
+  test("help <command> for a command with its own help never runs the command", () => {
+    for (const name of ["map", "status", "land"]) {
+      const viaHelp = runCli(["help", name]);
+      expect(viaHelp.stdout).toBe(runCli([name, "--help"]).stdout);
+      expect(viaHelp.stdout).toContain("usage:");
+    }
+  });
+
+  test("help for an unknown command suggests like the dispatcher does", () => {
+    const result = runCli(["help", "doctr"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Did you mean emet doctor?");
   });
 
   test("--help --json wraps the usage in an envelope", () => {

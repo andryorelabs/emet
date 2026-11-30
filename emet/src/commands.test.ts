@@ -3,7 +3,11 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { COMMANDS, commandHelp, findCommand, outcomeCode, type FlagSpec } from "./commands";
+import { COMMANDS, findCommand, outcomeCode, type FlagSpec } from "./commands";
+
+function shapes(name: string): { name: string; value: boolean }[] {
+  return (findCommand(name)?.flags ?? []).map((flag) => ({ name: flag.name, value: flag.value }));
+}
 
 describe("COMMANDS", () => {
   test("names are unique and every command has a summary", () => {
@@ -26,7 +30,7 @@ describe("COMMANDS", () => {
   });
 
   test("init declares a flag per question plus the consent and dry-run flags", () => {
-    const flags = findCommand("init")?.flags ?? [];
+    const flags = shapes("init");
     for (const name of [
       "--tracker",
       "--linear-team",
@@ -44,15 +48,15 @@ describe("COMMANDS", () => {
   });
 
   test("claims and slots declare --release with their own arity", () => {
-    expect(findCommand("claims")?.flags).toContainEqual({ name: "--release", value: true });
-    expect(findCommand("init")?.flags).toContainEqual({ name: "--after-spec", value: true });
-    expect(findCommand("slots")?.flags).toContainEqual({ name: "--release", value: false });
+    expect(shapes("claims")).toContainEqual({ name: "--release", value: true });
+    expect(shapes("init")).toContainEqual({ name: "--after-spec", value: true });
+    expect(shapes("slots")).toContainEqual({ name: "--release", value: false });
   });
 });
 
 describe("journal commands", () => {
   test("insights declares its flags", () => {
-    const flags = findCommand("insights")?.flags ?? [];
+    const flags = shapes("insights");
     expect(flags).toContainEqual({ name: "--since", value: true });
     expect(flags).toContainEqual({ name: "--repo", value: true });
     expect(flags).toContainEqual({ name: "--json", value: false });
@@ -61,19 +65,19 @@ describe("journal commands", () => {
   });
 
   test("spec-branch declares its flags", () => {
-    const flags = findCommand("spec-branch")?.flags ?? [];
+    const flags = shapes("spec-branch");
     expect(flags).toContainEqual({ name: "--spec", value: true });
     expect(flags).toContainEqual({ name: "--tickets", value: true });
     expect(flags).toContainEqual({ name: "--force", value: false });
   });
 
   test("run declares --json and status declares --brief", () => {
-    expect(findCommand("run")?.flags).toContainEqual({ name: "--json", value: false });
-    expect(findCommand("status")?.flags).toContainEqual({ name: "--brief", value: false });
+    expect(shapes("run")).toContainEqual({ name: "--json", value: false });
+    expect(shapes("status")).toContainEqual({ name: "--brief", value: false });
   });
 
   test("memory declares its flags", () => {
-    const flags = findCommand("memory")?.flags ?? [];
+    const flags = shapes("memory");
     expect(flags).toContainEqual({ name: "--json", value: false });
     for (const name of ["--limit", "--key", "--run", "--outcome"]) {
       expect(flags).toContainEqual({ name, value: true });
@@ -107,7 +111,7 @@ const flagNames = (name: string): string[] =>
 
 describe("promote, deploy-check, fleet and setup", () => {
   test("promote declares its flags", () => {
-    expect(findCommand("promote")?.flags).toEqual([
+    expect(shapes("promote")).toEqual([
       { name: "--spec", value: true },
       { name: "--dry-run", value: false },
       { name: "--no-promote", value: false },
@@ -116,17 +120,17 @@ describe("promote, deploy-check, fleet and setup", () => {
   });
 
   test("deploy-check takes no flags", () => {
-    expect(findCommand("deploy-check")?.flags).toEqual([]);
+    expect(shapes("deploy-check")).toEqual([]);
   });
 
   test("fleet declares its flags", () => {
     expect(flagNames("fleet")).toEqual(["--root", "--repos", "--feature", "--dry-run", "--json"]);
-    expect(findCommand("fleet")?.flags).toContainEqual({ name: "--root", value: true });
-    expect(findCommand("fleet")?.flags).toContainEqual({ name: "--dry-run", value: false });
+    expect(shapes("fleet")).toContainEqual({ name: "--root", value: true });
+    expect(shapes("fleet")).toContainEqual({ name: "--dry-run", value: false });
   });
 
   test("setup declares its flags", () => {
-    expect(findCommand("setup")?.flags).toEqual([
+    expect(shapes("setup")).toEqual([
       { name: "--yes", value: false },
       { name: "--with", value: true },
       { name: "--list", value: false },
@@ -139,7 +143,7 @@ describe("promote, deploy-check, fleet and setup", () => {
   });
 
   test("uninstall declares its flags", () => {
-    expect(findCommand("uninstall")?.flags).toEqual([
+    expect(shapes("uninstall")).toEqual([
       { name: "--dry-run", value: false },
       { name: "--yes", value: false },
       { name: "--purge", value: false },
@@ -150,7 +154,7 @@ describe("promote, deploy-check, fleet and setup", () => {
 
 describe("self", () => {
   test("declares its flags", () => {
-    expect(findCommand("self")?.flags).toEqual([
+    expect(shapes("self")).toEqual([
       { name: "--dry-run", value: false },
       { name: "--force", value: false },
       { name: "--from", value: true },
@@ -172,7 +176,7 @@ describe("self", () => {
 
 describe("config", () => {
   test("declares its flags", () => {
-    expect(findCommand("config")?.flags).toEqual([
+    expect(shapes("config")).toEqual([
       { name: "--dry-run", value: false },
       { name: "--json", value: false },
       { name: "--yes", value: false },
@@ -193,7 +197,7 @@ describe("config", () => {
 
 describe("whats-new", () => {
   test("declares its flags", () => {
-    expect(findCommand("whats-new")?.flags).toEqual([
+    expect(shapes("whats-new")).toEqual([
       { name: "--hook", value: false },
       { name: "--data-dir", value: true },
     ]);
@@ -217,14 +221,36 @@ describe("ci, chain and the new flags", () => {
   });
 });
 
-describe("commandHelp", () => {
-  test("lists the command flags and the global flags", () => {
-    const spec = findCommand("handoff");
-    if (spec === undefined) throw new Error("handoff is not registered");
-    const help = commandHelp(spec);
-    expect(help).toContain("usage: emet handoff");
-    expect(help).toContain("--check <value>");
-    expect(help).toContain("--json");
+describe("registry help metadata", () => {
+  test("every command has a group, examples and a description on every flag", () => {
+    const gaps: string[] = [];
+    for (const command of COMMANDS) {
+      if (command.group === undefined) gaps.push(`${command.name}: group`);
+      if (command.hidden === undefined) gaps.push(`${command.name}: hidden`);
+      if ((command.examples ?? []).length === 0) gaps.push(`${command.name}: examples`);
+      for (const flag of command.flags) {
+        if ((flag.description ?? "").trim().length === 0) {
+          gaps.push(`${command.name} ${flag.name}: description`);
+        }
+      }
+    }
+    expect(gaps).toEqual([]);
+  });
+
+  test("a command shows at most three examples and every example names the command", () => {
+    for (const command of COMMANDS) {
+      const examples = command.examples ?? [];
+      expect(examples.length).toBeLessThanOrEqual(3);
+      for (const example of examples) expect(example.startsWith(`emet ${command.name}`)).toBe(true);
+    }
+  });
+
+  test("closed-value flags list their values", () => {
+    expect(findCommand("init")?.flags.find((flag) => flag.name === "--tracker")?.values).toEqual([
+      "linear",
+      "github",
+      "local",
+    ]);
   });
 });
 

@@ -34,6 +34,7 @@ Each module has a `*.test.ts` beside it. `tools/architecture-map.test.ts` fails 
 
 **Setup, install and audit**
 
+- `help.ts` renders the grouped root help, each command's help and the typo suggestions from the command registry.
 - `init.ts` writes the config and the doc skeleton, and `init-wizard.ts` asks its questions on an interactive terminal; `config.ts` reads `emet.config.json` (the legacy `forge.config.json` is still read); `names.ts` resolves a name to its current or legacy spelling.
 - `doctor.ts` is the fleet sweep; `preflight.ts` checks dispatch hygiene; `dependencies.ts` and `skills.ts` (the mattpocock-skills contract) check what a run needs; `map.ts` writes the codebase brief; `plugin-detect.ts` reports which plugins are installed.
 - `setup.ts` installs the optional extras, `setupledger.ts` records each change so it can be undone, and `settingsapply.ts` holds the recommended Claude Code settings.
