@@ -46,7 +46,7 @@
     ".claude/agents/emet-reviewer.md": "acd375870a9ca5544d7e419b8cafdbacadeb0c912e5e3f7a63f25a829cfce558",
     ".claude/agents/emet-worker.md": "486c19a1ce07734b6fbaacd97fb27076a2c88ebfc1917e031d42a58018a2df7a",
     ".claude/commands/emet/doctor.md": "a62ce541794106f945e3aa7320481206d77666b16d68127e2459e2ba96aa9780",
-    ".claude/commands/emet/init.md": "ed6c7ad476641a7329169fe91b43f36b289610d6ad12545f51393b8953a2cf9d",
+    ".claude/commands/emet/init.md": "a44c75725e376faae72e0908452f42166125b2fd5e3a213ef3a5b97d1d90a3fc",
     ".claude/commands/emet/run.md": "48bce5299b0ba372d85054bea64403e7f4f039b1ca84090ac451e23648ca70b0",
     ".claude/commands/emet/setup.md": "4cab21b847a2cbb18327507489c3f0772deef47dcfeec0fc63ae0673dc904a48",
     ".claude/emet/reference/incidents.md": "6437b96cd07e41709f425fa4fa9418e2e45311daea956ccd9159e4816f9d09fa",

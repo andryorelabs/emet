@@ -1490,7 +1490,7 @@ async function main(config: ForgeConfig, repoRoot: string) {
   const todoMarkers = await findTodoMarkersInDocsAgents(repoRoot);
   if (todoMarkers.length > 0) {
     failures.push(
-      `docs/agents/ still has ${todoMarkers.length} ${TODO_MARKER} marker(s) — fill these in (or run "emet init --force" after resolving them) before dispatching:\n${todoMarkers.map((m) => `  ${m}`).join("\n")}`,
+      `docs/agents/ still has ${todoMarkers.length} ${TODO_MARKER} marker(s) — fill these in with "emet config" or "emet init" before dispatching:\n${todoMarkers.map((m) => `  ${m}`).join("\n")}`,
     );
   }
 

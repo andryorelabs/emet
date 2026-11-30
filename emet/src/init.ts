@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import type { Readable, Writable } from "node:stream";
 
 import type { AgentHost } from "./agenthost";
 import { readTemplate } from "./assets";
@@ -12,6 +13,7 @@ import {
   type ForgeConfig,
   type TrackerKind,
 } from "./config";
+import { readConfig, readPath, renderDiff, serializeConfig, type RawConfig } from "./config-edit";
 import {
   agentHostOfConfig,
   checkDependencies,
@@ -20,9 +22,36 @@ import {
   classifyEngram,
   formatDependencyCheck,
 } from "./dependencies";
-import { BINARY, CONFIG_FILE, LEGACY_CONFIG_FILE, LEGACY_PRODUCT, PRODUCT, RUN_DIR } from "./names";
+import { snapshotEnv, type Env } from "./env";
+import { exitCodes } from "./exit-codes";
+import {
+  AFTER_SPEC_CHOICES,
+  TRACKER_CHOICES,
+  askInitQuestions,
+  equivalentCommand,
+  splitList,
+  summarizeAnswers,
+  type InitAnswers,
+} from "./init-wizard";
+import { resolveMode, type ModeStreams } from "./mode";
+import {
+  BINARY,
+  CONFIG_FILE,
+  LEGACY_CONFIG_FILE,
+  LEGACY_PRODUCT,
+  PRODUCT,
+  RUN_DIR,
+  TODO_MARKERS,
+} from "./names";
 import { isObject } from "./narrow";
 import { present } from "./present";
+import {
+  CANCEL_EXIT_CODE,
+  createPromptAdapter,
+  isCancelled,
+  type PromptAdapter,
+  type PromptMode,
+} from "./prompt";
 
 /**
  * `emet init` — generates a repo's `emet.config.json` plus its
@@ -655,13 +684,63 @@ function idExampleFor(idPrefix: string): string {
   return `${idPrefix}-1`;
 }
 
+/** Whether `text` still carries a `TODO(emet):` marker. */
+function hasTodoMarker(text: string): boolean {
+  return TODO_MARKERS.some((marker) => text.includes(marker));
+}
+
+/** Splits `text` into heading-led sections; the text before the first heading has the key `""`. */
+function splitSections(text: string): { key: string; body: string }[] {
+  const sections: { key: string; body: string }[] = [];
+  let inFence = false;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("```")) inFence = !inFence;
+    const isHeading = !inFence && /^#{1,6} /.test(line);
+    const current = sections.at(-1);
+    if (isHeading || current === undefined)
+      sections.push({ key: isHeading ? line : "", body: line });
+    else current.body += `\n${line}`;
+  }
+  return sections;
+}
+
+/**
+ * The freshly `rendered` doc where every section that still carries a
+ * `TODO(emet):` marker is replaced by the same section of `existing` once
+ * that one has none: an answer already written there survives `--force` and
+ * its TODO is not added back.
+ */
+export function keepFilledSections(rendered: string, existing: string): string {
+  const previous = new Map<string, string>();
+  for (const { key, body } of splitSections(existing)) {
+    if (!previous.has(key)) previous.set(key, body);
+  }
+  return splitSections(rendered)
+    .map(({ key, body }) => {
+      const earlier = previous.get(key);
+      return hasTodoMarker(body) && earlier !== undefined && !hasTodoMarker(earlier)
+        ? earlier
+        : body;
+    })
+    .join("\n");
+}
+
+/** What a doc write does: `apply` false only reports the outcome. */
+interface DocWriteOptions {
+  readonly force: boolean;
+  readonly apply: boolean;
+}
+
 async function writeIfAbsentOrForced(
   filePath: string,
-  content: string,
-  force: boolean,
+  rendered: string,
+  options: DocWriteOptions,
 ): Promise<"written" | "skipped-exists"> {
-  if (!force && (await Bun.file(filePath).exists())) return "skipped-exists";
-  await Bun.write(filePath, content);
+  const file = Bun.file(filePath);
+  const exists = await file.exists();
+  if (!options.force && exists) return "skipped-exists";
+  const content = exists ? keepFilledSections(rendered, await file.text()) : rendered;
+  if (options.apply) await Bun.write(filePath, content);
   return "written";
 }
 
@@ -684,10 +763,11 @@ const DOC_FOOTERS: readonly string[] = [PRODUCT, LEGACY_PRODUCT].map(
 async function writeSharedDoc(
   filePath: string,
   rendered: string,
+  options: DocWriteOptions,
 ): Promise<"written" | "updated" | "skipped-legacy"> {
   const file = Bun.file(filePath);
   if (!(await file.exists())) {
-    await Bun.write(filePath, upsertEmetSection("", rendered));
+    if (options.apply) await Bun.write(filePath, upsertEmetSection("", rendered));
     return "written";
   }
   const existing = await file.text();
@@ -695,7 +775,8 @@ async function writeSharedDoc(
   if (!hasMarkers && DOC_FOOTERS.some((footer) => existing.includes(footer))) {
     return "skipped-legacy";
   }
-  await Bun.write(filePath, upsertEmetSection(existing, rendered));
+  const section = options.force && hasMarkers ? keepFilledSections(rendered, existing) : rendered;
+  if (options.apply) await Bun.write(filePath, upsertEmetSection(existing, section));
   return "updated";
 }
 
@@ -809,38 +890,64 @@ export interface InitOptions {
   readonly force: boolean;
   readonly trackerOverride: TrackerKind | null;
   readonly afterSpecOverride: AfterSpecMode | null;
+  readonly linearTeamOverride: string | null;
+  readonly linearProjectOverride: string | null;
+  readonly trunkOverride: string | null;
+  readonly checkCommandsOverride: readonly string[] | null;
+  readonly schemaPathsOverride: readonly string[] | null;
+  readonly dryRun: boolean;
+}
+
+/** A bad `emet init` argument: reported as one line and exit code 2. */
+export class InitUsageError extends Error {}
+
+function flagValues(argv: readonly string[], flag: string): string[] {
+  const values: string[] = [];
+  for (const [index, token] of argv.entries()) {
+    const value = argv[index + 1];
+    if (token === flag && value !== undefined) values.push(value);
+  }
+  return values;
+}
+
+function choiceOf<Choice extends string>(
+  argv: readonly string[],
+  flag: string,
+  choices: readonly Choice[],
+): Choice | null {
+  const raw = flagValues(argv, flag).at(-1);
+  if (raw === undefined) return null;
+  const match = choices.find((choice) => choice === raw);
+  if (match === undefined) {
+    throw new InitUsageError(
+      `emet init: ${flag} must be one of ${choices.join("|")}, got "${raw}"`,
+    );
+  }
+  return match;
+}
+
+function textOf(argv: readonly string[], flag: string): string | null {
+  const raw = flagValues(argv, flag).at(-1)?.trim();
+  if (raw === undefined) return null;
+  if (raw === "") throw new InitUsageError(`emet init: ${flag} needs a non-empty value`);
+  return raw;
 }
 
 export function parseInitArguments(argv: readonly string[]): InitOptions {
-  const force = argv.includes("--force");
-  const trackerIndex = argv.indexOf("--tracker");
-  const trackerValue = trackerIndex === -1 ? undefined : argv[trackerIndex + 1];
-  if (
-    trackerValue !== undefined &&
-    trackerValue !== "linear" &&
-    trackerValue !== "github" &&
-    trackerValue !== "local"
-  ) {
-    throw new Error(
-      `emet init: --tracker must be one of linear|github|local, got "${trackerValue}"`,
-    );
-  }
-  const afterSpecIndex = argv.indexOf("--after-spec");
-  const afterSpecValue = afterSpecIndex === -1 ? undefined : argv[afterSpecIndex + 1];
-  if (
-    afterSpecValue !== undefined &&
-    afterSpecValue !== "release" &&
-    afterSpecValue !== "promote" &&
-    afterSpecValue !== "none"
-  ) {
-    throw new Error(
-      `emet init: --after-spec must be one of release|promote|none, got "${afterSpecValue}"`,
-    );
-  }
+  const checkCommands = flagValues(argv, "--check-cmd")
+    .map((command) => command.trim())
+    .filter((command) => command !== "");
+  const schemaPaths = flagValues(argv, "--schema-paths").flatMap((value) => splitList(value, ","));
   return {
-    force,
-    trackerOverride: trackerValue ?? null,
-    afterSpecOverride: afterSpecValue ?? null,
+    force: argv.includes("--force"),
+    trackerOverride: choiceOf(argv, "--tracker", TRACKER_CHOICES),
+    afterSpecOverride: choiceOf(argv, "--after-spec", AFTER_SPEC_CHOICES),
+    linearTeamOverride: textOf(argv, "--linear-team"),
+    linearProjectOverride: textOf(argv, "--linear-project"),
+    trunkOverride: textOf(argv, "--trunk"),
+    checkCommandsOverride: argv.includes("--check-cmd") ? checkCommands : null,
+    schemaPathsOverride: argv.includes("--schema-paths") ? schemaPaths : null,
+    dryRun: argv.includes("--dry-run"),
   };
 }
 
@@ -875,7 +982,262 @@ async function readPreservedHostKeys(configPath: string): Promise<Record<string,
   }
 }
 
-async function main(options: InitOptions): Promise<void> {
+/** What `emet init` needs from its host: the terminal state and, for tests, an environment. */
+export interface InitHost extends ModeStreams {
+  readonly stdin: ModeStreams["stdin"] & Readable;
+  readonly stderr: ModeStreams["stderr"] & Writable;
+  readonly env?: Env;
+}
+
+/** What a repo's existing config already answers; only read under `--force`. */
+interface ExistingAnswers {
+  readonly answers: Partial<InitAnswers>;
+  readonly idPrefix: string | null;
+  readonly config: RawConfig | undefined;
+}
+
+function textAt(config: RawConfig, dotted: string): string | undefined {
+  const value = readPath(config, dotted);
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function listAt(config: RawConfig, dotted: string): string[] | undefined {
+  const value = readPath(config, dotted);
+  return Array.isArray(value) && value.every((item) => typeof item === "string")
+    ? value
+    : undefined;
+}
+
+function readExistingConfig(repoRoot: string): RawConfig | undefined {
+  try {
+    return readConfig(repoRoot);
+  } catch {
+    return undefined;
+  }
+}
+
+function existingAnswersOf(config: RawConfig | undefined): ExistingAnswers {
+  if (config === undefined) return { answers: {}, idPrefix: null, config };
+  const tracker = TRACKER_CHOICES.find((kind) => kind === textAt(config, "tracker.kind"));
+  const afterSpec = AFTER_SPEC_CHOICES.find((mode) => mode === textAt(config, "handoff.afterSpec"));
+  const trunk = textAt(config, "repo.trunk");
+  const checkCommands = listAt(config, "commands.selfCheck");
+  const schemaPaths = listAt(config, "schema.ownedPaths");
+  const idPrefix = /^\^([A-Za-z0-9]+)-/.exec(textAt(config, "ticket.idPattern") ?? "")?.[1] ?? null;
+  return {
+    answers: {
+      ...(tracker === undefined ? {} : { tracker }),
+      ...(afterSpec === undefined ? {} : { afterSpec }),
+      ...(trunk === undefined ? {} : { trunk }),
+      ...(checkCommands === undefined ? {} : { checkCommands }),
+      ...(schemaPaths === undefined ? {} : { schemaPaths }),
+    },
+    idPrefix,
+    config,
+  };
+}
+
+/** The answers the flags give; a question with an entry here is never asked. */
+function presetOf(options: InitOptions): Partial<InitAnswers> {
+  return {
+    ...(options.trackerOverride === null ? {} : { tracker: options.trackerOverride }),
+    ...(options.linearTeamOverride === null ? {} : { linearTeam: options.linearTeamOverride }),
+    ...(options.linearProjectOverride === null
+      ? {}
+      : { linearProject: options.linearProjectOverride }),
+    ...(options.trunkOverride === null ? {} : { trunk: options.trunkOverride }),
+    ...(options.checkCommandsOverride === null
+      ? {}
+      : { checkCommands: options.checkCommandsOverride }),
+    ...(options.afterSpecOverride === null ? {} : { afterSpec: options.afterSpecOverride }),
+    ...(options.schemaPathsOverride === null ? {} : { schemaPaths: options.schemaPathsOverride }),
+  };
+}
+
+function promptModeFor(env: Env): PromptMode {
+  return Reflect.get(env, "ACCESSIBLE") === "1" ? "accessible" : "clack";
+}
+
+const LINEAR_INTRO_TODO =
+  "TODO(emet): fill in this workspace's team key and project name below (`emet\ninit` detected a Linear MCP server in `.mcp.json` but can't read your\nworkspace's team/project settings over MCP without making live calls during\n`init`).\n\n";
+
+/** The Linear lines of the issue-tracker doc: the answer, or the `TODO(emet):` marker that asks for it. */
+function linearVars(answers: InitAnswers): Record<string, string> {
+  const team = answers.linearTeam;
+  const project = answers.linearProject;
+  return {
+    LINEAR_INTRO: team !== null && project !== null ? "" : LINEAR_INTRO_TODO,
+    LINEAR_TEAM: team === null ? "TODO(emet) `<key>`." : `\`${team}\`.`,
+    LINEAR_PROJECT:
+      project === null
+        ? "TODO(emet) — does a Linear project named after this repo already exist? Put its name here."
+        : `\`${project}\`.`,
+  };
+}
+
+/** One doc `emet init` renders. */
+interface PlannedDoc {
+  readonly target: string;
+  readonly rendered: string;
+  readonly shared: boolean;
+}
+
+function renderDocs(
+  answers: InitAnswers,
+  vars: Readonly<Record<string, string>>,
+  trackerNeedsChoice: boolean,
+): PlannedDoc[] {
+  const owned = answers.schemaPaths;
+  const planned = [
+    { template: "emet.md.tpl", target: "emet.md", shared: false, note: "" },
+    {
+      template: `issue-tracker-${answers.tracker}.md.tpl`,
+      target: "issue-tracker.md",
+      shared: true,
+      note: trackerNeedsChoice ? `${TRACKER_CHOICE_TODO}\n\n` : "",
+    },
+    {
+      template: `triage-labels-${answers.tracker}.md.tpl`,
+      target: "triage-labels.md",
+      shared: true,
+      note: "",
+    },
+    { template: "domain.md.tpl", target: "domain.md", shared: true, note: "" },
+  ];
+  return planned.map(({ template, target, shared, note }) => {
+    const templateText =
+      owned.length > 0
+        ? readTemplate(template).replace(SCHEMA_OWNERSHIP_TODO, schemaOwnershipSection(owned))
+        : readTemplate(template);
+    return { target, shared, rendered: note + substituteTemplate(templateText, vars) };
+  });
+}
+
+/** What the questions default to, from the existing config under `--force` and from detection. */
+interface Defaults {
+  readonly answers: InitAnswers;
+  readonly trackerUnknown: boolean;
+  readonly trunkDetected: boolean;
+  readonly idPrefix: string;
+  readonly packageManager: PackageManager;
+  readonly hasWorkspaces: boolean;
+}
+
+async function collectDefaults(
+  repoRoot: string,
+  options: InitOptions,
+  existing: ExistingAnswers,
+): Promise<Defaults> {
+  const packageManager = await detectPackageManager(repoRoot);
+  const detectedTrunk = await detectTrunk(repoRoot);
+  const detectedTracker = await detectTrackerKind(repoRoot);
+  const known = existing.answers;
+  return {
+    answers: {
+      tracker: options.trackerOverride ?? known.tracker ?? detectedTracker ?? "github",
+      linearTeam: null,
+      linearProject: null,
+      trunk: known.trunk ?? detectedTrunk ?? "main",
+      checkCommands: known.checkCommands ?? (await detectSelfCheck(repoRoot, packageManager)),
+      afterSpec: known.afterSpec ?? (await detectAfterSpec(repoRoot)),
+      schemaPaths: known.schemaPaths ?? detectOwnedPaths(repoRoot),
+    },
+    trackerUnknown:
+      options.trackerOverride === null && known.tracker === undefined && detectedTracker === null,
+    trunkDetected: detectedTrunk !== null || known.trunk !== undefined,
+    idPrefix: existing.idPrefix ?? deriveIdPrefix(path.basename(repoRoot)),
+    packageManager,
+    hasWorkspaces: await detectHasWorkspaces(repoRoot),
+  };
+}
+
+/** The answers for a run with no prompts: the flags first, then the defaults. */
+function answersWithoutPrompts(defaults: InitAnswers, preset: Partial<InitAnswers>): InitAnswers {
+  const tracker = preset.tracker ?? defaults.tracker;
+  return {
+    tracker,
+    linearTeam: tracker === "linear" ? (preset.linearTeam ?? null) : null,
+    linearProject: tracker === "linear" ? (preset.linearProject ?? null) : null,
+    trunk: preset.trunk ?? defaults.trunk,
+    checkCommands: preset.checkCommands ?? defaults.checkCommands,
+    afterSpec: preset.afterSpec ?? defaults.afterSpec,
+    schemaPaths: preset.schemaPaths ?? defaults.schemaPaths,
+  };
+}
+
+/** What the interview suggests for the Linear questions and whether it confirms before writing. */
+interface InterviewHints {
+  readonly idPrefix: string;
+  readonly repoName: string;
+  readonly confirm: boolean;
+}
+
+/** Asks the questions, shows the summary and confirms; `null` means cancelled and nothing is written. */
+async function interview(
+  adapter: PromptAdapter,
+  defaults: InitAnswers,
+  preset: Partial<InitAnswers>,
+  hints: InterviewHints,
+): Promise<InitAnswers | null> {
+  const asked = await askInitQuestions(
+    { ...defaults, linearTeam: hints.idPrefix, linearProject: hints.repoName },
+    adapter,
+    preset,
+  );
+  if (isCancelled(asked)) return null;
+  await adapter.note("Summary", summarizeAnswers(asked));
+  if (hints.confirm) {
+    const confirmed = await adapter.confirm({
+      message: "Write these files?",
+      flag: "--yes",
+      initialValue: true,
+    });
+    if (isCancelled(confirmed) || !confirmed) return null;
+  }
+  console.log("Run this again without prompts:");
+  console.log(`  ${equivalentCommand(asked)}`);
+  return asked;
+}
+
+/** The answers to write, asked when a person can answer; `null` means cancelled. */
+async function resolveAnswers(
+  interactive: boolean,
+  host: InitHost,
+  env: Env,
+  defaults: Defaults,
+  options: InitOptions,
+  repoRoot: string,
+): Promise<InitAnswers | null> {
+  const preset = presetOf(options);
+  if (!interactive) return answersWithoutPrompts(defaults.answers, preset);
+  const adapter = createPromptAdapter(promptModeFor(env), {
+    input: host.stdin,
+    output: host.stderr,
+  });
+  try {
+    return await interview(adapter, defaults.answers, preset, {
+      idPrefix: defaults.idPrefix,
+      repoName: path.basename(repoRoot),
+      confirm: !options.dryRun,
+    });
+  } finally {
+    adapter.close();
+  }
+}
+
+/** Whether `--force` may keep the existing `ticket` section: same tracker and no new Linear team. */
+function keepsExistingTicket(
+  options: InitOptions,
+  existing: ExistingAnswers,
+  answers: InitAnswers,
+): boolean {
+  if (!options.force || existing.config === undefined) return false;
+  if (existing.answers.tracker !== answers.tracker) return false;
+  if (answers.linearTeam !== null && answers.linearTeam !== existing.idPrefix) return false;
+  return isObject(readPath(existing.config, "ticket"));
+}
+
+async function main(options: InitOptions, argv: readonly string[], host: InitHost): Promise<void> {
   const repoRoot = await resolveRepoRoot();
   if (!repoRoot) {
     console.error("emet init: not inside a git repository");
@@ -895,32 +1257,50 @@ async function main(options: InitOptions): Promise<void> {
     return;
   }
 
+  const env = host.env ?? snapshotEnv();
+  const mode = resolveMode(argv, env, host);
+  const existing = existingAnswersOf(options.force ? readExistingConfig(repoRoot) : undefined);
+  const collected = await collectDefaults(repoRoot, options, existing);
+  const trackerNeedsChoice = collected.trackerUnknown && !mode.interactive;
+  if (trackerNeedsChoice && mode.consent !== "assume-yes") {
+    console.error(
+      `emet init: no issue tracker detected. Pass --tracker ${TRACKER_CHOICES.join("|")} (or --yes to default to github).`,
+    );
+    process.exitCode = exitCodes.usage;
+    return;
+  }
+
+  const answers = await resolveAnswers(mode.interactive, host, env, collected, options, repoRoot);
+  if (answers === null) {
+    process.exitCode = CANCEL_EXIT_CODE;
+    return;
+  }
+
   const agentHost = await resolveInitAgentHost(repoRoot);
   const repoBasename = path.basename(repoRoot);
-  const packageManager = await detectPackageManager(repoRoot);
-  const detectedTrunk = await detectTrunk(repoRoot);
-  const trunk = detectedTrunk ?? "main";
-  const detectedTracker = options.trackerOverride ?? (await detectTrackerKind(repoRoot));
-  const trackerNeedsChoice = detectedTracker === null;
-  const tracker: TrackerKind = detectedTracker ?? "github";
-  const idPrefix = deriveIdPrefix(repoBasename);
-  const selfCheck = await detectSelfCheck(repoRoot, packageManager);
-  const hasWorkspaces = await detectHasWorkspaces(repoRoot);
+  const { packageManager, hasWorkspaces } = collected;
+  const tracker = answers.tracker;
+  const idPrefix = answers.linearTeam ?? collected.idPrefix;
+  const apply = !options.dryRun;
 
   const detected: DetectedRepoInfo = {
     repoName: repoBasename,
     packageManager,
-    trunk,
-    trunkWasDetected: detectedTrunk !== null,
+    trunk: answers.trunk,
+    trunkWasDetected: collected.trunkDetected || options.trunkOverride !== null,
     tracker,
     idPrefix,
-    selfCheck,
+    selfCheck: answers.checkCommands,
     hasRemote: await detectHasRemote(repoRoot),
-    afterSpec: options.afterSpecOverride ?? (await detectAfterSpec(repoRoot)),
+    afterSpec: answers.afterSpec,
   };
 
   const config = buildForgeConfig(detected);
-  const ownedPaths = detectOwnedPaths(repoRoot);
+  const ownedPaths = answers.schemaPaths;
+  const existingTicket =
+    existing.config !== undefined && keepsExistingTicket(options, existing, answers)
+      ? { ticket: readPath(existing.config, "ticket") }
+      : {};
   const configJson = {
     $schema: CONFIG_SCHEMA_URL,
     "//":
@@ -930,6 +1310,7 @@ async function main(options: InitOptions): Promise<void> {
       "the summary this command printed). `commands` is prose-only (see the " +
       "schema) — the /emet command reads it directly, this CLI never does.",
     ...config,
+    ...existingTicket,
     review: { highRiskPaths: [...config.review.highRiskPaths] },
     ...(ownedPaths.length > 0 ? { schema: { ownedPaths } } : {}),
     ...(await readPreservedHostKeys(configPath)),
@@ -937,7 +1318,7 @@ async function main(options: InitOptions): Promise<void> {
     commands: { selfCheck: detected.selfCheck },
     worktree: { bootstrap: defaultBootstrap(packageManager) },
   };
-  await Bun.write(configPath, `${JSON.stringify(configJson, null, 2)}\n`);
+  if (apply) await Bun.write(configPath, `${JSON.stringify(configJson, null, 2)}\n`);
 
   const vars: Record<string, string> = {
     REPO_NAME: detected.repoName,
@@ -949,59 +1330,41 @@ async function main(options: InitOptions): Promise<void> {
     SELF_CHECK_SECTION: selfCheckSection(detected.selfCheck),
     MONOREPO_SECTION: monorepoSection(hasWorkspaces),
     DATE: new Date().toISOString().slice(0, 10),
+    ...linearVars(answers),
   };
 
   const docsAgentsDirectory = path.join(repoRoot, "docs", "agents");
-  await Bun.$`mkdir -p ${docsAgentsDirectory}`.quiet();
-
-  const writes: { template: string; target: string; shared: boolean; note: string }[] = [
-    { template: "emet.md.tpl", target: "emet.md", shared: false, note: "" },
-    {
-      template: `issue-tracker-${detected.tracker}.md.tpl`,
-      target: "issue-tracker.md",
-      shared: true,
-      note: trackerNeedsChoice ? `${TRACKER_CHOICE_TODO}\n\n` : "",
-    },
-    {
-      template: `triage-labels-${detected.tracker}.md.tpl`,
-      target: "triage-labels.md",
-      shared: true,
-      note: "",
-    },
-    { template: "domain.md.tpl", target: "domain.md", shared: true, note: "" },
-  ];
+  if (apply) await Bun.$`mkdir -p ${docsAgentsDirectory}`.quiet();
 
   const results: string[] = [];
-  for (const { template, target, shared, note } of writes) {
-    const templateText =
-      ownedPaths.length > 0
-        ? readTemplate(template).replace(SCHEMA_OWNERSHIP_TODO, schemaOwnershipSection(ownedPaths))
-        : readTemplate(template);
-    const rendered = note + substituteTemplate(templateText, vars);
+  const writeOptions = { force: options.force, apply };
+  for (const { target, rendered, shared } of renderDocs(answers, vars, trackerNeedsChoice)) {
     const targetPath = path.join(docsAgentsDirectory, target);
     const write = shared
-      ? writeSharedDoc(targetPath, rendered)
-      : writeIfAbsentOrForced(targetPath, rendered, options.force);
+      ? writeSharedDoc(targetPath, rendered, writeOptions)
+      : writeIfAbsentOrForced(targetPath, rendered, writeOptions);
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: later iterations depend on earlier ones or on output order
     const outcome = await write;
     results.push(`docs/agents/${target}: ${outcome}`);
   }
 
   const warnings: string[] = [];
-  if (!detectedTrunk) {
+  if (!detected.trunkWasDetected) {
     warnings.push(
       `repo.trunk: could not resolve origin/HEAD's symref — defaulted to "main". ` +
         "Run `git remote set-head origin --auto` if that's wrong, then re-run " +
         "`emet init --force`.",
     );
   }
-  warnings.push(...(await ensureEmetStateGitignore(repoRoot, detected.tracker)));
-  if (detected.tracker === "github") {
-    const labelFailures = await ensureGithubStateLabels(repoRoot);
-    if (labelFailures.length > 0) {
-      warnings.push(
-        `could not create tracker.github status labels (create them by hand): ${labelFailures.join("; ")}`,
-      );
+  if (apply) {
+    warnings.push(...(await ensureEmetStateGitignore(repoRoot, detected.tracker)));
+    if (detected.tracker === "github") {
+      const labelFailures = await ensureGithubStateLabels(repoRoot);
+      if (labelFailures.length > 0) {
+        warnings.push(
+          `could not create tracker.github status labels (create them by hand): ${labelFailures.join("; ")}`,
+        );
+      }
     }
   }
 
@@ -1015,13 +1378,28 @@ async function main(options: InitOptions): Promise<void> {
   const engramProbe = await dependencyProbes.engram?.();
   const engramCheck = engramProbe === undefined ? null : classifyEngram(engramProbe);
 
-  console.log(`emet init — ${repoRoot}`);
+  console.log(`emet init${apply ? "" : " (dry run)"} — ${repoRoot}`);
   console.log(`  package manager: ${packageManager}`);
-  console.log(`  trunk: ${trunk}${detectedTrunk ? "" : " (default — not detected)"}`);
+  console.log(
+    `  trunk: ${answers.trunk}${detected.trunkWasDetected ? "" : " (default — not detected)"}`,
+  );
   console.log(`  tracker: ${tracker}${options.trackerOverride ? " (--tracker override)" : ""}`);
   console.log(`  ticket id prefix: ${idPrefix}`);
   console.log("");
   for (const line of results) console.log(`  ${line}`);
+  if (!apply) {
+    console.log(`\nChanges to ${CONFIG_FILE}:`);
+    console.log(
+      existing.config === undefined
+        ? serializeConfig(configJson)
+            .trimEnd()
+            .split("\n")
+            .map((line) => `+ ${line}`)
+            .join("\n")
+        : renderDiff(existing.config, configJson),
+    );
+    console.log("\nDry run: nothing was written.");
+  }
   if (warnings.length > 0) {
     console.log("\nWarnings:");
     for (const warning of warnings) console.log(`  - ${warning}`);
@@ -1040,16 +1418,23 @@ async function main(options: InitOptions): Promise<void> {
   if (engramCheck !== null && engramCheck.status !== "satisfied") {
     console.log(`\nRecommended:\n  - ${formatDependencyCheck(engramCheck, "      ")}`);
   }
-  console.log(
-    "\nNext: fill in every TODO(emet): marker under docs/agents/ — `emet preflight` refuses to dispatch while one remains.",
-  );
+  if (apply) {
+    console.log(
+      "\nNext: fill in every TODO(emet): marker under docs/agents/ — run `emet config` for the settings and `emet init` for the questions; `emet preflight` refuses to dispatch while one remains.",
+    );
+  }
 }
 
-export async function run(argv: string[]): Promise<void> {
+export async function run(argv: string[], host: InitHost = process): Promise<void> {
   try {
     const options = parseInitArguments(argv);
-    await main(options);
+    await main(options, argv, host);
   } catch (error: unknown) {
+    if (error instanceof InitUsageError) {
+      console.error(error.message);
+      process.exitCode = exitCodes.usage;
+      return;
+    }
     console.error(error);
     process.exitCode = process.exitCode ?? 1;
   }

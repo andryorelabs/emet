@@ -249,7 +249,19 @@ export const COMMANDS: readonly CommandSpec[] = [
   {
     name: "init",
     summary: "write emet.config.json and the docs/agents files for this repo",
-    flags: [val("--tracker"), val("--after-spec"), bool("--force")],
+    flags: [
+      val("--tracker"),
+      val("--linear-team"),
+      val("--linear-project"),
+      val("--trunk"),
+      val("--check-cmd"),
+      val("--after-spec"),
+      val("--schema-paths"),
+      bool("--force"),
+      bool("--yes"),
+      bool("--no-input"),
+      bool("--dry-run"),
+    ],
     run: runModule("init"),
   },
   {

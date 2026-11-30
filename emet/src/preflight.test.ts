@@ -1333,3 +1333,11 @@ describe("checkPhaseFiveRecordsLanded on a spec branch", () => {
     ).toEqual({ ok: true });
   });
 });
+
+describe("leftover TODO advice", () => {
+  test("points to emet config and emet init instead of recommending --force", () => {
+    const source = readFileSync(path.join(import.meta.dir, "preflight.ts"), "utf8");
+    expect(source).toContain('fill these in with "emet config" or "emet init" before dispatching');
+    expect(source).not.toContain("emet init --force");
+  });
+});
