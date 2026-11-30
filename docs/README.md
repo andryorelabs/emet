@@ -63,6 +63,7 @@ An index of every document in this repository. Terms follow [GLOSSARY.md](../GLO
 
 ## Specs
 
+- [`specs/cli-experience.md`](specs/cli-experience.md): the living spec of the CLI experience: the mode resolver, config catalog, prompt adapter, `emet config`, interactive `emet init`, generated help, error shape, JSON envelope, banner and color.
 - [`specs/coordinator-runtime.md`](specs/coordinator-runtime.md): the living spec of the coordinator runtime: memory search, subagent tool allowlists, auto-chain, the run directory resolver, guards, Orca tabs, prompt size, compaction recovery, worker continuation and setup budgets.
 - [`specs/dev-tooling.md`](specs/dev-tooling.md): the living spec of the dev tooling: toolchain pins matching the pin table, the pinned zizmor action, and major bumps fixed in code.
 - [`specs/promote-sync.md`](specs/promote-sync.md): the living spec of the promote sync: when the `main` to `develop` sync pull request opens, how it merges, why a skip is reported, and where the hold marker lives.
