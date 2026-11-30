@@ -2,7 +2,7 @@
 title: 安装
 description: 安装 emet，保持更新并在需要时移除它。
 seoTitle: 安装 emet
-sourceHash: e67d7c2c6b22d556
+sourceHash: 97c0c69bb985b313
 ---
 
 安装 emet，保持更新并移除它。然后[首次运行](first-run.md)。
@@ -42,11 +42,19 @@ emet self update            # latest
 emet self update 1.2.3      # a specific version
 ```
 
-发布版本会被下载，并根据 `SHA256SUMS` 验证（存在 `gh` 时还会验证证明），然后暂存。只有在没有持有任何 worker 槽位时，才会切换符号链接和已安装的文件；否则更新会保持待处理，并在下一次会话启动时应用。失败会保持当前版本不变，并记录在日志中。上一个版本会保留以便回滚，更旧的版本会被清理。当有更新待处理时，`emet doctor` 会发出警告。
+发布版本会被下载，并根据 `SHA256SUMS` 验证（存在 `gh` 时还会验证证明），然后暂存。只有在没有持有任何 worker 槽位时，才会切换符号链接和已安装的文件。当有槽位阻止切换时，命令会打印 `Not applied yet: slot <n> is held by <ticket> (<repo>)`，更新会在槽位释放后的下一次会话启动时应用。再次运行 `emet self update` 会直接应用已暂存的版本，无需重新下载。失败会保持当前版本不变，并记录在日志中。上一个版本会保留以便回滚，更旧的版本会被清理。当有更新待处理时，`emet doctor` 会发出警告，并指向 `emet self update`。
 
 ### 自动更新
 
-`SessionStart` 钩子会每天最多运行一次 `emet self update --auto`，在后台分离运行，离线时保持静默。它会验证校验和，暂存新版本，并且只有在没有持有任何 worker 槽位时才切换符号链接；否则更新会保持待处理，直到下一次会话启动。上一个版本会保留以便回滚。要关闭它，请设置 `EMET_AUTO_UPDATE=0` 或运行 `emet self update --auto off`；`emet self update --auto on` 会重新开启。自动更新对插件安装不起作用。
+`SessionStart` 钩子会在分离的后台进程中运行 `emet self update --auto`，每天最多一次。当存在更新的发布版本时，它会暂存该版本；如果没有持有任何 worker 槽位，则会立即应用；否则更新会保持待处理，直到槽位释放且下一次会话启动。上一个版本会保留以便回滚。
+
+每个结果都会作为 `self.update` 事件写入日志，带有 `origin: "auto"`，结果为 `offline`、`failed`、`staged` 或 `updated`。上次检查的时间只在检查完成后才保存，因此离线或检查失败不会用掉当天的机会：下一次会话启动时会再次检查。
+
+要关闭它，请设置 `EMET_AUTO_UPDATE=0` 或运行 `emet self update --auto off`；`emet self update --auto on` 会重新开启。自动更新对插件安装不起作用。
+
+### 更新通知
+
+当已知有更新的发布版本时，`emet` 会在命令自身的输出之后，在 stderr 上打印一行，提示你运行 `emet self update`。如果更新已暂存，它会说明这一点以及是哪个槽位在阻止应用。它只对交互式终端中的人显示，在智能体下、CI 中或使用 `--json` 时不会显示，每天最多一次，并且在插件安装上从不显示。设置 `EMET_NO_UPDATE_NOTIFIER=1` 可将其关闭。
 
 ### 卸载
 

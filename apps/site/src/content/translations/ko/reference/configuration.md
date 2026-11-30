@@ -2,7 +2,7 @@
 title: 설정 레퍼런스
 description: emet.config.json의 모든 키를 기본값과 의미와 함께 설명합니다.
 seoTitle: emet 설정 레퍼런스
-sourceHash: 88b4b132942fa39e
+sourceHash: d7898e480f2f3bed
 ---
 
 `emet.config.json`의 모든 키를 기본값과 의미와 함께 정리했습니다. 기준이 되는 원본은 [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json)입니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따릅니다. [README](../../README.md)로 돌아가기.
@@ -334,6 +334,28 @@ prose-only입니다.
 
 - `canvasIndex`(deprecated): 워커가 UI 변경 전에 확인하는 디자인 캔버스 파일의 경로입니다.
 
+## 편집기가 다루는 키
+
+`emet config`(터미널에서는 섹션 메뉴), `emet config get`, `emet config set`, `emet config explain`은 `emet init`의 질문과 마찬가지로 이 키들을 편집합니다. 모두 하나의 **설정 카탈로그**를 읽으며, 카탈로그에 있는 키가 이 페이지에 없으면 테스트가 실패합니다. [`emet config`](cli.md#emet-config)와 [`emet init`](cli.md#emet-init)을 참고하세요.
+
+```bash
+emet config explain                      # every section with its keys
+emet config explain landing.mode         # what it is, allowed values, default, example, what it changes
+emet config set landing.mode=merge       # validated against the catalog and the loader
+emet config set landing.mode=merge --dry-run
+```
+
+| 메뉴 섹션   | 키                                                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracker     | [`tracker.kind`](#tracker)                                                                                                                                           |
+| Branches    | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
+| Landing     | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check  | [`commands.selfCheck`](#commands)                                                                                                                                    |
+| Schema      | [`schema.ownedPaths`](#schema)                                                                                                                                       |
+| Concurrency | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+
+목록 값은 `config set`에 쉼표로 구분해 전달합니다. 예를 들어 `commands.selfCheck="bun run check,bun run test"`입니다. 카탈로그나 설정 로더가 거부한 값은 `2`로 종료하고, 허용되는 값을 나열하며, 아무것도 쓰지 않습니다.
+
 ## 환경 변수
 
 CLI는 이 변수들을 모두 `emet/src/env.ts`를 통해 읽습니다. `FORGE_` 표기의 변수는 해당 `EMET_` 이름의 폴백으로 여전히 동작하며 경고를 한 번 출력합니다. 빈 값은 설정되지 않은 것으로 간주합니다. `tools/env-docs.test.ts`가 이 표와 코드를 일치시킵니다.
@@ -348,6 +370,7 @@ CLI는 이 변수들을 모두 `emet/src/env.ts`를 통해 읽습니다. `FORGE_
 | `EMET_MEM_RESERVE_GIB`        | `FORGE_MEM_RESERVE_GIB`        | 워커 슬롯을 부여하기 전에 비워 두는 메모리의 GiB 수입니다.                                                                                       |
 | `EMET_MEM_PER_WORKER_GIB`     | `FORGE_MEM_PER_WORKER_GIB`     | 자동 워커 상한이 워커 하나당 가정하는 메모리의 GiB 수입니다.                                                                                     |
 | `EMET_AGENT_HOST`             |                                | Codex 에이전트 호스트에서 실행할 때 `codex`로 설정합니다. 그 외의 값은 Claude를 의미합니다.                                                      |
+| `EMET_NO_UPDATE_NOTIFIER`     |                                | `1`로 설정하면 더 새로운 emet 릴리스가 있다는 하루 한 번의 알림을 끕니다.                                                                        |
 | `EMET_AUTO_UPDATE`            |                                | 독립 실행형 설치에서 `emet self update --auto`를 끄려면 `0`으로 설정합니다.                                                                      |
 | `EMET_RELEASE_BASE_URL`       |                                | `emet self update`의 다운로드 루트. 에셋은 `<root>/vX.Y.Z` 또는 `<root>/latest`에서 읽습니다.                                                    |
 | `CODEX_HOME`                  |                                | Codex 홈 디렉터리이며 기본값은 `~/.codex`입니다. 읽기만 합니다.                                                                                  |

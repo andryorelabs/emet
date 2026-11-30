@@ -2,7 +2,7 @@
 title: CLI リファレンス
 description: すべての emet サブコマンド、ゲートと記録の表、終了コード、環境変数を説明します。
 seoTitle: emet CLI リファレンス
-sourceHash: 5f612062f6f49bcc
+sourceHash: 4be7d1bb9fd9aad5
 ---
 
 すべての `emet` サブコマンド、ゲートと記録、終了コード、環境変数です。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。[README](../../README.md) に戻る。すべてのコマンドは `--help` で使い方を表示します。
@@ -12,6 +12,13 @@ sourceHash: 5f612062f6f49bcc
 Claude Code 内では、3 つのスラッシュコマンドが CLI をラップしています。`/emet:run`（パイプライン）、`/emet:init`（`emet init`）、`/emet:doctor`（`emet doctor .`）です。Codex では、これらは `$emet:run`、`$emet:init`、`$emet:doctor` のスキルです。通常のターミナルで `emet` を使うには `emet self install` が必要です。そうでない場合は、セッション内で `! emet <subcommand>` を実行してください。
 
 `emet <command> [...args]`。`emet --version` はバージョンを表示します。
+
+`emet --help` は、人が使うコマンドを Set up、Work、Maintain にグループ分けして、いくつかの例とともに一覧表示します。内部用のコマンドは非表示です。`emet help --all` はすべてのコマンドを一覧表示します。`emet help <command>` は `emet <command> --help` と同じで、すべてのフラグ、許可される値、位置引数を、例とともに説明します。`--help --json` は同じデータを返します。コマンドを打ち間違えると、近い候補を最大 3 つ示す 1 行を表示し、`2` で終了します。
+
+```text
+✗ unknown command "doctr"
+Try: Did you mean emet doctor? Run `emet help`.
+```
 
 任意の git リポジトリで次を実行します。
 
@@ -42,9 +49,37 @@ emet preflight  # confirms the repo is dispatch-ready
 
 パッケージマネージャー、トランクブランチ、トラッカーの種類、after-spec モード（[`handoff.afterSpec`](configuration.md#handoff) を参照）を自動検出します。Prisma スキーマ（`prisma/schema.prisma` または `prisma/schema/` フォルダー）や Drizzle のマイグレーションフォルダー（`drizzle.config.*` の隣にある `drizzle/`）を見つけた場合は [`schema.ownedPaths`](configuration.md#schema) を設定し、`emet.config.json` と `docs/agents/*.md` ファイルを書き出します。
 
+対話型ターミナルでは、トラッカー、Linear のチームキーとプロジェクト（Linear のみ）、トランクブランチ、チェックコマンド、after-spec モード、そしてリポジトリに共有のスキーマやマイグレーションファイルがあるかどうかを尋ねます。各質問は、それが何で何を変えるのかを示し、デフォルトは検出された値です。書き込む前に、サマリーを表示して確認を求め、続けて同等のコマンドとともに `Run this again without prompts:` を表示します。散文のセクション（ワークツリーのブートストラップ、共有リソース、モノレポの構成）は、あなたが埋めるための `TODO(emet):` マーカーとして残ります。いつ質問するかは[モード](#モード)を参照してください。
+
+すべての質問にフラグがあります。
+
 - `--tracker linear|github|local`: `--tracker local` はローカルトラッカーを設定します。
+- `--linear-team <key>` と `--linear-project <name>`: Linear のみ。
+- `--trunk <branch>`
+- `--check-cmd <command>`: セルフチェックのコマンドで、[`commands.selfCheck`](configuration.md#commands) に保存されます。
 - `--after-spec release|promote|none`
-- `--force`
+- `--schema-paths <paths>`: カンマ区切り。[`schema.ownedPaths`](configuration.md#schema) に保存されます。
+- `--yes`: 検出された値を受け入れます。
+- `--dry-run`: ファイルと差分を表示し、何も書き込みません。
+- `--no-input`: 決して質問しません。必須の値が欠けている場合は、フラグ名を示して終了コード `2` で失敗します。
+- `--force`: 生成されたファイルを上書きしますが、`emet.config.json` とドキュメントにすでにある回答は保持し、すでに埋めた TODO は再び追加されません。
+
+`emet preflight` は、残っている `TODO(emet):` マーカーについて `emet config` と `emet init` を案内します。
+
+### `emet config`
+
+JSON を手で編集せずに `emet.config.json` を編集します。対話型ターミナルでは、`emet config` がセクションのメニューを開きます。Tracker、Branches、Landing、Self-check、Schema、Concurrency、Review & save、Quit です。各項目は現在の値と 1 行の説明を表示し、選ぶとそのセクションの質問が、値が入力済みの状態で、それぞれの説明とともに表示されます。「Review & save」は `emet.config.json` の差分をボックスで表示し、確認を求めます。それまでは何も書き込まれず、変更されるのは `emet.config.json` だけです。
+
+サブコマンドはターミナルなしで動作します。
+
+- `emet config get <key>`: 現在の値を表示します。
+- `emet config set <key>=<value> ...`: すべての値を[設定カタログ](../../GLOSSARY.md)と設定ローダーに照らして検証してから、ファイルを書き込みます。`tracker.kind=nope` のような不正な値は `2` で終了し、許可される値を stderr に列挙して、何も書き込みません。
+- `emet config explain [<key>|<section>]`: 引数なしではすべてのセクションとそのキーを一覧表示します。キーを指定すると、そのキーが何か、許可される値、デフォルト、例、何を変えるのかを表示します。
+- `--dry-run`: 差分を表示し、何も書き込みません。
+- `--json`: エンベロープを標準出力に 1 つ表示します。
+- `--yes`、`--no-input`: [モード](#モード)を参照してください。
+
+エディターが扱うキーは、[設定リファレンス](configuration.md#エディターが扱うキー)に一覧があります。
 
 ### `emet doctor`
 
@@ -130,9 +165,11 @@ emet のフックを `~/.claude/settings.json` にマージします（バック
 
 ### `emet self update`
 
-`emet self update [latest|X.Y.Z]` は、リリースをダウンロードし、`SHA256SUMS`（`gh` がある場合は attestation も）を検証して、ステージングします。シンボリックリンクとインストール済みファイルの入れ替えは、ワーカースロットが保持されていないときにのみ行われ、そうでない場合は次のセッション開始まで保留されます。失敗しても現在のバージョンには触れず、ジャーナルに記録されます。以前のバージョンはロールバック用に保持され、それより古いものは削除されます。プラグインでのインストールでは何もしません。
+`emet self update [latest|X.Y.Z]` は、リリースをダウンロードし、`SHA256SUMS`（`gh` がある場合は attestation も）を検証して、ステージングします。シンボリックリンクとインストール済みファイルの入れ替えは、ワーカースロットが保持されていないときにのみ行われます。スロットが妨げている場合、コマンドは `Not applied yet: slot <n> is held by <ticket> (<repo>)` と表示し、スロットが解放された後の次のセッション開始時に更新が適用されます。
 
-- `--auto [off|on]`: `SessionStart` フックが実行するものです。1 日に最大 1 回、デタッチされて実行され、オフラインのときは何も出力しません。`off` または `on` で切り替えます。`EMET_AUTO_UPDATE=0` でも無効になります。
+バージョンがすでにステージングされている場合、コマンドをもう一度実行すると、再ダウンロードせずにそれを適用し、`emet doctor` は保留中の更新をこのコマンドに案内します。失敗しても現在のバージョンには触れず、ジャーナルに記録されます。以前のバージョンはロールバック用に保持され、それより古いものは削除されます。プラグインでのインストールでは何もしません。
+
+- `--auto [off|on]`: `SessionStart` フックが、切り離されたバックグラウンドの子プロセスとして実行するものです。確認は 1 日に最大 1 回で、リリースをステージングするか、スロットが保持されていなければ適用します。すべての結果は、`origin: "auto"` を持つ `self.update` イベントとしてジャーナルに記録され、結果は `offline`、`failed`、`staged`、`updated` のいずれかです。確認時刻はチェックが完了した後にのみ記録されるため、オフラインや失敗したチェックは次のセッション開始時に再試行されます。`off` または `on` で切り替えます。`EMET_AUTO_UPDATE=0` でも無効になります。
 
 ### `emet uninstall`
 
@@ -530,16 +567,43 @@ Claude Code の `PreToolUse` フックです。標準入力のフックの JSON 
 
 すべてのコマンドがこれらを受け付けます。各コマンド固有のフラグは `emet <command> --help` で一覧できます。
 
-| フラグ       | 効果                                                                                                                        |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `--json`     | `{ok, data, error: {code, message, fix}}` のエンベロープを標準出力に 1 つ表示します。`--help` と `--version` でも同様です。 |
-| `--no-color` | ANSI カラーを無効にします。カラーは `NO_COLOR`、`FORCE_COLOR`、`TERM=dumb`、出力が TTY かどうかにも従います。               |
-| `--verbose`  | 想定外のエラーのスタックを表示します。指定しない場合、最上位の catch は 1 行のエラーを表示します。                          |
-| `--help`     | コマンドの使い方を表示します。                                                                                              |
+| フラグ       | 効果                                                                                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`     | `{ok, data, error: {code, reason, message, fix, next}}` のエンベロープを標準出力に 1 つ表示します。`--help` と `--version` でも同様です。決して質問しません。 |
+| `--yes`      | 検出された値やデフォルト値をすべて、質問せずに受け入れます。決して質問しません。                                                                              |
+| `--no-input` | 決して質問しません。必須の値が欠けている場合は、フラグ名を示して終了コード `2` で失敗します。`--yes` より優先されます。                                       |
+| `--no-color` | ANSI カラーを無効にします。カラーは `NO_COLOR`、`FORCE_COLOR`、`TERM=dumb`、各ストリームが TTY かどうかにも従います。                                         |
+| `--verbose`  | 想定外のエラーのスタックを表示します。指定しない場合、エラーにスタックトレースはありません。                                                                  |
+| `--help`     | コマンドの使い方を表示します。                                                                                                                                |
 
-`emet --version` はバージョンを表示し、`emet --version --json` は `{"ok": true, "data": {"version": ...}, "error": null}` を表示します。`--json` の下で失敗したコマンドは、通常の終了コードで終了し、`ok: false` と、`findings`、`usage`、`internal`、`slice-timeout`、`expired`、`bad-range`、`exit-<n>` のいずれかのエラー `code` を表示します。コマンドが標準出力に出したものは、エンベロープの `data` になります。
+`emet --version` はバージョンを表示し、`emet --version --json` は `{"ok": true, "data": {"version": ...}, "error": null}` を表示します。`--json` の下で失敗したコマンドは、通常の終了コードで終了し、`ok: false` を表示します。そのエラーには、安定した `reason`、実際の `message`、そして実行すべきものを示す `{command, argv}` エントリのリスト `next` が含まれます。コマンドが標準出力に出したものは、エンベロープの `data` になります。
 
-TTY では、より新しいリリースが分かっている場合、`emet` は stderr に 1 行のお知らせを表示します。確認は 1 日に最大 1 回で、答えをキャッシュし、ネットワークを待つことはなく、`--json` の下や TTY がない場合は何も表示しません。
+### モード
+
+モードという 1 つの判定が、すべてのコマンドに、質問してよいか、どの形式で出力するか、カラーを使うか、同意をどう扱うかを伝えます。コマンドが自分でターミナルを調べることはありません。最初に当てはまるルールが優先されます。
+
+1. コマンドラインの `--yes`、`--no-input`、`--json`: 非対話型。
+2. `CI` が設定されている: 非対話型。
+3. `CLAUDECODE`、`CODEX_SANDBOX`、`CODEX_THREAD_ID`、`CODEX_CI`、`AI_AGENT` のいずれかでエージェントが検出された: 非対話型。
+4. stdin または stderr が TTY ではない: 非対話型。
+5. それ以外: 対話型。
+
+非対話型のモードではプロンプトは決して実行されず、すべての質問にフラグがあるため、スクリプトやエージェントが答えられます。`ACCESSIBLE=1` は、再描画されるプロンプトを番号付きの行プロンプトに置き換えます。stdin が閉じられている場合はキャンセルとして扱われます。Ctrl+C または Escape でキャンセルすると、何も書き込まず、ターミナルを復元して `130` で終了します。
+
+### エラー
+
+エラーは最大 8 行で、スタックトレースなしで表示されます。`✗ <what failed>`、原因、そして実行すべきものを示す `Try:` です。使い方のエラーは `2` で終了し、値を取るフラグに値がない場合（`--tracker`）も含みます。スタックを見るには `--verbose` を指定します。
+
+```text
+✗ emet init: --tracker must be one of linear|github|local, got "nope"
+Try: Run `emet init --help` for the accepted flags.
+```
+
+### バナー、カラー、お知らせ
+
+対話型ターミナルでは、バナーは stderr に表示され、エラーの前や `--json` の下では決して表示されません。`emet --help | cat` はバナーも ANSI コードも表示しません。ステータス行は 1 組の記号を使います。`✓ ✗ ! ↑ ◇ ◆`。
+
+より新しいリリースが分かっている場合、`emet` はコマンド自身の出力の後に、stderr に 1 行のお知らせを表示します。表示されるのは、対話型ターミナルを使う人間に対してのみで、エージェント配下、`CI`、`--json` の場合には表示されず、1 日に最大 1 回です。`emet self update` を実行するよう促し、ステージング済みの更新とそれを止めているスロットを示し、プラグインのインストールでは表示されません。`EMET_NO_UPDATE_NOTIFIER=1` で無効になります。確認は答えをキャッシュし、ネットワークを待つことはありません。
 
 ## 環境変数
 
@@ -554,6 +618,8 @@ TTY では、より新しいリリースが分かっている場合、`emet` は
 | `EMET_MEM_RESERVE_GIB`        | 空けておく必要があるメモリの余裕（GiB）。利用可能なメモリがこれを下回ると、取得は拒否されます。既定は 8 です。`auto` のワーカー上限にも使われます。                                                      |
 | `EMET_MEM_PER_WORKER_GIB`     | `maxLiveWorkers` が `auto` のときに、ワーカーごとに想定するメモリ（GiB）。既定は 2 です。ワークツリーごとにブラウザ駆動の E2E スイートを動かすような、重いワーカー構成では引き上げてください。           |
 | `EMET_CPU_OVERSUBSCRIBE`      | `auto` のワーカー上限に使う CPU の倍率。既定は 1 です。                                                                                                                                                  |
+| `EMET_NO_UPDATE_NOTIFIER`     | `EMET_NO_UPDATE_NOTIFIER=1` は、より新しいリリースがあることを知らせる 1 日 1 回のお知らせを無効にします。                                                                                               |
+| `ACCESSIBLE`                  | `ACCESSIBLE=1` は、対話型のプロンプトを、再描画のない番号付きの行プロンプトに置き換えます。                                                                                                              |
 | `EMET_AUTO_UPDATE`            | `EMET_AUTO_UPDATE=0` は `emet self update --auto` を無効にします。ネットワーク呼び出しなしで終了コード 0 で終了します。`emet self update --auto off` と同じです。                                        |
 | `EMET_AGENT_HOST`             | `codex` にすると、`emet guard` が Codex のフック入力を読みます。Codex のフックが設定するもので、Claude Code では未設定のままにしてください。                                                             |
 

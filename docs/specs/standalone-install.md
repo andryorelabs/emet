@@ -225,3 +225,41 @@ A spike records in `docs/research/standalone-install-spike.md` a PASS, FAIL or P
 
 - **WHEN** a non-blocking check fails
 - **THEN** the report names the fallback each later ticket must use
+
+### Requirement: The auto-update child is accepted and records every outcome
+
+Source: #1115 S1
+
+`emet self update --auto --child <plan>` is accepted by the `self` command, so the detached auto-update child runs; it journals a `self.update` event with `origin: "auto"` and an outcome (`offline`, `failed`, `staged`, `updated`), and writes `lastCheckAt` only after a check finished.
+
+#### Scenario: The auto child flag is known
+
+- **WHEN** `emet self update --auto --child '{"applyPending":false,"check":true}'` runs
+- **THEN** it does not exit 2 for an unknown flag
+
+#### Scenario: An offline check does not burn the check
+
+- **WHEN** the release host is unreachable during `--auto`
+- **THEN** a journal event with `outcome: "offline"` exists and the next session start checks again
+
+### Requirement: Manual self update applies a staged version
+
+Source: #1115 S3
+
+A manual `emet self update` applies an already staged version without downloading again; when a slot blocks the swap it prints `Not applied yet: slot <n> is held by <ticket> (<repo>)` and that the update applies at the next session start after the slot frees, and `emet doctor` points a pending update at `emet self update`.
+
+#### Scenario: A held slot blocks the staged swap
+
+- **WHEN** `pending-update.json` stages 0.24.0, a slot is held by `YTC-124` and `emet self update` runs
+- **THEN** stdout names slot 0 and `YTC-124`, nothing is downloaded and the exit code is 0
+
+### Requirement: The update notice is quiet by default
+
+Source: #1115 S4
+
+The update notice goes to stderr after the command's own output, only for a human on an interactive TTY with no agent and no CI, once a day; it is silent on plugin installs and `EMET_NO_UPDATE_NOTIFIER=1` turns it off.
+
+#### Scenario: No notice without a TTY or with the opt-out
+
+- **WHEN** stderr is not a TTY or `EMET_NO_UPDATE_NOTIFIER=1`
+- **THEN** no notice is printed

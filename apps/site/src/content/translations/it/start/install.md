@@ -2,7 +2,7 @@
 title: Installazione
 description: Installa emet, mantienilo aggiornato e rimuovilo.
 seoTitle: Installare emet
-sourceHash: e67d7c2c6b22d556
+sourceHash: 97c0c69bb985b313
 ---
 
 Installa emet, mantienilo aggiornato e rimuovilo. Poi [eseguilo per la prima volta](first-run.md).
@@ -42,11 +42,19 @@ emet self update            # latest
 emet self update 1.2.3      # a specific version
 ```
 
-La release viene scaricata, verificata rispetto a `SHA256SUMS` (e all'attestazione quando `gh` è presente) e messa in staging. Lo scambio del symlink e dei file installati avviene solo quando nessuno slot worker è occupato; altrimenti l'aggiornamento resta in sospeso e viene applicato al successivo avvio di sessione. Un errore lascia intatta la versione corrente e viene registrato nel journal. La versione precedente viene mantenuta per il rollback e quelle più vecchie vengono eliminate. `emet doctor` avvisa quando un aggiornamento è in sospeso.
+La release viene scaricata, verificata rispetto a `SHA256SUMS` (e all'attestazione quando `gh` è presente) e messa in staging. Lo scambio del symlink e dei file installati avviene solo quando nessuno slot worker è occupato. Quando uno slot lo blocca, il comando stampa `Not applied yet: slot <n> is held by <ticket> (<repo>)` e l'aggiornamento si applica al successivo avvio di sessione dopo che lo slot si libera. Rieseguire `emet self update` applica una versione già in staging senza scaricarla di nuovo. Un errore lascia intatta la versione corrente e viene registrato nel journal. La versione precedente viene mantenuta per il rollback e quelle più vecchie vengono eliminate. `emet doctor` avvisa quando un aggiornamento è in sospeso e rimanda a `emet self update`.
 
 ### Aggiornamento automatico
 
-Un hook `SessionStart` esegue `emet self update --auto` al massimo una volta al giorno, in background e in silenzio quando sei offline. Verifica il checksum, mette in staging la nuova versione e scambia il symlink solo quando nessuno slot worker è occupato; altrimenti l'aggiornamento resta in sospeso fino al successivo avvio di sessione. La versione precedente viene mantenuta per il rollback. Per disattivarlo, imposta `EMET_AUTO_UPDATE=0` oppure esegui `emet self update --auto off`; `emet self update --auto on` lo riattiva. L'aggiornamento automatico non fa nulla per le installazioni tramite plugin.
+Un hook `SessionStart` esegue `emet self update --auto` in un processo in background scollegato, al massimo una volta al giorno. Quando esiste una release più recente la mette in staging, oppure la applica subito quando nessuno slot worker è occupato; altrimenti resta in sospeso finché lo slot non si libera e inizia la sessione successiva. La versione precedente viene mantenuta per il rollback.
+
+Ogni esito viene registrato nel journal come evento `self.update` con `origin: "auto"` e un esito tra `offline`, `failed`, `staged` o `updated`. L'ora dell'ultimo controllo viene salvata solo dopo che un controllo è terminato, quindi essere offline o un controllo fallito non consuma mai la giornata: il successivo avvio di sessione controlla di nuovo.
+
+Per disattivarlo, imposta `EMET_AUTO_UPDATE=0` oppure esegui `emet self update --auto off`; `emet self update --auto on` lo riattiva. L'aggiornamento automatico non fa nulla per le installazioni tramite plugin.
+
+### Avviso di aggiornamento
+
+Quando è nota una release più recente, `emet` stampa una riga su stderr, dopo l'output del comando stesso, che ti invita a eseguire `emet self update`. Indica se un aggiornamento è già in staging e quale slot lo trattiene. Compare solo per una persona su un terminale interattivo, non sotto un agente, in CI o con `--json`, al massimo una volta al giorno, e mai su un'installazione tramite plugin. Imposta `EMET_NO_UPDATE_NOTIFIER=1` per disattivarlo.
 
 ### Disinstallazione
 
