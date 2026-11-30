@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { reportCaught } from "./errors";
 import { isObject } from "./narrow";
 import { present } from "./present";
 
@@ -126,8 +127,7 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     console.log(JSON.stringify({ ok: false, overlaps }));
     process.exitCode = 1;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 2;
+    process.exitCode = reportCaught(error, 2);
   }
 }
 
