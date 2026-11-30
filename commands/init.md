@@ -2,7 +2,7 @@
 description: Scaffold emet config and docs in this repo with `emet init`, then summarize what was written
 ---
 
-Run `emet init` with the Bash tool from the repository root. `emet` is on PATH
+Run `emet init --yes` with the Bash tool from the repository root. `emet` is on PATH
 in plugin sessions.
 
 Then summarize the result:

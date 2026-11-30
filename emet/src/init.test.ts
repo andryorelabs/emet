@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 
 import {
   CONFIG_SCHEMA_URL,
@@ -27,7 +28,11 @@ import {
   detectTrackerKind,
   detectTrunk,
   hasLinearMcpServer,
+  InitUsageError,
+  keepFilledSections,
   parseInitArguments,
+  run,
+  type InitHost,
   substituteTemplate,
   upsertEmetSection,
   type DetectedRepoInfo,
@@ -69,6 +74,12 @@ describe("parseInitArguments", () => {
       force: false,
       trackerOverride: null,
       afterSpecOverride: null,
+      linearTeamOverride: null,
+      linearProjectOverride: null,
+      trunkOverride: null,
+      checkCommandsOverride: null,
+      schemaPathsOverride: null,
+      dryRun: false,
     });
   });
 
@@ -77,6 +88,12 @@ describe("parseInitArguments", () => {
       force: true,
       trackerOverride: null,
       afterSpecOverride: null,
+      linearTeamOverride: null,
+      linearProjectOverride: null,
+      trunkOverride: null,
+      checkCommandsOverride: null,
+      schemaPathsOverride: null,
+      dryRun: false,
     });
   });
 
@@ -85,6 +102,12 @@ describe("parseInitArguments", () => {
       force: false,
       trackerOverride: "github",
       afterSpecOverride: null,
+      linearTeamOverride: null,
+      linearProjectOverride: null,
+      trunkOverride: null,
+      checkCommandsOverride: null,
+      schemaPathsOverride: null,
+      dryRun: false,
     });
   });
 
@@ -96,6 +119,36 @@ describe("parseInitArguments", () => {
     expect(() => parseInitArguments(["--after-spec", "ship"])).toThrow(
       /--after-spec must be one of release\|promote\|none/,
     );
+  });
+
+  test("parses the per-question flags", () => {
+    const options = parseInitArguments([
+      "--linear-team",
+      "ENG",
+      "--linear-project",
+      "Platform",
+      "--trunk",
+      "develop",
+      "--check-cmd",
+      "bun run check",
+      "--check-cmd",
+      "bun run test",
+      "--schema-paths",
+      "prisma/schema.prisma,migrations/",
+      "--dry-run",
+    ]);
+    expect(options).toMatchObject({
+      linearTeamOverride: "ENG",
+      linearProjectOverride: "Platform",
+      trunkOverride: "develop",
+      checkCommandsOverride: ["bun run check", "bun run test"],
+      schemaPathsOverride: ["prisma/schema.prisma", "migrations/"],
+      dryRun: true,
+    });
+  });
+
+  test("a value flag with an empty value is a usage error", () => {
+    expect(() => parseInitArguments(["--trunk", " "])).toThrow(InitUsageError);
   });
 
   test("rejects an unknown --tracker value", () => {
@@ -777,5 +830,246 @@ describe("emet init --tracker local end to end", () => {
     await runInit(["--force"]);
     const gitignore = await Bun.file(path.join(repoRoot, ".gitignore")).text();
     expect(gitignore.match(/\.scratch\//g)).toHaveLength(1);
+  });
+});
+
+describe("emet init without a terminal", () => {
+  let repoRoot = "";
+  const entry = path.resolve(import.meta.dir, "init.ts");
+
+  setDefaultTimeout(30_000);
+
+  beforeEach(async () => {
+    repoRoot = mkdtempSync(path.join(os.tmpdir(), "emet-init-notty-"));
+    await Bun.$`git init -q -b main ${repoRoot}`.quiet();
+  });
+
+  afterEach(() => {
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+
+  const runInit = (...args: string[]) =>
+    Bun.$`bun ${entry} ${args}`.cwd(repoRoot).nothrow().quiet();
+
+  test("an undetected tracker without --tracker exits 2 naming the flag and writes nothing", async () => {
+    const result = await runInit();
+    expect(result.exitCode).toBe(2);
+    const stderr = result.stderr.toString();
+    expect(stderr).toContain("--tracker");
+    expect(stderr).toContain("linear|github|local");
+    expect(existsSync(path.join(repoRoot, "emet.config.json"))).toBe(false);
+    expect(existsSync(path.join(repoRoot, "docs"))).toBe(false);
+  });
+
+  test("--no-input outranks --yes and refuses an undetected tracker", async () => {
+    const result = await runInit("--yes", "--no-input");
+    expect(result.exitCode).toBe(2);
+  });
+
+  test("--yes accepts the detected values and defaults the tracker to github", async () => {
+    const result = await runInit("--yes");
+    expect(result.exitCode).toBe(0);
+    const config: unknown = await Bun.file(path.join(repoRoot, "emet.config.json")).json();
+    expect(config).toMatchObject({ tracker: { kind: "github" } });
+  });
+
+  test("--dry-run prints the diff and writes nothing", async () => {
+    const result = await runInit("--tracker", "local", "--dry-run");
+    expect(result.exitCode).toBe(0);
+    const stdout = result.stdout.toString();
+    expect(stdout).toContain("Dry run: nothing was written.");
+    expect(stdout).toContain('+   "tracker"');
+    expect(stdout).toContain("docs/agents/emet.md: written");
+    expect(existsSync(path.join(repoRoot, "emet.config.json"))).toBe(false);
+    expect(existsSync(path.join(repoRoot, "docs"))).toBe(false);
+  });
+
+  test("--force --dry-run diffs against the existing config and writes nothing", async () => {
+    await runInit("--tracker", "local");
+    const before = await Bun.file(path.join(repoRoot, "emet.config.json")).text();
+    const result = await runInit("--force", "--dry-run", "--trunk", "develop");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain('+     "trunk": "develop"');
+    expect(await Bun.file(path.join(repoRoot, "emet.config.json")).text()).toBe(before);
+  });
+
+  test("the per-question flags land in the config and the Linear doc", async () => {
+    const result = await runInit(
+      "--tracker",
+      "linear",
+      "--linear-team",
+      "ENG",
+      "--linear-project",
+      "Platform",
+      "--trunk",
+      "develop",
+      "--check-cmd",
+      "make check",
+      "--after-spec",
+      "promote",
+      "--schema-paths",
+      "db/schema.sql",
+    );
+    expect(result.exitCode).toBe(0);
+    const config: unknown = await Bun.file(path.join(repoRoot, "emet.config.json")).json();
+    expect(config).toMatchObject({
+      repo: { trunk: "develop" },
+      ticket: { idPattern: String.raw`^ENG-\d+$` },
+      commands: { selfCheck: ["make check"] },
+      handoff: { afterSpec: "promote" },
+      schema: { ownedPaths: ["db/schema.sql"] },
+    });
+    const doc = await Bun.file(path.join(repoRoot, "docs", "agents", "issue-tracker.md")).text();
+    expect(doc).toContain("- Team: `ENG`.");
+    expect(doc).toContain("- Project: `Platform`.");
+    expect(doc).not.toContain("fill in this workspace's team key");
+  });
+
+  test("--force keeps answers in the config and filled doc sections", async () => {
+    await runInit("--tracker", "local", "--trunk", "develop", "--check-cmd", "make check");
+    const docPath = path.join(repoRoot, "docs", "agents", "emet.md");
+    const original = await Bun.file(docPath).text();
+    const filled = original.replace(
+      /## Shared\/singleton resources\n\nTODO\(emet\)[\s\S]*?(?=\n## )/,
+      "## Shared/singleton resources\n\nOne database, filled by hand.\n",
+    );
+    expect(filled).not.toBe(original);
+    await Bun.write(docPath, filled);
+    const result = await runInit("--force", "--tracker", "local");
+    expect(result.exitCode).toBe(0);
+    const config: unknown = await Bun.file(path.join(repoRoot, "emet.config.json")).json();
+    expect(config).toMatchObject({
+      repo: { trunk: "develop" },
+      commands: { selfCheck: ["make check"] },
+    });
+    const after = await Bun.file(docPath).text();
+    expect(after).toContain("One database, filled by hand.");
+    expect(after).toContain("Schema / migration ownership\n\nTODO(emet)");
+  });
+});
+
+describe("keepFilledSections", () => {
+  test("keeps an existing section once its TODO is gone and regenerates the rest", () => {
+    const rendered = "# A\n\nTODO(emet): fill\n\n## B\n\nTODO(emet): fill\n\n## C\n\nfresh\n";
+    const existing = "# A\n\nfilled\n\n## B\n\nTODO(emet): still\n\n## C\n\nold\n";
+    expect(keepFilledSections(rendered, existing)).toBe(
+      "# A\n\nfilled\n\n## B\n\nTODO(emet): fill\n\n## C\n\nfresh\n",
+    );
+  });
+
+  test("a heading inside a code fence does not split a section", () => {
+    const rendered = "# A\n\n```\n# not a heading\n```\n";
+    expect(keepFilledSections(rendered, rendered)).toBe(rendered);
+  });
+});
+
+function terminal(lines: readonly string[], closeInput = false): InitHost {
+  const stdin = Object.assign(new PassThrough(), { isTTY: true });
+  const stderr = Object.assign(new PassThrough(), { isTTY: true });
+  stderr.resume();
+  for (const line of lines) stdin.write(`${line}\n`);
+  if (closeInput) stdin.end();
+  return { stdin, stdout: { isTTY: true }, stderr, env: { ACCESSIBLE: "1" } };
+}
+
+describe("emet init on a terminal", () => {
+  let repoRoot = "";
+  let originalCwd = "";
+  let originalExitCode: typeof process.exitCode = undefined;
+  let logLines: string[] = [];
+  let errorLines: string[] = [];
+  let logSpy: ReturnType<typeof spyOn<Console, "log">>;
+  let errorSpy: ReturnType<typeof spyOn<Console, "error">>;
+
+  setDefaultTimeout(30_000);
+
+  beforeEach(async () => {
+    originalCwd = process.cwd();
+    originalExitCode = process.exitCode;
+    repoRoot = mkdtempSync(path.join(os.tmpdir(), "emet-init-tty-"));
+    await Bun.$`git init -q -b main ${repoRoot}`.quiet();
+    process.chdir(repoRoot);
+    logLines = [];
+    errorLines = [];
+    logSpy = spyOn(console, "log").mockImplementation((...parts: unknown[]) => {
+      logLines.push(parts.join(" "));
+    });
+    errorSpy = spyOn(console, "error").mockImplementation((...parts: unknown[]) => {
+      errorLines.push(parts.map(String).join(" "));
+    });
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+    process.chdir(originalCwd);
+    process.exitCode = originalExitCode ?? 0;
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+
+  const configPath = (): string => path.join(repoRoot, "emet.config.json");
+
+  test("asks every question, confirms, prints the equivalent command and writes", async () => {
+    const host = terminal([
+      "1",
+      "ENG",
+      "Platform",
+      "develop",
+      "make check; make lint",
+      "2",
+      "y",
+      "db/schema.sql",
+      "y",
+    ]);
+    await run([], host);
+    expect(process.exitCode).toBe(originalExitCode);
+    const config: unknown = JSON.parse(readFileSync(configPath(), "utf8"));
+    expect(config).toMatchObject({
+      tracker: { kind: "linear" },
+      repo: { trunk: "develop" },
+      ticket: { idPattern: String.raw`^ENG-\d+$` },
+      commands: { selfCheck: ["make check", "make lint"] },
+      handoff: { afterSpec: "promote" },
+      schema: { ownedPaths: ["db/schema.sql"] },
+    });
+    const text = logLines.join("\n");
+    expect(text).toContain("Run this again without prompts:");
+    expect(text).toContain(
+      "emet init --tracker linear --linear-team ENG --linear-project Platform --trunk develop --check-cmd 'make check' --check-cmd 'make lint' --after-spec promote --schema-paths db/schema.sql --yes",
+    );
+  });
+
+  test("a flag answer is not asked again", async () => {
+    const host = terminal(["", "", "n", "y"]);
+    await run(["--tracker", "local", "--trunk", "develop"], host);
+    const config: unknown = JSON.parse(readFileSync(configPath(), "utf8"));
+    expect(config).toMatchObject({ tracker: { kind: "local" }, repo: { trunk: "develop" } });
+  });
+
+  test("declining the confirmation exits 130 and writes nothing", async () => {
+    await run(["--tracker", "local"], terminal(["", "", "", "n", "n"]));
+    expect(process.exitCode).toBe(130);
+    expect(existsSync(configPath())).toBe(false);
+    expect(existsSync(path.join(repoRoot, "docs"))).toBe(false);
+  });
+
+  test("closed input is a cancel: exit 130 and nothing written", async () => {
+    await run([], terminal([], true));
+    expect(process.exitCode).toBe(130);
+    expect(existsSync(configPath())).toBe(false);
+  });
+
+  test("--dry-run asks, does not confirm and writes nothing", async () => {
+    await run(["--tracker", "local", "--dry-run"], terminal(["", "", "", "n"]));
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(existsSync(configPath())).toBe(false);
+    expect(logLines.join("\n")).toContain("Dry run: nothing was written.");
+  });
+
+  test("an agent in the environment turns the prompts off", async () => {
+    const host = { ...terminal([]), env: { CLAUDECODE: "1" } };
+    await run([], host);
+    expect(process.exitCode).toBe(2);
+    expect(errorLines.join("\n")).toContain("--tracker");
   });
 });
