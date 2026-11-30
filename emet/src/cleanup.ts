@@ -74,7 +74,7 @@ import { type AgentHost, claudeHost } from "./agenthost";
 import { configureTicketPattern, listReservations, releaseTicket } from "./claims";
 import { ForgeConfigError, requireForgeConfig, resolveRepoRoot, type ForgeConfig } from "./config";
 import { agentHostOfConfig } from "./dependencies";
-import { EmetError } from "./errors";
+import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { appendEvent, type JournalDeps } from "./journal";
 import {
@@ -1159,13 +1159,7 @@ export async function run(argv: string[]): Promise<void> {
       writePhase(repoRoot, { phase: "done", wave: null, spec: null, runId });
     }
   } catch (error: unknown) {
-    if (error instanceof ForgeConfigError || error instanceof CleanupUsageError) {
-      console.error(error.message);
-      process.exitCode = 2;
-      return;
-    }
-    console.error(error);
-    process.exitCode = 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }
 

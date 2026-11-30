@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { BANNER_ANSI, BANNER_TEXT, renderBanner } from "./banner.ts";
+import { BANNER_ANSI, BANNER_TEXT, bannerFor, renderBanner } from "./banner.ts";
+import { resolveMode } from "./mode";
 
 const terminalDir = path.resolve(import.meta.dir, "../../docs/brand/terminal");
 const itWithBrandKit = fs.existsSync(terminalDir) ? it : it.skip;
@@ -59,14 +60,40 @@ describe("banner on the CLI", () => {
       stderr: "pipe",
     });
 
-  it("starts --help output with banner.txt under NO_COLOR", () => {
+  it("keeps the banner off stdout and off a non-interactive stderr", () => {
     const result = run(["--help"], { NO_COLOR: "1" });
-    expect(result.stdout.toString().startsWith(BANNER_TEXT)).toBe(true);
+    expect(result.stdout.toString().startsWith(BANNER_TEXT)).toBe(false);
+    expect(result.stderr.toString()).not.toContain(BANNER_TEXT);
   });
 
   it("keeps the banner out of machine-read output", () => {
     const firstLine = BANNER_TEXT.split("\n").find((line) => line.trim() !== "") ?? BANNER_TEXT;
     const result = run(["claims", "--list"], {});
     expect(result.stdout.toString()).not.toContain(firstLine);
+  });
+});
+
+describe("bannerFor", () => {
+  const tty = { isTTY: true };
+  const streams = { stdin: tty, stdout: tty, stderr: tty };
+
+  it("prints on an interactive terminal", () => {
+    const mode = resolveMode([], {}, streams);
+    expect(bannerFor(mode, tty, {})).toBe(BANNER_ANSI);
+  });
+
+  it("is plain when stderr is not a TTY but stdin and stderr decide interaction", () => {
+    const mode = resolveMode([], {}, streams);
+    expect(bannerFor(mode, { isTTY: false }, {})).toBe(BANNER_TEXT);
+  });
+
+  it("never prints with --json", () => {
+    expect(bannerFor(resolveMode(["--json"], {}, streams), tty, {})).toBeNull();
+  });
+
+  it("never prints off a terminal or in CI", () => {
+    const piped = { stdin: { isTTY: false }, stdout: tty, stderr: { isTTY: false } };
+    expect(bannerFor(resolveMode([], {}, piped), tty, {})).toBeNull();
+    expect(bannerFor(resolveMode([], { CI: "1" }, streams), tty, {})).toBeNull();
   });
 });

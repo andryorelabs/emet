@@ -317,6 +317,6 @@ describe("run", () => {
       fileSpy.mockRestore();
     }
     expect(process.exitCode).toBe(1);
-    expect(errored[0]).toBe(boom);
+    expect(String(errored[0])).toContain("disk exploded");
   });
 });

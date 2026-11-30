@@ -104,7 +104,7 @@ describe("emet CLI", () => {
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe(
-      'emet: unknown command "doctr". Did you mean emet doctor? Run `emet help`.\n',
+      '✗ unknown command "doctr"\nTry: Did you mean emet doctor? Run `emet help`.\n',
     );
   });
 
@@ -233,4 +233,22 @@ describe("global --yes and --no-input", () => {
       }
     },
   );
+});
+
+describe("value flags without a value", () => {
+  test("a value flag with no value is a usage error with exit 2", () => {
+    const result = runCli(["init", "--tracker"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("✗ --tracker needs a value");
+    expect(result.stderr).toContain("Try:");
+  });
+
+  test("a value flag followed by another flag is a usage error under --json", () => {
+    const result = runCli(["init", "--tracker", "--json"]);
+    expect(result.exitCode).toBe(2);
+    expect(parseEnvelope(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "invalid-flag-value", reason: "missing-flag-value" },
+    });
+  });
 });
