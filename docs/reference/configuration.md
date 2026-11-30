@@ -329,6 +329,28 @@ Optional, prose-only. `null` or omitted skips the design/UI-review step.
 
 - `canvasIndex` (deprecated): path to a design canvas file workers check before UI changes.
 
+## Keys the editor handles
+
+`emet config` (a section menu on a terminal), `emet config get`, `emet config set` and `emet config explain` edit these keys, as do the questions of `emet init`. They all read one **Config catalog**, and a test fails when this page lacks a key the catalog has. See [`emet config`](cli.md#emet-config) and [`emet init`](cli.md#emet-init).
+
+```bash
+emet config explain                      # every section with its keys
+emet config explain landing.mode         # what it is, allowed values, default, example, what it changes
+emet config set landing.mode=merge       # validated against the catalog and the loader
+emet config set landing.mode=merge --dry-run
+```
+
+| Menu section | Keys                                                                                                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracker      | [`tracker.kind`](#tracker)                                                                                                                                           |
+| Branches     | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
+| Landing      | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check   | [`commands.selfCheck`](#commands)                                                                                                                                    |
+| Schema       | [`schema.ownedPaths`](#schema)                                                                                                                                       |
+| Concurrency  | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+
+List values go to `config set` comma-separated, for example `commands.selfCheck="bun run check,bun run test"`. A value the catalog or the config loader rejects exits `2`, lists the allowed values and writes nothing.
+
 ## Environment variables
 
 The CLI reads these variables, all through `emet/src/env.ts`. A variable with a `FORGE_` spelling still works as a fallback to its `EMET_` name and prints a one-time warning. Empty values count as unset. `tools/env-docs.test.ts` keeps this table and the code in step.

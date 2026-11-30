@@ -2,7 +2,7 @@
 
 How to move an installed emet plugin to a new release. Terms follow [GLOSSARY.md](../../GLOSSARY.md).
 
-To update the standalone install, by hand or automatically, see [Install](../start/install.md#update). This page covers plugin installs.
+To update the standalone install, run `emet self update`; it also applies an update that is already staged. The background Auto-update and the update notice are described in [Install](../start/install.md#auto-update). This page covers plugin installs, which Auto-update and the notice never touch.
 
 ## Prerequisites
 
