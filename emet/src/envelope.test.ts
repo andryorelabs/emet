@@ -15,8 +15,28 @@ describe("failureEnvelope", () => {
     expect(failureEnvelope(thrown)).toEqual({
       ok: false,
       data: null,
-      error: { code: "config-invalid", message: "bad config", fix: "fix the config" },
+      error: {
+        code: "config-invalid",
+        message: "bad config",
+        fix: "fix the config",
+        reason: "config-invalid",
+        next: [],
+      },
     });
+  });
+
+  it("carries the reason and next steps of an EmetError", () => {
+    const next = [{ command: "emet", argv: ["help"] }];
+    const thrown = new EmetError("usage", "bad", "fix", 2, { reason: "no-command", next });
+    const { error } = failureEnvelope(thrown);
+    expect(error?.reason).toBe("no-command");
+    expect(error?.next).toEqual(next);
+  });
+
+  it("gives a plain Error the internal reason and no next steps", () => {
+    const { error } = failureEnvelope(new Error("boom"));
+    expect(error?.reason).toBe("internal");
+    expect(error?.next).toEqual([]);
   });
 
   it("maps a plain Error to an internal error", () => {

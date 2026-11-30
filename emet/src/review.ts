@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { ForgeConfigError, loadForgeConfigWithDefaults, resolveRepoRoot } from "./config";
+import { reportCaught } from "./errors";
 import { BINARY, resolveRunDir } from "./names";
 import { isObject, isOneOf } from "./narrow";
 import { writePhase } from "./phase";
@@ -810,13 +811,7 @@ export async function run(argv: string[]): Promise<void> {
     printOpen(`round ${result.ledger.rounds}`, open);
     process.exitCode = open.length > 0 ? 1 : 0;
   } catch (error: unknown) {
-    if (error instanceof ForgeConfigError) {
-      console.error(error.message);
-      process.exitCode = 2;
-      return;
-    }
-    console.error(error);
-    process.exitCode = 3;
+    process.exitCode = reportCaught(error, 3);
   }
 }
 

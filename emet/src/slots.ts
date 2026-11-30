@@ -9,6 +9,7 @@ import {
   type ForgeConfig,
 } from "./config";
 import { activeEnvName, readEnv } from "./env";
+import { reportCaught } from "./errors";
 import {
   didAcquireLock,
   type LockHolder,
@@ -537,13 +538,7 @@ export async function run(argv: string[], deps: SlotsRunDeps = {}): Promise<void
       : await requireForgeConfig(repoRoot);
     await main(config, deps);
   } catch (error: unknown) {
-    if (error instanceof ForgeConfigError) {
-      console.error(error.message);
-      process.exitCode = 2;
-      return;
-    }
-    console.error(error);
-    process.exitCode = 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }
 
