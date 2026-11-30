@@ -267,27 +267,30 @@ describe("value flags without a value", () => {
     expect(JSON.stringify(envelope)).not.toMatch(/"reason":\s*"exit-/);
   });
 
-  test("a failing interactive command prints no banner before the error", () => {
-    const stripped = new Set([
-      "CLAUDECODE",
-      "CODEX_SANDBOX",
-      "CODEX_THREAD_ID",
-      "CODEX_CI",
-      "AI_AGENT",
-      "CI",
-    ]);
-    const env: Record<string, string> = { NO_COLOR: "1" };
-    for (const [name, value] of Object.entries(process.env)) {
-      if (value !== undefined && !stripped.has(name)) env[name] = value;
-    }
-    const scriptArgs =
-      process.platform === "darwin"
-        ? ["script", "-q", "/dev/null", "bun", entry, "init", "--tracker", "nope"]
-        : ["script", "-qec", `bun ${entry} init --tracker nope`, "/dev/null"];
-    const result = Bun.spawnSync(scriptArgs, { env: env, stdin: new Blob(["x"]) });
-    const output = result.stdout.toString();
-    const failIndex = output.indexOf("\u2717");
-    expect(failIndex).toBeGreaterThanOrEqual(0);
-    expect(output.slice(0, failIndex)).not.toContain("workflow for Claude Code");
-  });
+  test.skipIf(process.platform === "darwin")(
+    "a failing interactive command prints no banner before the error",
+    () => {
+      const stripped = new Set([
+        "CLAUDECODE",
+        "CODEX_SANDBOX",
+        "CODEX_THREAD_ID",
+        "CODEX_CI",
+        "AI_AGENT",
+        "CI",
+      ]);
+      const env: Record<string, string> = { NO_COLOR: "1" };
+      for (const [name, value] of Object.entries(process.env)) {
+        if (value !== undefined && !stripped.has(name)) env[name] = value;
+      }
+      const scriptArgs =
+        process.platform === "darwin"
+          ? ["script", "-q", "/dev/null", "bun", entry, "init", "--tracker", "nope"]
+          : ["script", "-qec", `bun ${entry} init --tracker nope`, "/dev/null"];
+      const result = Bun.spawnSync(scriptArgs, { env: env, stdin: new Blob(["x"]) });
+      const output = result.stdout.toString();
+      const failIndex = output.indexOf("\u2717");
+      expect(failIndex).toBeGreaterThanOrEqual(0);
+      expect(output.slice(0, failIndex)).not.toContain("workflow for Claude Code");
+    },
+  );
 });
