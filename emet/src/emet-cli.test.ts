@@ -161,3 +161,23 @@ describe("emet self update --auto --child", () => {
     }
   });
 });
+
+describe("global --yes and --no-input", () => {
+  test.each(["--yes", "--no-input"])(
+    "%s is accepted by a command that does not declare it",
+    (flag) => {
+      const home = mkdtempSync(path.join(tmpdir(), "emet-global-"));
+      try {
+        const result = Bun.spawnSync(["bun", entry, "self", "update", flag], {
+          env: { ...process.env, NO_COLOR: "1", HOME: home },
+        });
+        expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual({
+          code: 0,
+          stderr: "",
+        });
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+});

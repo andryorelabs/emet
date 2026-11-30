@@ -12,7 +12,7 @@ export const SECTIONS = [
 
 export type Section = (typeof SECTIONS)[number];
 
-type ConfigKeyType = "string" | "enum" | "boolean" | "number" | "string-list";
+type ConfigKeyType = "string" | "enum" | "boolean" | "number" | "number-or-keyword" | "string-list";
 
 /** One editable `emet.config.json` key, described for the wizard, the menu, `config explain` and `config set`. */
 export interface ConfigKeySpec {
@@ -26,7 +26,7 @@ export interface ConfigKeySpec {
   /** What changing it changes in a run. */
   readonly effect: string;
   readonly type: ConfigKeyType;
-  /** Allowed values of an `enum` key; also the suggested values of a `string` key that accepts a keyword. */
+  /** Allowed values of an `enum` key; also the keywords a `number-or-keyword` key accepts besides a number. */
   readonly values?: readonly string[];
   readonly default: unknown;
   /** A value that is valid for the key, as `config set` takes it. */
@@ -205,7 +205,7 @@ export const CONFIG_CATALOG: readonly ConfigKeySpec[] = [
       "The cap on workers running at once on this machine across every repository: auto or a positive number.",
     effect:
       "auto derives the cap from the CPU count and RAM. A number pins it. The EMET_MAX_LIVE_WORKERS variable overrides it.",
-    type: "string",
+    type: "number-or-keyword",
     values: ["auto"],
     default: "auto",
     example: "6",

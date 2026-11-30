@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import type { Env } from "./env";
+import { readEnv, type Env } from "./env";
 import type { Mode } from "./mode";
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -43,7 +43,6 @@ interface UpdateCache {
   noticedAt?: string;
 }
 
-const DISABLE_VARIABLE = "EMET_NO_UPDATE_NOTIFIER";
 const NOTICE_ACTION = "Run: emet self update";
 
 const defaultFetchLatest: FetchLatest = async (signal) => {
@@ -169,7 +168,7 @@ export async function readStagedUpdate(
  */
 export function updateNotice(input: UpdateNoticeInput): Promise<string | null> {
   const { mode, env = {}, plugin = false } = input;
-  const disabled = env[DISABLE_VARIABLE] === "1";
+  const disabled = readEnv("EMET_NO_UPDATE_NOTIFIER", env) === "1";
   if (!mode.interactive || mode.format === "json" || disabled || plugin) {
     return Promise.resolve(null);
   }

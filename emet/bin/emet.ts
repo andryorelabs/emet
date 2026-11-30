@@ -43,6 +43,7 @@ import { parseGlobalFlags, unknownFlags, type GlobalFlags } from "../src/flags";
 import { resolveMode, type Mode } from "../src/mode";
 import { stateDir } from "../src/names";
 import { detectEmetPlugin } from "../src/plugin-detect";
+import { readInstallState } from "../src/self-install";
 import { readStagedUpdate, updateNotice, type SlotBlocker } from "../src/update-notice";
 
 const USAGE = `usage: emet <command> [...args]
@@ -207,11 +208,12 @@ async function listSlotBlockers(): Promise<readonly SlotBlocker[]> {
 
 async function printUpdateNotice(mode: Mode): Promise<void> {
   const plugin = detectEmetPlugin(os.homedir());
+  const standalone = readInstallState(os.homedir())?.mode === "standalone";
   const notice = await updateNotice({
     current: EMET_VERSION,
     mode,
     env: process.env,
-    plugin: plugin.claude || plugin.codex,
+    plugin: plugin.claude || plugin.codex || !standalone,
     staged: mode.interactive ? await readStagedUpdate(os.homedir(), listSlotBlockers) : null,
     now: new Date(),
     cacheFile: path.join(stateDir(), "update-check.json"),
@@ -251,6 +253,9 @@ async function runHelp(spec: CommandSpec, commandArgs: string[], json: boolean):
   else process.stdout.write(help);
 }
 
+/** Global flags the dispatcher forwards to a command only when that command declares them. */
+const GLOBAL_PASSTHROUGH_FLAGS: ReadonlySet<string> = new Set(["--json", "--yes", "--no-input"]);
+
 async function main(): Promise<void> {
   const { flags, rest } = parseGlobalFlags(process.argv.slice(2));
   const mode = resolveMode(process.argv.slice(2), process.env, process);
@@ -270,9 +275,10 @@ async function main(): Promise<void> {
   }
 
   const headIndex = rest.indexOf(head);
-  const acceptsJson = spec.flags.some((flag) => flag.name === "--json");
+  const declaredFlags = new Set(spec.flags.map((flag) => flag.name));
   const commandArgs = rest.filter(
-    (token, index) => index !== headIndex && (token !== "--json" || acceptsJson),
+    (token, index) =>
+      index !== headIndex && (!GLOBAL_PASSTHROUGH_FLAGS.has(token) || declaredFlags.has(token)),
   );
 
   if (flags.help) {

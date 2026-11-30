@@ -72,6 +72,7 @@ interface PendingUpdate {
 interface AutoState {
   auto?: "on" | "off";
   lastCheckAt?: string;
+  checkStartedAt?: string;
 }
 
 interface UpdateLayout {
@@ -96,6 +97,7 @@ const RELEASE_REPOSITORY = "andryorelabs/emet";
 const DEFAULT_RELEASE_BASE_URL = `https://github.com/${RELEASE_REPOSITORY}/releases`;
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const AUTO_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CHECK_LEASE_MS = 5 * 60 * 1000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const CHILD_FLAG = "--child";
 const CHILD_PLAN_PATTERN = /^(?:pending|check)(?:,(?:pending|check))*$/;
@@ -133,6 +135,7 @@ function readAutoState(stateDirectory: string): AutoState {
   const state: AutoState = {};
   if (parsed.auto === "on" || parsed.auto === "off") state.auto = parsed.auto;
   if (typeof parsed.lastCheckAt === "string") state.lastCheckAt = parsed.lastCheckAt;
+  if (typeof parsed.checkStartedAt === "string") state.checkStartedAt = parsed.checkStartedAt;
   return state;
 }
 
@@ -391,12 +394,21 @@ async function updateOnce(
   }
   if (!plan.check) return exitCodes.success;
   const staged = await stageRelease(version, current, run.layout, run.seams);
-  if (run.auto) recordCheck(run);
   if (staged === undefined) {
+    if (run.auto) recordCheck(run);
     say(run, `emet ${current.version} is current; nothing to update`);
     return exitCodes.success;
   }
-  return applyStaged(run, staged, current);
+  const code = await applyStaged(run, staged, current);
+  if (run.auto && code === exitCodes.success) recordCheck(run);
+  return code;
+}
+
+/** Ends the lease a detached child holds, so the next session start is not held off by it. */
+function releaseCheckLease(run: UpdateRun): void {
+  const state = readAutoState(run.seams.stateDirectory);
+  delete state.checkStartedAt;
+  writeAutoState(run.seams.stateDirectory, state);
 }
 
 async function guardedUpdate(
@@ -422,6 +434,8 @@ async function guardedUpdate(
     journalUpdate(run, { outcome: "failed", reason, requested: version ?? "latest" });
     if (!run.auto) run.deps.error(`emet self update: ${reason}; the current version is unchanged`);
     return exitCodes.findings;
+  } finally {
+    if (run.auto) releaseCheckLease(run);
   }
 }
 
@@ -434,6 +448,10 @@ function planAuto(run: UpdateRun): AutoChildPlan | undefined {
   const check = Number.isNaN(last) || now.getTime() - last >= AUTO_INTERVAL_MS;
   const applyPending = existsSync(run.layout.pendingPath);
   if (!check && !applyPending) return undefined;
+  const started =
+    state.checkStartedAt === undefined ? Number.NaN : Date.parse(state.checkStartedAt);
+  if (!Number.isNaN(started) && now.getTime() - started < CHECK_LEASE_MS) return undefined;
+  writeAutoState(seams.stateDirectory, { ...state, checkStartedAt: now.toISOString() });
   return { applyPending, check };
 }
 

@@ -191,6 +191,15 @@ function journal(): Record<string, unknown>[] {
     );
 }
 
+function lastCheckAt(): unknown {
+  const file = path.join(stateDirectory, "self-update.json");
+  if (!existsSync(file)) return undefined;
+  const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+  return typeof parsed === "object" && parsed !== null && "lastCheckAt" in parsed
+    ? parsed.lastCheckAt
+    : undefined;
+}
+
 function journalData(): unknown[] {
   return journal().map((event) => event.data);
 }
@@ -457,7 +466,9 @@ describe("emet self update --auto", () => {
     const statePath = path.join(stateDirectory, "self-update.json");
     expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
     expect(record.detached).toEqual([{ applyPending: false, check: true }]);
-    expect(existsSync(statePath)).toBe(false);
+    expect(JSON.parse(readFileSync(statePath, "utf8"))).toEqual({
+      checkStartedAt: clock.toISOString(),
+    });
     publish("latest", "1.0.0");
     const child = childArgs({ applyPending: false, check: true });
     expect(await runSelfUpdateWith(child, deps(), seams(record))).toBe(0);
@@ -479,9 +490,29 @@ describe("emet self update --auto", () => {
     expect(
       await runSelfUpdateWith(child, deps(), seams(record, { fetchBytes: offlineFetch })),
     ).toBe(0);
-    expect(existsSync(path.join(stateDirectory, "self-update.json"))).toBe(false);
+    expect(lastCheckAt()).toBeUndefined();
     expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
     expect(record.detached).toEqual([{ applyPending: false, check: true }]);
+  });
+
+  test("a second --auto while a child holds the lease detaches nothing until the lease ends", async () => {
+    installCurrent("1.0.0");
+    const record = newRecorder();
+    expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
+    expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
+    expect(record.detached).toHaveLength(1);
+    clock = new Date(clock.getTime() + 5 * 60 * 1000);
+    expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
+    expect(record.detached).toHaveLength(2);
+  });
+
+  test("a child whose apply fails leaves lastCheckAt unchanged", async () => {
+    installCurrent("1.0.0");
+    publish("latest", "2.0.0");
+    const child = childArgs({ applyPending: false, check: true });
+    const failing = seams(newRecorder(), { runHostAdapters: failingHostRun });
+    expect(await runSelfUpdateWith(child, deps(), failing)).toBe(1);
+    expect(lastCheckAt()).toBeUndefined();
   });
 
   test("a second --auto within a day makes no network call", async () => {
@@ -622,6 +653,7 @@ describe("emet self update --auto", () => {
     const child = childArgs({ applyPending: false, check: true });
     expect(await runSelfUpdateWith(child, deps(), seams(newRecorder()))).toBe(1);
     expect(errors).toEqual([]);
+    expect(lastCheckAt()).toBeUndefined();
     expect(journalData()).toEqual([
       { outcome: "failed", reason: `checksum mismatch for ${ASSET}`, requested: "latest" },
     ]);

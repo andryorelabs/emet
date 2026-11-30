@@ -60,7 +60,11 @@ describe("CONFIG_CATALOG", () => {
       if (spec.type === "string-list") expect(Array.isArray(spec.default), spec.path).toBe(true);
       else if (spec.type === "boolean") expect(typeof spec.default, spec.path).toBe("boolean");
       else if (spec.type === "number") expect(typeof spec.default, spec.path).toBe("number");
-      else expect(typeof spec.default, spec.path).toBe("string");
+      else if (spec.type === "number-or-keyword") {
+        expect(spec.default, spec.path).toBe("auto");
+        expect(spec.values, spec.path).toContain("auto");
+        expect(Number.isInteger(Number(spec.example)), spec.path).toBe(true);
+      } else expect(typeof spec.default, spec.path).toBe("string");
     }
   });
 
