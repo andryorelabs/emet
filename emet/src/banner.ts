@@ -1,4 +1,5 @@
 import { isColorEnabled } from "./color";
+import type { Mode } from "./mode";
 
 /**
  * Terminal banner art. The constants are byte-identical to
@@ -33,4 +34,17 @@ export const BANNER_TEXT = BANNER_TEXT_LINES.join("\n") + "\n";
 export function renderBanner(stream: { isTTY?: boolean }, env: NodeJS.ProcessEnv): string {
   const colored = isColorEnabled({ env, isTTY: stream.isTTY === true, noColorFlag: false });
   return colored ? BANNER_ANSI : BANNER_TEXT;
+}
+
+/**
+ * The banner to print for a mode, or null. It prints only on an interactive terminal and
+ * never with `--json`; the caller writes it to stderr, so `stderr` decides its color.
+ */
+export function bannerFor(
+  mode: Mode,
+  stderr: { isTTY?: boolean },
+  env: NodeJS.ProcessEnv,
+): string | null {
+  if (!mode.interactive || mode.format === "json") return null;
+  return renderBanner(stderr, env);
 }

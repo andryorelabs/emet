@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { isColorEnabled } from "./color";
+import { isColorEnabled, paint, symbols } from "./color";
 
 const base = { env: {}, isTTY: true, noColorFlag: false };
 
@@ -35,5 +35,22 @@ describe("isColorEnabled", () => {
 
   it("is off for TERM=dumb", () => {
     expect(isColorEnabled({ ...base, env: { TERM: "dumb" } })).toBe(false);
+  });
+});
+
+describe("symbols", () => {
+  it("is the one set of status symbols", () => {
+    expect(Object.values(symbols)).toEqual(["✓", "✗", "!", "↑", "◇", "◆"]);
+  });
+});
+
+describe("paint", () => {
+  it("wraps text in the ANSI color when enabled", () => {
+    expect(paint("x", "red", true)).toBe("\u001b[31mx\u001b[0m");
+  });
+
+  it("returns the text untouched when disabled or empty", () => {
+    expect(paint("x", "red", false)).toBe("x");
+    expect(paint("", "red", true)).toBe("");
   });
 });

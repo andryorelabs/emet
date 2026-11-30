@@ -104,7 +104,7 @@ describe("emet CLI", () => {
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe(
-      'emet: unknown command "doctr". Did you mean emet doctor? Run `emet help`.\n',
+      '✗ unknown command "doctr"\nTry: Did you mean emet doctor? Run `emet help`.\n',
     );
   });
 
@@ -233,4 +233,60 @@ describe("global --yes and --no-input", () => {
       }
     },
   );
+});
+
+describe("value flags without a value", () => {
+  test("a value flag with no value is a usage error with exit 2", () => {
+    const result = runCli(["init", "--tracker"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("✗ --tracker needs a value");
+    expect(result.stderr).toContain("Try:");
+  });
+
+  test("a value flag followed by another flag is a usage error under --json", () => {
+    const result = runCli(["init", "--tracker", "--json"]);
+    expect(result.exitCode).toBe(2);
+    expect(parseEnvelope(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "invalid-flag-value", reason: "missing-flag-value" },
+    });
+  });
+  test("init --tracker nope exits 2 with the allowed values and no stack frame", () => {
+    const result = runCli(["init", "--tracker", "nope"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("linear|github|local");
+    expect(result.stderr).not.toMatch(/^\s+at .+\(.+:\d+:\d+\)/m);
+    expect(result.stderr).not.toMatch(/^\s+at \S+:\d+:\d+$/m);
+  });
+
+  test("init --tracker nope --json carries the real message and a semantic reason", () => {
+    const result = runCli(["init", "--tracker", "nope", "--json"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = parseEnvelope(result.stdout);
+    expect(JSON.stringify(envelope)).toContain("must be one of");
+    expect(JSON.stringify(envelope)).not.toMatch(/"reason":\s*"exit-/);
+  });
+
+  test("a failing interactive command prints no banner before the error", () => {
+    const stripped = new Set([
+      "CLAUDECODE",
+      "CODEX_SANDBOX",
+      "CODEX_THREAD_ID",
+      "CODEX_CI",
+      "AI_AGENT",
+      "CI",
+    ]);
+    const env: Record<string, string> = { NO_COLOR: "1" };
+    for (const [name, value] of Object.entries(process.env)) {
+      if (value !== undefined && !stripped.has(name)) env[name] = value;
+    }
+    const result = Bun.spawnSync(
+      ["script", "-qec", `bun ${entry} init --tracker nope`, "/dev/null"],
+      { env: env, stdin: new Blob(["x"]) },
+    );
+    const output = result.stdout.toString();
+    const failIndex = output.indexOf("\u2717");
+    expect(failIndex).toBeGreaterThanOrEqual(0);
+    expect(output.slice(0, failIndex)).not.toContain("workflow for Claude Code");
+  });
 });

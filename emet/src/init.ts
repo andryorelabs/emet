@@ -23,6 +23,7 @@ import {
   formatDependencyCheck,
 } from "./dependencies";
 import { snapshotEnv, type Env } from "./env";
+import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import {
   AFTER_SPEC_CHOICES,
@@ -920,7 +921,11 @@ export interface InitOptions {
 }
 
 /** A bad `emet init` argument: reported as one line and exit code 2. */
-export class InitUsageError extends Error {}
+export class InitUsageError extends EmetError {
+  constructor(message: string) {
+    super("usage", message, "Run `emet init --help` for the accepted flags.", exitCodes.usage);
+  }
+}
 
 function flagValues(argv: readonly string[], flag: string): string[] {
   const values: string[] = [];
@@ -1494,13 +1499,7 @@ export async function run(argv: string[], host: InitHost = process): Promise<voi
     const options = parseInitArguments(argv);
     await main(options, argv, host);
   } catch (error: unknown) {
-    if (error instanceof InitUsageError) {
-      console.error(error.message);
-      process.exitCode = exitCodes.usage;
-      return;
-    }
-    console.error(error);
-    process.exitCode = process.exitCode ?? 1;
+    process.exitCode = reportCaught(error, Number(process.exitCode ?? 1));
   }
 }
 

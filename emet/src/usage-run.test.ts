@@ -193,11 +193,11 @@ describe("run --file", () => {
     expect(output()).toContain("turns:               1");
   });
 
-  test("a malformed emet.config.json is reported as an error with exit code 1", async () => {
+  test("a malformed emet.config.json is reported as an error with exit code 2", async () => {
     Bun.spawnSync(["git", "init", "-q", sandbox]);
     writeFileSync(path.join(sandbox, "emet.config.json"), "{ not json");
     await run(["--file", path.join(sandbox, "t.jsonl")]);
-    expect(process.exitCode).toBe(1);
+    expect(process.exitCode).toBe(2);
     expect(errors.length).toBeGreaterThan(0);
   });
 

@@ -13,10 +13,11 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { loadForgeConfigWithDefaults, type ForgeConfig } from "./config";
+import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { appendEvent } from "./journal";
 import { RUN_DIR } from "./names";
-import { errorMessage, isObject } from "./narrow";
+import { isObject } from "./narrow";
 import { trunkReference } from "./worktrees";
 
 /** One integrated wave recorded in `branch.json`. */
@@ -52,9 +53,22 @@ const USAGE = `usage: emet spec-branch <ensure|integrate|status|sync|land|abando
   land       --spec <id> [--partial]                      land spec/<id> on trunk
   abandon    --spec <id> --force                          tag and delete spec/<id>`;
 
-class SpecBranchUsageError extends Error {}
+class SpecBranchUsageError extends EmetError {
+  constructor(message: string) {
+    super("usage", message, "see `emet spec-branch --help`", exitCodes.usage);
+  }
+}
 
-class SpecBranchRefusedError extends Error {}
+class SpecBranchRefusedError extends EmetError {
+  constructor(message: string) {
+    super(
+      "refused",
+      message,
+      "resolve the refusal and rerun `emet spec-branch`",
+      exitCodes.findings,
+    );
+  }
+}
 
 interface GitResult {
   exitCode: number;
@@ -429,15 +443,6 @@ export async function run(argv: string[]): Promise<number> {
   try {
     return await dispatch(subcommand, rest);
   } catch (error: unknown) {
-    if (error instanceof SpecBranchUsageError) {
-      console.error(error.message);
-      return exitCodes.usage;
-    }
-    if (error instanceof SpecBranchRefusedError) {
-      console.error(`emet spec-branch: ${error.message}`);
-      return exitCodes.findings;
-    }
-    console.error(`emet spec-branch: ${errorMessage(error)}`);
-    return exitCodes.internal;
+    return reportCaught(error, exitCodes.internal);
   }
 }

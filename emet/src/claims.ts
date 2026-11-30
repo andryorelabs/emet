@@ -16,6 +16,7 @@ import {
   requireForgeConfig,
   resolveRepoRoot,
 } from "./config";
+import { reportCaught } from "./errors";
 import {
   didAcquireLock,
   didReclaimStaleLock,
@@ -703,13 +704,7 @@ export async function run(argv: string[]): Promise<void> {
     configureTicketPattern(config.ticket.idPattern);
     await main();
   } catch (error: unknown) {
-    if (error instanceof ForgeConfigError) {
-      console.error(error.message);
-      process.exitCode = 2;
-      return;
-    }
-    console.error(error);
-    process.exitCode = 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }
 

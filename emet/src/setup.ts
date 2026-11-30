@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
+import { isColorEnabled, paint, symbols } from "./color";
 import {
   MATTPOCOCK_SKILLS_PLUGIN_ID,
   parsePluginListOutput,
@@ -10,6 +11,7 @@ import {
 } from "./dependencies";
 import { snapshotEnv } from "./env";
 import { stringifySorted } from "./envelope";
+import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { resolveMode } from "./mode";
 import { BINARY } from "./names";
@@ -616,6 +618,11 @@ async function chooseInteractively(
 ): Promise<Set<string>> {
   const chosen = new Set<string>();
   for (const item of catalog) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: installs and prompts run one at a time
+    if (await item.detect()) {
+      chosen.add(item.id);
+      continue;
+    }
     const hint = item.defaultOn ? "Y/n" : "y/N";
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: installs and prompts run one at a time
     const answer = (await ask(`Install ${item.label}? [${hint}] `)).trim().toLowerCase();
@@ -786,11 +793,50 @@ function printResults(results: readonly SetupResult[], json: boolean): void {
     console.log(stringifySorted({ results }));
     return;
   }
+  const color = isColorEnabled({
+    env: snapshotEnv(),
+    isTTY: process.stdout.isTTY,
+    noColorFlag: process.argv.includes("--no-color"),
+  });
   for (const result of results) {
     const detail = result.detail === undefined ? "" : `: ${result.detail}`;
-    console.log(`${result.status}\t${result.id}${detail}`);
+    console.log(`${statusSymbol(result.status, color)} ${result.status}\t${result.id}${detail}`);
     for (const step of result.planned ?? []) console.log(`  ${step.kind}\t${step.description}`);
   }
+  console.log(`\n${summarizeResults(results)}`);
+  console.log(`Next: ${BINARY} doctor`);
+}
+
+const STATUS_SYMBOLS: Record<SetupStatus, { symbol: string; color: "green" | "red" | "dim" }> = {
+  installed: { symbol: symbols.ok, color: "green" },
+  "already-present": { symbol: symbols.ok, color: "dim" },
+  skipped: { symbol: symbols.info, color: "dim" },
+  failed: { symbol: symbols.fail, color: "red" },
+  planned: { symbol: symbols.active, color: "dim" },
+};
+
+function statusSymbol(status: SetupStatus, color: boolean): string {
+  const { symbol, color: hue } = STATUS_SYMBOLS[status];
+  return paint(symbol, hue, color);
+}
+
+/** One line counting the results by status, in a fixed order, omitting empty counts. */
+export function summarizeResults(results: readonly SetupResult[]): string {
+  const order: readonly SetupStatus[] = [
+    "installed",
+    "already-present",
+    "planned",
+    "skipped",
+    "failed",
+  ];
+  const parts = order
+    .map((status) => ({
+      status,
+      count: results.filter((result) => result.status === status).length,
+    }))
+    .filter(({ count }) => count > 0)
+    .map(({ status, count }) => `${count} ${status.replace("-", " ")}`);
+  return `Summary: ${parts.length > 0 ? parts.join(", ") : "nothing to do"}`;
 }
 
 /** Entry point for `emet setup`; exits 1 when any step failed, 2 on a usage error. */
@@ -809,7 +855,12 @@ export async function run(argv: string[]): Promise<void> {
     const restoreId = flagValue(argv, "--restore");
     if (argv.includes("--restore")) {
       if (restoreId === undefined || restoreId.startsWith("--")) {
-        throw new Error("--restore needs an id: claude-settings or firecrawl-local");
+        throw new EmetError(
+          "usage",
+          "--restore needs an id",
+          "Pass claude-settings or firecrawl-local",
+          exitCodes.usage,
+        );
       }
       const outcome = await restoreSetupItem(restoreId, realSetupEnv, ledgerPath());
       if (outcome === "unknown-id") process.exitCode = exitCodes.usage;
@@ -848,7 +899,6 @@ export async function run(argv: string[]): Promise<void> {
       prompter?.close();
     }
   } catch (error: unknown) {
-    console.error(errorMessage(error));
-    process.exitCode = exitCodes.usage;
+    process.exitCode = reportCaught(error, exitCodes.usage);
   }
 }

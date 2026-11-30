@@ -27,6 +27,7 @@ import path from "node:path";
 import { format } from "node:util";
 
 import { EMET_VERSION } from "../src/assets";
+import { isColorEnabled } from "../src/color";
 import {
   COMMANDS,
   COMMANDS_WITH_BANNER,
@@ -36,7 +37,14 @@ import {
   type CommandSpec,
 } from "../src/commands";
 import { failureEnvelope, stringifySorted, successEnvelope, type Envelope } from "../src/envelope";
-import { exitCodeFor } from "../src/errors";
+import {
+  EmetError,
+  exitCodeFor,
+  renderError,
+  takeReportedError,
+  toEmetError,
+  type NextStep,
+} from "../src/errors";
 import { currentExitCode } from "../src/exit-code";
 import { exitCodes } from "../src/exit-codes";
 import { parseGlobalFlags, unknownFlags, type GlobalFlags } from "../src/flags";
@@ -60,13 +68,13 @@ interface CommandOutcome {
 }
 
 /**
- * Writes the brand banner to stdout. Skipped when the invocation asks for
- * machine-readable output with `--json`.
+ * Writes the brand banner to stderr, only on an interactive terminal and never
+ * with `--json`.
  */
-async function printBanner(json: boolean): Promise<void> {
-  if (json) return;
-  const { renderBanner } = await import("../src/banner");
-  process.stdout.write(renderBanner(process.stdout, process.env));
+async function printBanner(mode: Mode): Promise<void> {
+  const { bannerFor } = await import("../src/banner");
+  const banner = bannerFor(mode, process.stderr, process.env);
+  if (banner !== null) process.stderr.write(banner);
 }
 
 function emitEnvelope(envelope: Envelope): void {
@@ -130,6 +138,11 @@ function reportOutcome(spec: CommandSpec, outcome: CommandOutcome): void {
     emitEnvelope(successEnvelope(data));
     return;
   }
+  const reported = takeReportedError();
+  if (reported !== undefined) {
+    emitEnvelope(failureEnvelope(reported, data));
+    return;
+  }
   emitEnvelope({
     ok: false,
     data,
@@ -137,14 +150,46 @@ function reportOutcome(spec: CommandSpec, outcome: CommandOutcome): void {
       code: outcomeCode(spec.name, outcome.exitCode),
       message: `emet ${spec.name} exited with code ${outcome.exitCode}`,
       fix: "Re-run without --json to read the full output.",
+      reason: `exit-${outcome.exitCode}`,
+      next: [{ command: "emet", argv: [spec.name] }],
     },
   });
 }
 
-function reportUsageError(json: boolean, message: string, fix: string, plain: string): void {
+function reportUsageError(
+  mode: Mode,
+  message: string,
+  fix: string,
+  reason: string,
+  code: "usage" | "invalid-flag-value" = "usage",
+  next: readonly NextStep[] = [{ command: "emet", argv: ["help"] }],
+): void {
+  const error = new EmetError(code, message, fix, exitCodes.usage, { reason, next });
   process.exitCode = exitCodes.usage;
-  if (json) emitEnvelope({ ok: false, data: null, error: { code: "usage", message, fix } });
-  else console.error(plain);
+  if (mode.format === "json") emitEnvelope(failureEnvelope(error));
+  else console.error(renderError(error, mode, { color: stderrColor() }));
+}
+
+function stderrColor(): boolean {
+  return isColorEnabled({
+    env: process.env,
+    isTTY: process.stderr.isTTY,
+    noColorFlag: process.argv.includes("--no-color"),
+  });
+}
+
+/** The first value flag of `spec` that `args` names without a value, or undefined. */
+function valuelessFlag(spec: CommandSpec, args: readonly string[]): string | undefined {
+  const valueFlags = new Set(spec.flags.filter((flag) => flag.value).map((flag) => flag.name));
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index] ?? "";
+    if (token === "--") return undefined;
+    if (!valueFlags.has(token)) continue;
+    const following = args[index + 1];
+    if (following === undefined || following.startsWith("--")) return token;
+    index += 1;
+  }
+  return undefined;
 }
 
 async function listSlotBlockers(): Promise<readonly SlotBlocker[]> {
@@ -176,7 +221,7 @@ async function printUpdateNotice(mode: Mode): Promise<void> {
 
 /** Prints the root help; `all` adds the plumbing commands. */
 async function printRootHelp(flags: GlobalFlags, mode: Mode, all: boolean): Promise<void> {
-  await printBanner(flags.json);
+  await printBanner(mode);
   if (flags.json) emitEnvelope(successEnvelope(rootHelpData(COMMANDS, mode, all)));
   else process.stdout.write(renderRootHelp(COMMANDS, mode, all));
 }
@@ -189,13 +234,7 @@ async function handleTopLevel(
   mode: Mode,
 ): Promise<boolean> {
   if (head === undefined) {
-    await printBanner(flags.json);
-    reportUsageError(
-      flags.json,
-      "no command given",
-      "Run `emet help`.",
-      renderRootHelp(COMMANDS, mode),
-    );
+    reportUsageError(mode, "no command given", "Run `emet help`.", "no-command");
     return true;
   }
   if (head === "--version" || head === "-v") {
@@ -210,17 +249,17 @@ async function handleTopLevel(
   return false;
 }
 
-function reportUnknownCommand(name: string, json: boolean): void {
+function reportUnknownCommand(name: string, mode: Mode): void {
   const suggestions = suggestCommand(name, COMMANDS);
   const hint =
     suggestions.length > 0
       ? `Did you mean ${suggestions.map((suggestion) => `emet ${suggestion}`).join(", ")}? `
       : "";
   reportUsageError(
-    json,
+    mode,
     `unknown command "${name}"`,
     `${hint}Run \`emet help\`.`,
-    `emet: unknown command "${name}". ${hint}Run \`emet help\`.`,
+    "unknown-command",
   );
 }
 
@@ -247,7 +286,7 @@ async function runHelpCommand(
   }
   const spec = findCommand(name);
   if (spec === undefined) {
-    reportUnknownCommand(name, flags.json);
+    reportUnknownCommand(name, mode);
     return;
   }
   await runHelp(spec, ["--help"], flags.json);
@@ -269,7 +308,7 @@ async function main(): Promise<void> {
   if (await handleTopLevel(head, rest, flags, mode)) return;
   const spec = head === undefined ? undefined : findCommand(head);
   if (head === undefined || spec === undefined) {
-    reportUnknownCommand(String(head), flags.json);
+    reportUnknownCommand(String(head), mode);
     return;
   }
 
@@ -289,17 +328,29 @@ async function main(): Promise<void> {
   if (unknown.length > 0) {
     const named = unknown.join(", ");
     const fix = `Run \`emet ${spec.name} --help\` for the accepted flags.`;
+    reportUsageError(mode, `unknown flag ${named}`, fix, "unknown-flag", "usage", [
+      { command: "emet", argv: [spec.name, "--help"] },
+    ]);
+    return;
+  }
+
+  const valueless = valuelessFlag(spec, commandArgs);
+  if (valueless !== undefined) {
     reportUsageError(
-      flags.json,
-      `unknown flag ${named}`,
-      fix,
-      `emet ${spec.name}: unknown flag ${named}\n${fix}`,
+      mode,
+      `${valueless} needs a value`,
+      `Pass a value, for example \`${valueless} <value>\`, or run \`emet ${spec.name} --help\`.`,
+      "missing-flag-value",
+      "invalid-flag-value",
+      [{ command: "emet", argv: [spec.name, "--help"] }],
     );
     return;
   }
 
-  if (COMMANDS_WITH_BANNER.has(spec.name)) await printBanner(flags.json);
   const outcome = await runCommand(spec, commandArgs, flags.json);
+  if (COMMANDS_WITH_BANNER.has(spec.name) && outcome.exitCode === exitCodes.success) {
+    await printBanner(mode);
+  }
   if (flags.json) reportOutcome(spec, outcome);
   else process.exitCode = outcome.exitCode;
   if (spec.name !== "guard") await printUpdateNotice(mode);
@@ -317,10 +368,8 @@ try {
   if (flags.json) {
     emitEnvelope(failureEnvelope(error));
   } else {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`emet: ${message}`);
-    if (flags.verbose && error instanceof Error && error.stack !== undefined) {
-      console.error(error.stack);
-    }
+    const mode = resolveMode(process.argv.slice(2), process.env, process);
+    const wrapped = toEmetError(error, exitCodes.internal);
+    console.error(renderError(wrapped, mode, { verbose: flags.verbose, color: stderrColor() }));
   }
 }

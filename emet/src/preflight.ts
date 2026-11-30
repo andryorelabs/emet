@@ -24,6 +24,7 @@ import {
   type DependencyProbes,
 } from "./dependencies";
 import { checkWorktreeForkBase, createEnvironmentProbes, type EnvironmentProbes } from "./doctor";
+import { reportCaught } from "./errors";
 import { appendEvent } from "./journal";
 import { resolveLandedVerdict, unownedReclaimVerdict, type LandedVerdict } from "./landed";
 import { resolveLandingUnit } from "./landing-unit";
@@ -1716,13 +1717,7 @@ export async function run(argv: string[]): Promise<void> {
       await main(config, repoRoot);
     }
   } catch (error: unknown) {
-    if (error instanceof ForgeConfigError) {
-      console.error(error.message);
-      process.exitCode = 2;
-      return;
-    }
-    console.error(error);
-    process.exitCode = 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }
 

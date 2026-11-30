@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { ForgeConfigError, resolveRepoRoot } from "./config";
+import { reportCaught } from "./errors";
 import { BINARY, CONFIG_FILE, LOCK_TOKEN, resolveConfigPath } from "./names";
 import { errorMessage, isObject } from "./narrow";
 import { resolveAnchorPid, resolveSessionSlug } from "./runs";
@@ -226,13 +227,7 @@ export async function run(argv: string[]): Promise<void> {
 
     console.log(reason);
   } catch (error: unknown) {
-    if (error instanceof ForgeConfigError) {
-      console.error(error.message);
-      process.exitCode = 2;
-      return;
-    }
-    console.error(error);
-    process.exitCode = 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }
 
