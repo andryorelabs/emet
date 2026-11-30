@@ -233,7 +233,7 @@ describe("init in-process", () => {
     });
 
     test("with nothing detected: github placeholder, TODO note and trunk warning", async () => {
-      await run([]);
+      await run(["--yes"]);
       expect(process.exitCode).toBe(originalExitCode);
       const config: unknown = JSON.parse(readRepoFile("emet.config.json"));
       expect(config).toMatchObject({

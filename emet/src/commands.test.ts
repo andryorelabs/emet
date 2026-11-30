@@ -25,6 +25,24 @@ describe("COMMANDS", () => {
     expect(findCommand("nope")).toBeUndefined();
   });
 
+  test("init declares a flag per question plus the consent and dry-run flags", () => {
+    const flags = findCommand("init")?.flags ?? [];
+    for (const name of [
+      "--tracker",
+      "--linear-team",
+      "--linear-project",
+      "--trunk",
+      "--check-cmd",
+      "--after-spec",
+      "--schema-paths",
+    ]) {
+      expect(flags).toContainEqual({ name, value: true });
+    }
+    for (const name of ["--yes", "--no-input", "--dry-run", "--force"]) {
+      expect(flags).toContainEqual({ name, value: false });
+    }
+  });
+
   test("claims and slots declare --release with their own arity", () => {
     expect(findCommand("claims")?.flags).toContainEqual({ name: "--release", value: true });
     expect(findCommand("init")?.flags).toContainEqual({ name: "--after-spec", value: true });
