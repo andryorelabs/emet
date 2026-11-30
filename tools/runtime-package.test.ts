@@ -18,6 +18,10 @@ const repoRoot = join(import.meta.dir, "..");
 
 const allowedRuntimeDevDependencies = new Set(["@types/bun", "@types/node", "typescript"]);
 
+const allowedRuntimeDependencies = ["@clack/core", "@clack/prompts"];
+
+const exactVersion = /^\d+\.\d+\.\d+$/;
+
 /** Whether `value` is a plain object whose values are all strings. */
 function isStringRecord(value: unknown): value is Record<string, string> {
   return (
@@ -45,8 +49,17 @@ function readRuntimeManifest(): {
   };
 }
 
-test("emet/package.json ships no runtime dependencies", () => {
-  expect(Object.keys(readRuntimeManifest().dependencies ?? {})).toEqual([]);
+test("emet/package.json ships only the runtime dependencies ADR-0051 allows", () => {
+  expect(Object.keys(readRuntimeManifest().dependencies ?? {}).toSorted()).toEqual(
+    allowedRuntimeDependencies,
+  );
+});
+
+test("emet/package.json pins every runtime dependency to an exact version", () => {
+  const ranged = Object.entries(readRuntimeManifest().dependencies ?? {}).filter(
+    ([, version]) => !exactVersion.test(version),
+  );
+  expect(ranged).toEqual([]);
 });
 
 test("emet/package.json devDependencies stay on the allowlist the source install can afford", () => {
