@@ -137,6 +137,7 @@ describe("self", () => {
       { name: "--force", value: false },
       { name: "--from", value: true },
       { name: "--auto", value: false },
+      { name: "--child", value: true },
     ]);
   });
 

@@ -22,6 +22,7 @@
  * (the tool never actually ran), `3` internal error.
  */
 
+import os from "node:os";
 import path from "node:path";
 import { format } from "node:util";
 
@@ -39,8 +40,11 @@ import { exitCodeFor } from "../src/errors";
 import { currentExitCode } from "../src/exit-code";
 import { exitCodes } from "../src/exit-codes";
 import { parseGlobalFlags, unknownFlags, type GlobalFlags } from "../src/flags";
+import { resolveMode, type Mode } from "../src/mode";
 import { stateDir } from "../src/names";
-import { updateNotice } from "../src/update-notice";
+import { detectEmetPlugin } from "../src/plugin-detect";
+import { readInstallState } from "../src/self-install";
+import { readStagedUpdate, updateNotice, type SlotBlocker } from "../src/update-notice";
 
 const USAGE = `usage: emet <command> [...args]
 
@@ -190,11 +194,27 @@ function reportUsageError(json: boolean, message: string, fix: string, plain: st
   else console.error(plain);
 }
 
-async function printUpdateNotice(json: boolean): Promise<void> {
+async function listSlotBlockers(): Promise<readonly SlotBlocker[]> {
+  const { listOccupiedSlots } = await import("../src/slots");
+  const entries = await listOccupiedSlots(path.join(stateDir(), "slots"));
+  return entries
+    .filter((entry) => entry.verdict !== "dead")
+    .map((entry) => ({
+      slot: entry.index,
+      ticket: entry.holder.ticket,
+      repo: path.basename(entry.holder.repoRoot),
+    }));
+}
+
+async function printUpdateNotice(mode: Mode): Promise<void> {
+  const plugin = detectEmetPlugin(os.homedir());
+  const standalone = readInstallState(os.homedir())?.mode === "standalone";
   const notice = await updateNotice({
     current: EMET_VERSION,
-    isTTY: process.stderr.isTTY,
-    json,
+    mode,
+    env: process.env,
+    plugin: plugin.claude || plugin.codex || !standalone,
+    staged: mode.interactive ? await readStagedUpdate(os.homedir(), listSlotBlockers) : null,
     now: new Date(),
     cacheFile: path.join(stateDir(), "update-check.json"),
   });
@@ -233,8 +253,12 @@ async function runHelp(spec: CommandSpec, commandArgs: string[], json: boolean):
   else process.stdout.write(help);
 }
 
+/** Global flags the dispatcher forwards to a command only when that command declares them. */
+const GLOBAL_PASSTHROUGH_FLAGS: ReadonlySet<string> = new Set(["--json", "--yes", "--no-input"]);
+
 async function main(): Promise<void> {
   const { flags, rest } = parseGlobalFlags(process.argv.slice(2));
+  const mode = resolveMode(process.argv.slice(2), process.env, process);
   if (flags.noColor) process.env.NO_COLOR = "1";
   const head = rest.find((token) => token !== "--json");
 
@@ -251,9 +275,10 @@ async function main(): Promise<void> {
   }
 
   const headIndex = rest.indexOf(head);
-  const acceptsJson = spec.flags.some((flag) => flag.name === "--json");
+  const declaredFlags = new Set(spec.flags.map((flag) => flag.name));
   const commandArgs = rest.filter(
-    (token, index) => index !== headIndex && (token !== "--json" || acceptsJson),
+    (token, index) =>
+      index !== headIndex && (!GLOBAL_PASSTHROUGH_FLAGS.has(token) || declaredFlags.has(token)),
   );
 
   if (flags.help) {
@@ -278,7 +303,7 @@ async function main(): Promise<void> {
   const outcome = await runCommand(spec, commandArgs, flags.json);
   if (flags.json) reportOutcome(spec, outcome);
   else process.exitCode = outcome.exitCode;
-  if (spec.name !== "guard") await printUpdateNotice(flags.json);
+  if (spec.name !== "guard") await printUpdateNotice(mode);
 }
 
 process.once("SIGINT", () => {

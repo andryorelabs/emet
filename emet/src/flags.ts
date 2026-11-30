@@ -5,6 +5,8 @@ const GLOBAL_FLAGS: ReadonlySet<string> = new Set([
   "--json",
   "--no-color",
   "--verbose",
+  "--yes",
+  "--no-input",
   "--help",
   "-h",
 ]);
@@ -14,6 +16,8 @@ export interface GlobalFlags {
   readonly json: boolean;
   readonly noColor: boolean;
   readonly verbose: boolean;
+  readonly yes: boolean;
+  readonly noInput: boolean;
   readonly help: boolean;
 }
 
@@ -35,6 +39,8 @@ export function parseGlobalFlags(argv: readonly string[]): {
       json: argv.includes("--json"),
       noColor: argv.includes("--no-color"),
       verbose: argv.includes("--verbose"),
+      yes: argv.includes("--yes"),
+      noInput: argv.includes("--no-input"),
       help: argv.includes("--help") || argv.includes("-h"),
     },
     rest: argv.filter((token) => token !== "--no-color" && token !== "--verbose"),

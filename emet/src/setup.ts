@@ -8,8 +8,10 @@ import {
   parsePluginListOutput,
   resolveBinaryOnPath,
 } from "./dependencies";
+import { snapshotEnv } from "./env";
 import { stringifySorted } from "./envelope";
 import { exitCodes } from "./exit-codes";
+import { resolveMode } from "./mode";
 import { BINARY } from "./names";
 import { errorMessage, isObject } from "./narrow";
 import {
@@ -815,8 +817,9 @@ export async function run(argv: string[]): Promise<void> {
       return;
     }
     const withList = parseWithList(argv);
-    const yes = argv.includes("--yes");
-    const tty = process.stdin.isTTY && !json;
+    const mode = resolveMode(argv, snapshotEnv(), process);
+    const yes = mode.consent === "assume-yes";
+    const tty = mode.interactive;
     if (argv.includes("--list") || (!tty && !yes && withList.length === 0)) {
       printCatalog(await describeCatalog(createCatalog(realSetupEnv)), json);
       return;

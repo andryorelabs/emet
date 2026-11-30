@@ -51,6 +51,10 @@ export const ENV_VARS = [
     summary: "Set to `codex` when running under the Codex Agent host; anything else means Claude.",
   },
   {
+    name: "EMET_NO_UPDATE_NOTIFIER",
+    summary: "Set to `1` to silence the once-a-day notice that a newer emet release exists.",
+  },
+  {
     name: "EMET_AUTO_UPDATE",
     summary: "Set to `0` to turn `emet self update --auto` off for a standalone install.",
   },

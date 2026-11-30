@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { embeddedTree } from "./assets";
+import type { Mode } from "./mode";
 import { isObject } from "./narrow";
 import { selfInstall } from "./self-install";
 import {
@@ -957,6 +958,15 @@ describe("emet uninstall", () => {
   });
 });
 
+const TEXT_MODE: Mode = {
+  interactive: false,
+  format: "text",
+  color: false,
+  consent: "refuse",
+  agent: null,
+};
+const JSON_MODE: Mode = { ...TEXT_MODE, format: "json" };
+
 describe("realUninstallEnv", () => {
   const originalLog = console.log;
   const originalError = console.error;
@@ -978,7 +988,7 @@ describe("realUninstallEnv", () => {
   });
 
   test("wires the host: run, commandExists, now, log and a silent ask", async () => {
-    const { env, close } = await realUninstallEnv(false);
+    const { env, close } = await realUninstallEnv(TEXT_MODE);
     try {
       expect(await env.run(["true"])).toBe(0);
       expect(await env.commandExists("sh")).toBe(true);
@@ -989,7 +999,7 @@ describe("realUninstallEnv", () => {
     } finally {
       close();
     }
-    const json = await realUninstallEnv(true);
+    const json = await realUninstallEnv(JSON_MODE);
     json.env.log("to stderr");
     json.close();
     expect(json.env.tty).toBe(false);

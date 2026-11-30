@@ -17,10 +17,11 @@ import os from "node:os";
 import path from "node:path";
 
 import { embeddedTree, type TreeSource } from "./assets";
-import { readEnv } from "./env";
+import { readEnv, snapshotEnv } from "./env";
 import { stringifySorted } from "./envelope";
 import { exitCodes } from "./exit-codes";
 import { type JsonObject, removeEmetHooks } from "./hooks-merge";
+import { resolveMode, type Mode } from "./mode";
 import { stateDir } from "./names";
 import { errnoCode, errorMessage, isObject } from "./narrow";
 import { readInstallState } from "./self-install";
@@ -614,12 +615,11 @@ function optionalCodexHome(codexHome: string | undefined): Pick<UninstallEnv, "c
 
 /** The real host env for `emet uninstall`. */
 export async function realUninstallEnv(
-  json: boolean,
+  mode: Mode,
 ): Promise<{ env: UninstallEnv; close: () => void }> {
   const { createPrompter } = await import("./setup");
-  /** Node types `isTTY` as boolean, but it is undefined when stdin is not a terminal. */
-  const stdinIsTty: unknown = process.stdin.isTTY;
-  const tty = !json && stdinIsTty === true;
+  const json = mode.format === "json";
+  const tty = mode.interactive;
   const prompter = tty ? createPrompter(process.stdin, process.stdout) : undefined;
   return {
     env: {
@@ -671,7 +671,7 @@ export const CONSOLE_OUTPUT = {
 /** Entry point for `emet uninstall`; exits 1 when any step failed or the plan could not be read. */
 export async function run(argv: string[]): Promise<void> {
   const options = parseUninstallOptions(argv);
-  const { env, close } = await realUninstallEnv(options.json);
+  const { env, close } = await realUninstallEnv(resolveMode(argv, snapshotEnv(), process));
   try {
     process.exitCode = await runCommand(options, env, CONSOLE_OUTPUT);
   } finally {
