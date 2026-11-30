@@ -2,7 +2,7 @@
 title: CLI 레퍼런스
 description: 모든 emet 하위 명령, 게이트와 기록 표, 종료 코드, 환경 변수를 설명합니다.
 seoTitle: emet CLI 레퍼런스
-sourceHash: 5f612062f6f49bcc
+sourceHash: 4be7d1bb9fd9aad5
 ---
 
 모든 `emet` 하위 명령, 게이트와 기록, 종료 코드, 환경 변수입니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따릅니다. [README](../../README.md)로 돌아가기. 모든 명령은 `--help`로 사용법을 출력합니다.
@@ -12,6 +12,13 @@ sourceHash: 5f612062f6f49bcc
 Claude Code 안에서는 슬래시 명령 세 가지가 CLI를 감쌉니다. `/emet:run`(파이프라인), `/emet:init`(`emet init`), `/emet:doctor`(`emet doctor .`)입니다. Codex에서는 `$emet:run`, `$emet:init`, `$emet:doctor` 스킬입니다. 일반 터미널에서 `emet`을 쓰려면 `emet self install`이 필요합니다. 그렇지 않으면 세션 안에서 `! emet <subcommand>`를 실행하세요.
 
 `emet <command> [...args]`. `emet --version`은 버전을 출력합니다.
+
+`emet --help`는 사람이 쓰는 명령을 Set up, Work, Maintain으로 묶어 몇 가지 예시와 함께 나열하며, 내부용 명령은 숨깁니다. `emet help --all`은 모든 명령을 나열합니다. `emet help <command>`는 `emet <command> --help`와 같으며, 모든 플래그와 허용되는 값, 위치 인자를 예시와 함께 설명합니다. `--help --json`은 같은 데이터를 반환합니다. 명령을 잘못 입력하면 가까운 후보를 최대 세 개까지 보여 주는 한 줄을 출력하고 `2`로 종료합니다.
+
+```text
+✗ unknown command "doctr"
+Try: Did you mean emet doctor? Run `emet help`.
+```
 
 아무 git 리포지토리에서나:
 
@@ -42,9 +49,37 @@ emet preflight  # confirms the repo is dispatch-ready
 
 패키지 매니저, 트렁크 브랜치, 트래커 종류, after-spec 모드([`handoff.afterSpec`](configuration.md#handoff) 참고)를 자동으로 감지합니다. Prisma 스키마(`prisma/schema.prisma` 또는 `prisma/schema/` 폴더)나 Drizzle 마이그레이션 폴더(`drizzle.config.*` 옆의 `drizzle/`)를 찾으면 [`schema.ownedPaths`](configuration.md#schema)를 설정하고, `emet.config.json`과 `docs/agents/*.md` 파일을 작성합니다.
 
+대화형 터미널에서는 트래커, Linear 팀 키와 프로젝트(Linear만), 트렁크 브랜치, 체크 명령, after-spec 모드, 그리고 리포지토리에 공유 스키마나 마이그레이션 파일이 있는지를 묻습니다. 각 질문은 그것이 무엇이고 무엇을 바꾸는지 보여 주며, 기본값은 감지된 값입니다. 쓰기 전에 요약을 출력하고 확인을 요청한 다음, 같은 결과를 내는 명령과 함께 `Run this again without prompts:`를 출력합니다. 산문 섹션(워크트리 부트스트랩, 공유 리소스, 모노레포 구성)은 직접 채워야 하는 `TODO(emet):` 마커로 남습니다. 언제 묻는지는 [모드](#모드)를 참고하세요.
+
+모든 질문에는 플래그가 있습니다.
+
 - `--tracker linear|github|local`: `--tracker local`은 로컬 트래커를 설정합니다.
+- `--linear-team <key>`와 `--linear-project <name>`: Linear만.
+- `--trunk <branch>`
+- `--check-cmd <command>`: 셀프 체크 명령이며 [`commands.selfCheck`](configuration.md#commands)에 저장됩니다.
 - `--after-spec release|promote|none`
-- `--force`
+- `--schema-paths <paths>`: 쉼표로 구분하며 [`schema.ownedPaths`](configuration.md#schema)에 저장됩니다.
+- `--yes`: 감지된 값을 수락합니다.
+- `--dry-run`: 파일과 diff를 출력하고 아무것도 쓰지 않습니다.
+- `--no-input`: 절대 묻지 않습니다. 필수 값이 빠져 있으면 플래그 이름을 밝히고 종료 코드 `2`로 실패합니다.
+- `--force`: 생성된 파일을 덮어쓰되 `emet.config.json`과 문서에 이미 있는 답은 유지하며, 이미 채운 TODO는 다시 추가되지 않습니다.
+
+`emet preflight`는 남아 있는 `TODO(emet):` 마커에 대해 `emet config`와 `emet init`을 안내합니다.
+
+### `emet config`
+
+JSON을 직접 편집하지 않고 `emet.config.json`을 편집합니다. 대화형 터미널에서 `emet config`는 섹션 메뉴를 엽니다. Tracker, Branches, Landing, Self-check, Schema, Concurrency, Review & save, Quit입니다. 각 항목은 현재 값과 한 줄 설명을 보여 주고, 선택하면 해당 섹션의 질문이 값이 미리 채워진 채로 각각의 설명과 함께 나옵니다. "Review & save"는 `emet.config.json`의 diff를 상자 안에 출력하고 확인을 요청합니다. 그 전에는 아무것도 쓰이지 않으며, 바뀌는 것은 `emet.config.json`뿐입니다.
+
+하위 명령은 터미널 없이도 동작합니다.
+
+- `emet config get <key>`: 현재 값을 출력합니다.
+- `emet config set <key>=<value> ...`: 모든 값을 [설정 카탈로그](../../GLOSSARY.md)와 설정 로더에 비추어 검증한 뒤 파일을 씁니다. `tracker.kind=nope` 같은 잘못된 값은 `2`로 종료하고, 허용되는 값을 stderr에 나열하며, 아무것도 쓰지 않습니다.
+- `emet config explain [<key>|<section>]`: 인자가 없으면 모든 섹션과 그 키를 나열하고, 키를 주면 그 키가 무엇인지, 허용되는 값, 기본값, 예시, 무엇을 바꾸는지를 출력합니다.
+- `--dry-run`: diff를 출력하고 아무것도 쓰지 않습니다.
+- `--json`: envelope 하나를 stdout에 출력합니다.
+- `--yes`, `--no-input`: [모드](#모드)를 참고하세요.
+
+편집기가 다루는 키는 [설정 레퍼런스](configuration.md#편집기가-다루는-키)에 나열되어 있습니다.
 
 ### `emet doctor`
 
@@ -130,9 +165,11 @@ emet 훅을 `~/.claude/settings.json`에 병합하며(백업을 만들고 다른
 
 ### `emet self update`
 
-`emet self update [latest|X.Y.Z]`는 릴리스를 내려받아 `SHA256SUMS`(`gh`가 있으면 증명서도)로 검증하고 스테이징합니다. 심볼릭 링크와 설치된 파일의 교체는 잡힌 워커 슬롯이 없을 때만 일어나며, 그렇지 않으면 다음 세션 시작까지 보류됩니다. 실패해도 현재 버전은 그대로이며 실패는 저널에 기록됩니다. 이전 버전은 롤백용으로 보관되고 더 오래된 버전은 정리됩니다. 플러그인 설치에는 아무 일도 하지 않습니다.
+`emet self update [latest|X.Y.Z]`는 릴리스를 내려받아 `SHA256SUMS`(`gh`가 있으면 증명서도)로 검증하고 스테이징합니다. 심볼릭 링크와 설치된 파일의 교체는 잡힌 워커 슬롯이 없을 때만 일어납니다. 슬롯이 막고 있으면 명령이 `Not applied yet: slot <n> is held by <ticket> (<repo>)`를 출력하고, 슬롯이 풀린 뒤 다음 세션 시작 때 업데이트가 적용됩니다.
 
-- `--auto [off|on]`: `SessionStart` 훅이 실행하는 형태입니다. 하루에 최대 한 번, 분리된 상태로 실행되며 오프라인이면 조용히 넘어갑니다. `off` 또는 `on`으로 전환합니다. `EMET_AUTO_UPDATE=0`으로도 끌 수 있습니다.
+이미 스테이징된 버전이 있을 때 명령을 다시 실행하면 다시 내려받지 않고 그 버전을 적용하며, `emet doctor`는 보류 중인 업데이트에 대해 이 명령을 안내합니다. 실패해도 현재 버전은 그대로이며 실패는 저널에 기록됩니다. 이전 버전은 롤백용으로 보관되고 더 오래된 버전은 정리됩니다. 플러그인 설치에는 아무 일도 하지 않습니다.
+
+- `--auto [off|on]`: `SessionStart` 훅이 분리된 백그라운드 자식 프로세스로 실행하는 형태입니다. 하루에 최대 한 번 확인하고 릴리스를 스테이징하거나, 잡힌 슬롯이 없으면 적용합니다. 모든 결과는 `origin: "auto"`가 붙은 `self.update` 이벤트로 저널에 기록되며, 결과는 `offline`, `failed`, `staged`, `updated` 중 하나입니다. 확인 시각은 확인이 끝난 뒤에만 기록되므로, 오프라인이거나 실패한 확인은 다음 세션 시작 때 다시 시도됩니다. `off` 또는 `on`으로 전환합니다. `EMET_AUTO_UPDATE=0`으로도 끌 수 있습니다.
 
 ### `emet uninstall`
 
@@ -530,16 +567,43 @@ Claude Code의 `PreToolUse` 훅으로, 표준 입력에서 훅 JSON을 읽습니
 
 모든 명령이 이 플래그를 받습니다. 각 명령 고유의 플래그는 `emet <command> --help`로 확인할 수 있습니다.
 
-| 플래그       | 효과                                                                                                           |
-| ------------ | -------------------------------------------------------------------------------------------------------------- |
-| `--json`     | `--help`와 `--version`을 포함해 envelope `{ok, data, error: {code, message, fix}}` 하나를 stdout에 출력합니다. |
-| `--no-color` | ANSI 색상을 끕니다. 색상은 `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, 출력이 TTY인지 여부도 따릅니다.             |
-| `--verbose`  | 예기치 않은 오류의 스택을 출력합니다. 지정하지 않으면 최상위 catch가 한 줄짜리 오류를 출력합니다.              |
-| `--help`     | 명령의 사용법을 출력합니다.                                                                                    |
+| 플래그       | 효과                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--json`     | `--help`와 `--version`을 포함해 envelope `{ok, data, error: {code, reason, message, fix, next}}` 하나를 stdout에 출력합니다. 절대 묻지 않습니다. |
+| `--yes`      | 감지된 값과 기본값을 묻지 않고 모두 수락합니다. 절대 묻지 않습니다.                                                                              |
+| `--no-input` | 절대 묻지 않습니다. 필수 값이 빠져 있으면 플래그 이름을 밝히고 종료 코드 `2`로 실패합니다. `--yes`보다 우선합니다.                               |
+| `--no-color` | ANSI 색상을 끕니다. 색상은 `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, 각 스트림이 TTY인지 여부도 따릅니다.                                          |
+| `--verbose`  | 예기치 않은 오류의 스택을 출력합니다. 지정하지 않으면 오류에 스택 트레이스가 없습니다.                                                           |
+| `--help`     | 명령의 사용법을 출력합니다.                                                                                                                      |
 
-`emet --version`은 버전을 출력하고, `emet --version --json`은 `{"ok": true, "data": {"version": ...}, "error": null}`을 출력합니다. `--json`에서 실패한 명령은 평소의 종료 코드로 종료하며 `ok: false`와 함께 `findings`, `usage`, `internal`, `slice-timeout`, `expired`, `bad-range`, `exit-<n>` 중 하나의 오류 `code`를 출력합니다. 명령이 stdout에 출력한 내용은 envelope의 `data`가 됩니다.
+`emet --version`은 버전을 출력하고, `emet --version --json`은 `{"ok": true, "data": {"version": ...}, "error": null}`을 출력합니다. `--json`에서 실패한 명령은 평소의 종료 코드로 종료하며 `ok: false`를 출력합니다. 그 오류에는 안정적인 `reason`, 실제 `message`, 그리고 무엇을 실행해야 하는지 알려 주는 `{command, argv}` 항목의 목록 `next`가 들어 있습니다. 명령이 stdout에 출력한 내용은 envelope의 `data`가 됩니다.
 
-TTY에서는 더 새로운 릴리스가 알려져 있으면 `emet`이 stderr에 한 줄짜리 알림을 출력합니다. 하루에 최대 한 번만 확인하고, 결과를 캐시하며, 네트워크를 기다리지 않고, `--json`이거나 TTY가 아니면 아무것도 출력하지 않습니다.
+### 모드
+
+모드라는 하나의 결정이 모든 명령에 묻어도 되는지, 어떤 형식으로 출력할지, 색상을 쓸지, 동의를 어떻게 다룰지를 알려 줍니다. 어떤 명령도 스스로 터미널을 확인하지 않습니다. 처음 해당하는 규칙이 적용됩니다.
+
+1. 명령줄의 `--yes`, `--no-input`, `--json`: 비대화형.
+2. `CI`가 설정됨: 비대화형.
+3. `CLAUDECODE`, `CODEX_SANDBOX`, `CODEX_THREAD_ID`, `CODEX_CI`, `AI_AGENT` 중 하나로 에이전트가 감지됨: 비대화형.
+4. stdin 또는 stderr가 TTY가 아님: 비대화형.
+5. 그 밖의 경우: 대화형.
+
+비대화형 모드에서는 프롬프트가 절대 실행되지 않으며 모든 질문에 플래그가 있으므로, 스크립트나 에이전트가 답할 수 있습니다. `ACCESSIBLE=1`은 다시 그려지는 프롬프트를 번호가 붙은 줄 프롬프트로 바꿉니다. stdin이 닫혀 있으면 취소로 간주합니다. Ctrl+C 또는 Escape로 취소하면 아무것도 쓰지 않고 터미널을 복원한 뒤 `130`으로 종료합니다.
+
+### 오류
+
+오류는 스택 트레이스 없이 최대 여덟 줄로 출력됩니다. `✗ <what failed>`, 원인, 그리고 무엇을 실행해야 하는지 알려 주는 `Try:`입니다. 사용법 오류는 `2`로 종료하며, 값을 받는 플래그에 값이 없는 경우(`--tracker`)도 포함합니다. 스택을 보려면 `--verbose`를 지정하세요.
+
+```text
+✗ emet init: --tracker must be one of linear|github|local, got "nope"
+Try: Run `emet init --help` for the accepted flags.
+```
+
+### 배너, 색상, 알림
+
+대화형 터미널에서 배너는 stderr에 출력되며, 오류 앞이나 `--json`에서는 절대 출력되지 않습니다. `emet --help | cat`은 배너도 ANSI 코드도 출력하지 않습니다. 상태 줄은 하나의 기호 세트를 씁니다. `✓ ✗ ! ↑ ◇ ◆`.
+
+더 새로운 릴리스가 알려져 있으면 `emet`은 명령 자체의 출력 뒤에 stderr로 한 줄짜리 알림을 출력합니다. 대화형 터미널을 쓰는 사람에게만 표시되며, 에이전트 아래, `CI`, `--json`에서는 표시되지 않고, 하루에 최대 한 번입니다. `emet self update`를 실행하라고 알려 주고, 스테이징된 업데이트와 이를 막는 슬롯을 알려 주며, 플러그인 설치에서는 표시되지 않습니다. `EMET_NO_UPDATE_NOTIFIER=1`로 끌 수 있습니다. 확인은 결과를 캐시하며 네트워크를 기다리지 않습니다.
 
 ## 환경 변수
 
@@ -554,6 +618,8 @@ TTY에서는 더 새로운 릴리스가 알려져 있으면 `emet`이 stderr에 
 | `EMET_MEM_RESERVE_GIB`        | 비워 두어야 하는 메모리 여유분(GiB)입니다. 사용 가능한 메모리가 이보다 적으면 슬롯 획득이 거부됩니다. 기본값은 8입니다. `auto` 워커 상한 계산에도 쓰입니다.                           |
 | `EMET_MEM_PER_WORKER_GIB`     | `maxLiveWorkers`가 `auto`일 때 워커 하나당 가정하는 메모리(GiB)입니다. 기본값은 2입니다. 워크트리마다 브라우저 기반 E2E 스위트를 돌리는 것처럼 워커별 스택이 무거우면 값을 높이세요.  |
 | `EMET_CPU_OVERSUBSCRIBE`      | `auto` 워커 상한에 쓰는 CPU 배수입니다. 기본값은 1입니다.                                                                                                                             |
+| `EMET_NO_UPDATE_NOTIFIER`     | `EMET_NO_UPDATE_NOTIFIER=1`은 더 새로운 릴리스가 있다는 하루 한 번의 알림을 끕니다.                                                                                                   |
+| `ACCESSIBLE`                  | `ACCESSIBLE=1`은 대화형 프롬프트를 다시 그리지 않는 번호 붙은 줄 프롬프트로 바꿉니다.                                                                                                 |
 | `EMET_AUTO_UPDATE`            | `EMET_AUTO_UPDATE=0`은 `emet self update --auto`를 끕니다. 네트워크 호출 없이 종료 코드 0으로 끝납니다. `emet self update --auto off`와 같습니다.                                     |
 | `EMET_AGENT_HOST`             | `codex`로 설정하면 `emet guard`가 Codex 훅 입력을 읽습니다. Codex 훅이 설정하며, Claude Code에서는 설정하지 않은 채로 두세요.                                                         |
 

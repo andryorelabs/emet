@@ -2,7 +2,7 @@
 title: 첫 실행
 description: emet doctor로 설치를 확인하고 emet을 처음으로 실행합니다.
 seoTitle: emet 첫 실행
-sourceHash: 7daec76e45f50b8c
+sourceHash: 1b9afd26f7915456
 ---
 
 `emet doctor`로 설치를 확인하고 emet을 처음으로 실행합니다. 먼저 emet을 설치하세요. [설치](install.md)를 참고하세요.
@@ -21,6 +21,12 @@ sourceHash: 7daec76e45f50b8c
 emet init          # autodetects package manager, trunk branch, tracker kind
 emet preflight     # confirms the repo is dispatch-ready
 ```
+
+터미널에서는 `emet init`이 몇 가지를 묻습니다. 트래커, Linear 팀과 프로젝트(Linear만), 트렁크 브랜치, 체크 명령, 스펙이 랜딩된 뒤의 동작, 그리고 리포지토리에 공유 스키마나 마이그레이션 파일이 있는지입니다. 각 질문은 그것이 무엇이고 무엇을 바꾸는지 설명하며, 기본값은 emet이 감지한 값이므로 Enter로 수락할 수 있습니다. 무엇이든 쓰기 전에 요약을 출력하고 확인을 요청한 다음, `Run this again without prompts:` 명령을 출력합니다. 모든 질문에는 플래그가 있습니다(`--tracker`, `--linear-team`, `--linear-project`, `--trunk`, `--check-cmd`, `--after-spec`, `--schema-paths`). `--yes`는 감지된 값을 수락하고, `--dry-run`은 파일과 diff를 보여 주되 아무것도 쓰지 않으며, `--no-input`은 묻는 대신 실패합니다. Ctrl+C로 취소하면 아무것도 쓰이지 않습니다.
+
+터미널이 없거나 에이전트 아래 또는 CI에서는 emet이 절대 묻지 않습니다. 플래그와 감지된 값을 사용하며, `--tracker` 같은 필수 값이 빠져 있으면 플래그 이름을 밝히고 `2`로 종료합니다.
+
+나중에 설정을 바꾸려면 `emet config`를 실행하세요. 섹션 메뉴가 열리고, 현재 값마다 한 줄 설명을 보여 주며, 쓰기 전에 `emet.config.json`의 diff를 출력합니다. `emet config explain`은 모든 키를 설명하고, `emet config set <key>=<value>`는 터미널 없이 하나를 변경합니다. [설정 레퍼런스](../reference/configuration.md#편집기가-다루는-키)를 참고하세요.
 
 세션 안에서는 `/emet:init`이 `emet init`과 같은 일을 합니다(Codex에서는 `$emet:init`). `emet init`은 스스로 추론할 수 없는 항목(공유 테스트 데이터베이스 락, 스키마 소유권 등)에 대해 생성된 `docs/agents/*.md` 파일에 `TODO(emet):` 마커를 남깁니다. 이 부분을 채워 주세요. 마커가 하나라도 남아 있으면 `emet preflight`는 디스패치를 거부합니다.
 
