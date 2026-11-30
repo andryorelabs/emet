@@ -240,6 +240,18 @@ _Avoid_: self-upgrade, silent update
 Removing what the **Standalone install** and `emet setup` added, keeping every file the user edited and every shared global package.
 _Avoid_: cleanup, teardown
 
+**Mode**:
+The one decision about whether a command may ask questions, which format it prints, whether it uses color and how it treats consent, made from the command line, the environment and the terminal. A prompt never runs unless the **Mode** is interactive.
+_Avoid_: TTY check, interactivity flag
+
+**Config catalog**:
+The single list of every `emet.config.json` key the editor handles, with its section, label, plain-language explanation, type, allowed values, default, example and docs link. The `emet init` questions, the `emet config` menu, `config explain` and `config set` validation all read it.
+_Avoid_: config schema, settings list
+
+**Prompt adapter**:
+The thin layer that asks a question in one of three ways: a redrawn interactive prompt, numbered line prompts under `ACCESSIBLE=1`, or none, where any question fails with a usage error naming the flag. Closed input or Ctrl+C cancels and writes nothing.
+_Avoid_: prompt wrapper, wizard library
+
 ## Relationships
 
 - A **Spec** yields many **Tickets**; each **Ticket** covers one or more numbered requirements of its **Spec**.
@@ -250,6 +262,7 @@ _Avoid_: cleanup, teardown
 - The **Gate** answers a wave with merge, **Hold**, **Chain**, **Stop** or defer; a **Hold** over findings leads to a **Fix round**, and a **Hold** over an **Environment fault** never spends a fix attempt.
 - When a spec's last wave has landed, the **After-spec step** is a **Release**, a **Promote** or nothing, chosen per repository; the **Journal** records each step, and a **Baseline** marks where its clean history starts.
 - **Uninstall** reads the install manifest, the install state and the **Setup ledger**; `emet setup --restore` reads the ledger alone.
+- The **Config catalog** feeds the **Prompt adapter**'s questions; every command reads the **Mode** to decide whether the **Prompt adapter** may ask at all.
 - An **Auto-update** never swaps a **Standalone install** while a **Slot** is held.
 - A session's **Attention state** is recorded in the **Journal**; a **Run** can span sessions in different attention states.
 - An **After-spec rule** is chosen by the paths a **Promote** would carry; a **Deploy check** runs only after a merge into the branch that deploys.
