@@ -19,6 +19,7 @@ import { embeddedTree } from "./assets";
 import type { SelfDeps } from "./self-install";
 import {
   type AutoChildPlan,
+  firstBlocker,
   OfflineError,
   processUpdateSeams,
   runSelfUpdate,
@@ -157,7 +158,10 @@ function seams(recorder: Recorder, overrides: Partial<UpdateSeams> = {}): Update
       recorder.fetches.push(url);
       return real.fetchBytes(url);
     },
-    slotHeld: () => Promise.resolve(recorder.slotHeld),
+    slotHeld: () =>
+      Promise.resolve(
+        recorder.slotHeld ? { index: 0, ticket: "YTC-124", repo: "/work/ytc" } : undefined,
+      ),
     verifyAttestation: () => Promise.resolve("skipped"),
     readVersion: (binary) => real.readVersion(binary),
     runHostAdapters: (binary) => {
@@ -252,7 +256,31 @@ describe("emet self update with a pinned version", () => {
       binary: binaryOf("2.0.0"),
       stagedAt: clock.toISOString(),
     });
-    expect(logs.join("\n")).toContain("applied at the next session start");
+    expect(logs).toEqual([
+      "Not applied yet: slot 0 is held by YTC-124 (/work/ytc)",
+      "emet 2.0.0 is staged and applies at the next session start after the slot frees",
+    ]);
+    expect(journalData()).toEqual([
+      { outcome: "staged", from: "1.0.0", to: "2.0.0", slot: 0, ticket: "YTC-124" },
+    ]);
+  });
+
+  test("a manual update applies the staged version without downloading again", async () => {
+    installCurrent("1.0.0");
+    publish("v2.0.0", "2.0.0");
+    const record = newRecorder();
+    record.slotHeld = true;
+    await runSelfUpdateWith(["2.0.0"], deps(), seams(record));
+    record.fetches.length = 0;
+    logs.length = 0;
+    expect(await runSelfUpdateWith([], deps(), seams(record))).toBe(0);
+    expect(logs[0]).toBe("Not applied yet: slot 0 is held by YTC-124 (/work/ytc)");
+    expect(record.fetches).toEqual([]);
+    record.slotHeld = false;
+    expect(await runSelfUpdateWith([], deps(), seams(record))).toBe(0);
+    expect(readlinkSync(shim())).toBe(binaryOf("2.0.0"));
+    expect(existsSync(pendingPath())).toBe(false);
+    expect(record.fetches).toEqual([]);
   });
 
   test("the version already installed makes no network call", async () => {
@@ -423,21 +451,37 @@ describe("emet self update failures", () => {
 });
 
 describe("emet self update --auto", () => {
-  test("detaches once a day and records the check time", async () => {
+  test("detaches without stamping the check time, and the child stamps it after a check", async () => {
     installCurrent("1.0.0");
     const record = newRecorder();
+    const statePath = path.join(stateDirectory, "self-update.json");
     expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
     expect(record.detached).toEqual([{ applyPending: false, check: true }]);
-    expect(JSON.parse(readFileSync(path.join(stateDirectory, "self-update.json"), "utf8"))).toEqual(
-      { lastCheckAt: clock.toISOString() },
-    );
+    expect(existsSync(statePath)).toBe(false);
+    publish("latest", "1.0.0");
+    const child = childArgs({ applyPending: false, check: true });
+    expect(await runSelfUpdateWith(child, deps(), seams(record))).toBe(0);
+    expect(JSON.parse(readFileSync(statePath, "utf8"))).toEqual({
+      lastCheckAt: clock.toISOString(),
+    });
     clock = new Date(clock.getTime() + DAY_MS - 1);
     expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
     expect(record.detached).toHaveLength(1);
-    expect(record.fetches).toEqual([]);
     clock = new Date(clock.getTime() + 1);
     expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
     expect(record.detached).toHaveLength(2);
+  });
+
+  test("an offline child leaves lastCheckAt unchanged so the next start checks again", async () => {
+    installCurrent("1.0.0");
+    const record = newRecorder();
+    const child = childArgs({ applyPending: false, check: true });
+    expect(
+      await runSelfUpdateWith(child, deps(), seams(record, { fetchBytes: offlineFetch })),
+    ).toBe(0);
+    expect(existsSync(path.join(stateDirectory, "self-update.json"))).toBe(false);
+    expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
+    expect(record.detached).toEqual([{ applyPending: false, check: true }]);
   });
 
   test("a second --auto within a day makes no network call", async () => {
@@ -498,7 +542,11 @@ describe("emet self update --auto", () => {
     const record = newRecorder();
     record.slotHeld = true;
     await runSelfUpdateWith(["2.0.0"], deps(), seams(record));
-    await runSelfUpdateWith(["--auto"], deps(), seams(record));
+    mkdirSync(stateDirectory, { recursive: true });
+    writeFileSync(
+      path.join(stateDirectory, "self-update.json"),
+      JSON.stringify({ lastCheckAt: clock.toISOString() }),
+    );
     record.fetches.length = 0;
     expect(await runSelfUpdateWith(["--auto"], deps(), seams(record))).toBe(0);
     expect(record.detached.at(-1)).toEqual({ applyPending: true, check: false });
@@ -557,14 +605,15 @@ describe("emet self update --auto", () => {
     expect(existsSync(pendingPath())).toBe(false);
   });
 
-  test("a child is silent and journals nothing when offline", async () => {
+  test("a child is silent and journals an offline outcome", async () => {
     installCurrent("1.0.0");
     const child = childArgs({ applyPending: false, check: true });
     expect(
       await runSelfUpdateWith(child, deps(), seams(newRecorder(), { fetchBytes: offlineFetch })),
     ).toBe(0);
     expect(errors).toEqual([]);
-    expect(journal()).toEqual([]);
+    expect(journal()[0]?.origin).toBe("auto");
+    expect(journalData()).toEqual([{ outcome: "offline", reason: "no route" }]);
   });
 
   test("a child journals a checksum failure without printing it", async () => {
@@ -625,7 +674,7 @@ describe("processUpdateSeams", () => {
   test("names this platform's asset and reads the slot pool", async () => {
     const real = processUpdateSeams(deps());
     expect(real.asset).toBe(`emet-${process.platform}-${process.arch}`);
-    expect(await real.slotHeld()).toBe(false);
+    expect(await real.slotHeld()).toBeUndefined();
   });
 
   test("a slot whose run is dead is not held", async () => {
@@ -647,10 +696,30 @@ describe("processUpdateSeams", () => {
           repoRoot: root,
         }),
       );
-      expect(await processUpdateSeams(deps()).slotHeld()).toBe(false);
+      expect(await processUpdateSeams(deps()).slotHeld()).toBeUndefined();
     } finally {
       Bun.env.EMET_STATE_DIR = savedState;
     }
+  });
+
+  test("the first live or idle slot is named as the blocker", () => {
+    const holder = {
+      pid: 1,
+      worktree: root,
+      acquiredAt: 0,
+      runId: "r",
+      anchorPid: 1,
+      ticket: "YTC-124",
+      sessionSlug: "s",
+      repoRoot: "/work/ytc",
+    };
+    expect(
+      firstBlocker([
+        { index: 0, holder, verdict: "dead" },
+        { index: 3, holder, verdict: "idle" },
+      ]),
+    ).toEqual({ index: 3, ticket: "YTC-124", repo: "/work/ytc" });
+    expect(firstBlocker([{ index: 0, holder, verdict: "dead" }])).toBeUndefined();
   });
 
   test("fetches over HTTP and tells a missing asset from an unreachable host", async () => {

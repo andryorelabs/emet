@@ -629,7 +629,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   {
     name: "self",
     summary: "install or update the standalone emet binary (install|update)",
-    flags: [bool("--dry-run"), bool("--force"), val("--from"), bool("--auto")],
+    flags: [bool("--dry-run"), bool("--force"), val("--from"), bool("--auto"), val("--child")],
     run: runModule("self"),
   },
   {
