@@ -2,7 +2,7 @@
 title: 初回の実行
 description: emet doctor でインストールを確認し、emet を初めて実行します。
 seoTitle: emet の初回実行
-sourceHash: 7daec76e45f50b8c
+sourceHash: 1b9afd26f7915456
 ---
 
 `emet doctor` でインストールを確認し、emet を初めて実行します。先に emet をインストールしてください。[インストール](install.md)を参照してください。
@@ -21,6 +21,12 @@ sourceHash: 7daec76e45f50b8c
 emet init          # autodetects package manager, trunk branch, tracker kind
 emet preflight     # confirms the repo is dispatch-ready
 ```
+
+ターミナルでは、`emet init` がいくつか質問します。トラッカー、Linear のチームとプロジェクト（Linear のみ）、トランクブランチ、チェックコマンド、スペックがマージされた後の動作、そしてリポジトリに共有のスキーマやマイグレーションファイルがあるかどうかです。各質問は、それが何で何を変えるのかを説明し、デフォルトは emet が検出した値なので、Enter で受け入れられます。何かを書き込む前に、サマリーを表示して確認を求め、続けて `Run this again without prompts:` コマンドを表示します。すべての質問にフラグがあります（`--tracker`、`--linear-team`、`--linear-project`、`--trunk`、`--check-cmd`、`--after-spec`、`--schema-paths`）。`--yes` は検出された値を受け入れ、`--dry-run` はファイルと差分を表示して何も書き込まず、`--no-input` は質問する代わりに失敗します。Ctrl+C でキャンセルすると何も書き込まれません。
+
+ターミナルがない場合、またはエージェント配下や CI では、emet は決して質問しません。フラグと検出された値を使い、`--tracker` のような必須の値が欠けていればフラグ名を示して `2` で終了します。
+
+後で設定を変更するには、`emet config` を実行します。セクションのメニューが開き、現在の各値を 1 行の説明とともに表示し、書き込む前に `emet.config.json` の差分を表示します。`emet config explain` はすべてのキーを説明し、`emet config set <key>=<value>` はターミナルなしで 1 つを変更します。[設定リファレンス](../reference/configuration.md#エディターが扱うキー)を参照してください。
 
 セッション内では、`/emet:init` が `emet init` と同じことを行います（Codex では `$emet:init`）。`emet init` は、自力で推測できないもの（共有テストデータベースのロックやスキーマの所有者など）について、生成した `docs/agents/*.md` ファイルに `TODO(emet):` マーカーを残します。それらを埋めてください。マーカーが残っている間、`emet preflight` はディスパッチを拒否します。
 
