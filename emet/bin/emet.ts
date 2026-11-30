@@ -37,7 +37,14 @@ import {
   type CommandSpec,
 } from "../src/commands";
 import { failureEnvelope, stringifySorted, successEnvelope, type Envelope } from "../src/envelope";
-import { EmetError, exitCodeFor, renderError, toEmetError, type NextStep } from "../src/errors";
+import {
+  EmetError,
+  exitCodeFor,
+  renderError,
+  takeReportedError,
+  toEmetError,
+  type NextStep,
+} from "../src/errors";
 import { currentExitCode } from "../src/exit-code";
 import { exitCodes } from "../src/exit-codes";
 import { parseGlobalFlags, unknownFlags, type GlobalFlags } from "../src/flags";
@@ -129,6 +136,11 @@ function reportOutcome(spec: CommandSpec, outcome: CommandOutcome): void {
   const data = parseCaptured(outcome.stdout);
   if (outcome.exitCode === exitCodes.success) {
     emitEnvelope(successEnvelope(data));
+    return;
+  }
+  const reported = takeReportedError();
+  if (reported !== undefined) {
+    emitEnvelope(failureEnvelope(reported, data));
     return;
   }
   emitEnvelope({
@@ -335,8 +347,10 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (COMMANDS_WITH_BANNER.has(spec.name)) await printBanner(mode);
   const outcome = await runCommand(spec, commandArgs, flags.json);
+  if (COMMANDS_WITH_BANNER.has(spec.name) && outcome.exitCode === exitCodes.success) {
+    await printBanner(mode);
+  }
   if (flags.json) reportOutcome(spec, outcome);
   else process.exitCode = outcome.exitCode;
   if (spec.name !== "guard") await printUpdateNotice(mode);

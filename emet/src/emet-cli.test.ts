@@ -251,4 +251,42 @@ describe("value flags without a value", () => {
       error: { code: "invalid-flag-value", reason: "missing-flag-value" },
     });
   });
+  test("init --tracker nope exits 2 with the allowed values and no stack frame", () => {
+    const result = runCli(["init", "--tracker", "nope"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("linear|github|local");
+    expect(result.stderr).not.toMatch(/^\s+at .+\(.+:\d+:\d+\)/m);
+    expect(result.stderr).not.toMatch(/^\s+at \S+:\d+:\d+$/m);
+  });
+
+  test("init --tracker nope --json carries the real message and a semantic reason", () => {
+    const result = runCli(["init", "--tracker", "nope", "--json"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = parseEnvelope(result.stdout);
+    expect(JSON.stringify(envelope)).toContain("must be one of");
+    expect(JSON.stringify(envelope)).not.toMatch(/"reason":\s*"exit-/);
+  });
+
+  test("a failing interactive command prints no banner before the error", () => {
+    const stripped = new Set([
+      "CLAUDECODE",
+      "CODEX_SANDBOX",
+      "CODEX_THREAD_ID",
+      "CODEX_CI",
+      "AI_AGENT",
+      "CI",
+    ]);
+    const env: Record<string, string> = { NO_COLOR: "1" };
+    for (const [name, value] of Object.entries(process.env)) {
+      if (value !== undefined && !stripped.has(name)) env[name] = value;
+    }
+    const result = Bun.spawnSync(
+      ["script", "-qec", `bun ${entry} init --tracker nope`, "/dev/null"],
+      { env: env, stdin: new Blob(["x"]) },
+    );
+    const output = result.stdout.toString();
+    const failIndex = output.indexOf("\u2717");
+    expect(failIndex).toBeGreaterThanOrEqual(0);
+    expect(output.slice(0, failIndex)).not.toContain("workflow for Claude Code");
+  });
 });

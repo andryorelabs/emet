@@ -13,6 +13,7 @@ import {
   type AfterSpecMode,
   type ForgeConfig,
 } from "./config";
+import { reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { appendEvent } from "./journal";
 import { resolveGitCommonDirectory } from "./locks";
@@ -528,7 +529,6 @@ export async function run(
     const failed = outcome.mode === "promote" && outcome.skipped === undefined && !outcome.merged;
     if (failed) process.exitCode = exitCodes.findings;
   } catch (error: unknown) {
-    console.error(errorMessage(error));
-    process.exitCode = error instanceof ForgeConfigError ? exitCodes.usage : exitCodes.findings;
+    process.exitCode = reportCaught(error, exitCodes.findings);
   }
 }

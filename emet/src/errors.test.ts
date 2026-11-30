@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { EmetError, exitCodeFor, renderError, reportCaught, toEmetError } from "./errors";
+import {
+  EmetError,
+  exitCodeFor,
+  renderError,
+  reportCaught,
+  takeReportedError,
+  toEmetError,
+} from "./errors";
 import { exitCodes } from "./exit-codes";
 import { resolveMode } from "./mode";
 
@@ -125,12 +132,28 @@ describe("reportCaught", () => {
 });
 
 describe("module error reporting", () => {
-  test("no module catches with console.error(error)", () => {
+  /** Modules outside CLA-1123's surface that still print the bare message; remove as each is converted. */
+  const BARE_CATCH_ALLOWLIST: ReadonlySet<string> = new Set(["land.ts", "guard.ts"]);
+
+  test("no module catches with console.error of the error or its message", () => {
+    const pattern =
+      /console\.error\(\s*(?:error|err|errorMessage\(error\)|error instanceof Error\b)/;
     const offenders = readdirSync(import.meta.dir)
       .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
-      .filter((file) =>
-        readFileSync(path.join(import.meta.dir, file), "utf8").includes("console.error(error)"),
-      );
+      .filter((file) => !BARE_CATCH_ALLOWLIST.has(file))
+      .filter((file) => pattern.test(readFileSync(path.join(import.meta.dir, file), "utf8")));
     expect(offenders).toEqual([]);
+  });
+
+  test("reportCaught records the error once for the envelope", () => {
+    const original = console.error;
+    console.error = (): void => undefined;
+    try {
+      reportCaught(new EmetError("usage", "bad", "fix", 2), 1);
+    } finally {
+      console.error = original;
+    }
+    expect(takeReportedError()?.message).toBe("bad");
+    expect(takeReportedError()).toBeUndefined();
   });
 });

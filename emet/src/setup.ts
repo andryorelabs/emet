@@ -11,7 +11,7 @@ import {
 } from "./dependencies";
 import { snapshotEnv } from "./env";
 import { stringifySorted } from "./envelope";
-import { reportCaught } from "./errors";
+import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { resolveMode } from "./mode";
 import { BINARY } from "./names";
@@ -855,7 +855,12 @@ export async function run(argv: string[]): Promise<void> {
     const restoreId = flagValue(argv, "--restore");
     if (argv.includes("--restore")) {
       if (restoreId === undefined || restoreId.startsWith("--")) {
-        throw new Error("--restore needs an id: claude-settings or firecrawl-local");
+        throw new EmetError(
+          "usage",
+          "--restore needs an id",
+          "Pass claude-settings or firecrawl-local",
+          exitCodes.usage,
+        );
       }
       const outcome = await restoreSetupItem(restoreId, realSetupEnv, ledgerPath());
       if (outcome === "unknown-id") process.exitCode = exitCodes.usage;

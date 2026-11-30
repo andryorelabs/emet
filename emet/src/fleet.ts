@@ -11,6 +11,7 @@ import {
   type ReadinessIssue,
 } from "./chain";
 import { ForgeConfigError, loadForgeConfig, loadForgeConfigWithDefaults } from "./config";
+import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { defaultRunner, launchSettingsFor, type CommandRunner } from "./launch";
 import { BINARY, CONFIG_FILE, resolveConfigPath } from "./names";
@@ -56,7 +57,11 @@ export interface FleetLaunch {
 }
 
 /** A value that the config loader rejects for a key; nothing was written. */
-export class FleetValueError extends Error {}
+export class FleetValueError extends EmetError {
+  constructor(message: string) {
+    super("config-invalid", message, "fix the value and rerun", exitCodes.findings);
+  }
+}
 
 export interface FleetListDeps {
   /** Names of the immediate subdirectories of a directory. */
@@ -457,9 +462,6 @@ export async function run(argv: string[], overrides: FleetRunDeps = {}): Promise
         process.exitCode = exitCodes.findings;
     }
   } catch (error: unknown) {
-    console.error(errorMessage(error));
-    if (error instanceof FleetValueError) process.exitCode = exitCodes.findings;
-    else if (error instanceof ForgeConfigError) process.exitCode = exitCodes.usage;
-    else process.exitCode = exitCodes.internal;
+    process.exitCode = reportCaught(error, exitCodes.internal);
   }
 }

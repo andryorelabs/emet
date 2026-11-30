@@ -9,6 +9,7 @@ import {
   type ForgeConfig,
 } from "./config";
 import { analyzeTicketGraph } from "./dependencies";
+import { reportCaught } from "./errors";
 import { isObject } from "./narrow";
 import { present } from "./present";
 import { findSurfaceOverlaps, globsOverlap } from "./surfaces";
@@ -341,8 +342,7 @@ export async function run(argv: string[], deps: ValidateDeps = {}): Promise<void
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 2;
+    process.exitCode = reportCaught(error, 2);
   }
 }
 

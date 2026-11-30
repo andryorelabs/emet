@@ -14,6 +14,7 @@ export type ErrorCode =
   | "config-invalid"
   | "migration-conflict"
   | "usage"
+  | "refused"
   | "invalid-flag-value"
   | "internal";
 
@@ -112,6 +113,15 @@ export function toEmetError(thrown: unknown, fallbackExitCode: number): EmetErro
   return wrapped;
 }
 
+let lastReportedError: EmetError | undefined;
+
+/** The error `reportCaught` last printed, cleared on read, so the envelope can carry it. */
+export function takeReportedError(): EmetError | undefined {
+  const reported = lastReportedError;
+  lastReportedError = undefined;
+  return reported;
+}
+
 /**
  * Prints a caught value to stderr in the one error shape and returns the exit code
  * to set: the `EmetError`'s own, or `fallbackExitCode` for anything else.
@@ -120,6 +130,7 @@ export function reportCaught(thrown: unknown, fallbackExitCode: number): number 
   const argv = process.argv.slice(2);
   const mode = resolveMode(argv, snapshotEnv(), process);
   const error = toEmetError(thrown, fallbackExitCode);
+  lastReportedError = error;
   const color = isColorEnabled({
     env: snapshotEnv(),
     isTTY: process.stderr.isTTY,

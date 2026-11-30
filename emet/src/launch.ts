@@ -16,6 +16,7 @@ import {
   type ForgeConfig,
   type HandoffLauncher,
 } from "./config";
+import { reportCaught } from "./errors";
 import { appendEvent, readJournalSegments } from "./journal";
 import { BINARY, LEGACY_PRODUCT, PRODUCT } from "./names";
 import { errorMessage, isObject } from "./narrow";
@@ -503,13 +504,7 @@ export async function run(argv: string[], runner: CommandRunner = defaultRunner)
     );
     console.log(JSON.stringify(outcome));
   } catch (error: unknown) {
-    if (error instanceof ForgeConfigError) {
-      console.error(error.message);
-      process.exitCode = 2;
-      return;
-    }
-    console.error(errorMessage(error));
-    process.exitCode = 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }
 
