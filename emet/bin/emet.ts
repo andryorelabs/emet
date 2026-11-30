@@ -51,6 +51,7 @@ const USAGE = `usage: emet <command> [...args]
 commands:
   migrate   [--dry-run]  — rename a legacy repo to the emet names
   init      [--tracker linear|github|local] [--force]
+  config    [get|set|explain]  — edit emet.config.json with a menu or flags
   doctor    [--all] [<path> ...]  — read-only fleet sweep, defaults to cwd
   preflight [--run <id>] [--post-dispatch]
   skill-path <name>  — print the absolute SKILL.md path of a mattpocock-skills skill

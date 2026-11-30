@@ -41,6 +41,16 @@ Autodetects the package manager, trunk branch, tracker kind and after-spec mode 
 - `--after-spec release|promote|none`
 - `--force`
 
+### `emet config`
+
+Edits `emet.config.json` without hand-editing JSON. On an interactive terminal it opens a section menu; each entry shows its current value and what it changes, and nothing is written until you confirm the diff.
+
+- `get <key>`: prints the current value.
+- `set <key>=<value> ...`: validates against the config catalog and writes the file.
+- `explain [<key>|<section>]`: prints what a key is, its allowed values, default and an example.
+- `--dry-run`: prints the diff and writes nothing.
+- `--json`
+
 ### `emet doctor`
 
 Read-only audit of any number of repos at once; defaults to the current directory.

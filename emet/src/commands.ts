@@ -119,7 +119,8 @@ type ModuleName =
   | "setup"
   | "uninstall"
   | "self"
-  | "whatsnew";
+  | "whatsnew"
+  | "config";
 
 type ModuleRun = CommandSpec["run"];
 
@@ -213,6 +214,8 @@ async function loadRun(name: ModuleName): Promise<ModuleRun> {
       return (await import("./uninstall")).run;
     case "self":
       return (await import("./self")).run;
+    case "config":
+      return (await import("./config-cmd")).run;
     case "whatsnew":
       return (await import("./whats-new")).run;
   }
@@ -631,6 +634,12 @@ export const COMMANDS: readonly CommandSpec[] = [
     summary: "install or update the standalone emet binary (install|update)",
     flags: [bool("--dry-run"), bool("--force"), val("--from"), bool("--auto"), val("--child")],
     run: runModule("self"),
+  },
+  {
+    name: "config",
+    summary: "view and change emet.config.json (get|set|explain, or a menu on a terminal)",
+    flags: [bool("--dry-run"), bool("--json"), bool("--yes"), bool("--no-input")],
+    run: runModule("config"),
   },
   {
     name: "whats-new",
