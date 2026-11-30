@@ -154,6 +154,9 @@ describe("summary and equivalent command", () => {
   });
 
   test("shell quoting escapes a single quote", () => {
+    expect(equivalentCommand(answers, ["--force", "--dry-run"])).toMatch(
+      / --force --dry-run --yes$/,
+    );
     expect(equivalentCommand({ ...answers, trunk: "it's" })).toContain(String.raw`'it'\''s'`);
   });
 

@@ -269,6 +269,26 @@ export function upsertEmetSection(existing: string, section: string): string {
 }
 
 /**
+ * The text between the emet markers of `existing` (the legacy markers count
+ * too), or the whole text when there are none: what `upsertEmetSection`
+ * replaces, so a kept section never drags the end marker or the text after
+ * the block back into the block.
+ */
+export function emetSectionOf(existing: string): string {
+  for (const [beginMarker, endMarker] of [
+    [EMET_BEGIN_MARKER, EMET_END_MARKER],
+    [LEGACY_BEGIN_MARKER, LEGACY_END_MARKER],
+  ] as const) {
+    const beginIndex = existing.indexOf(beginMarker);
+    const endIndex = beginIndex === -1 ? -1 : existing.indexOf(endMarker, beginIndex);
+    if (beginIndex !== -1 && endIndex !== -1) {
+      return existing.slice(beginIndex + beginMarker.length, endIndex).trim();
+    }
+  }
+  return existing;
+}
+
+/**
  * `origin/HEAD`'s symref is the correct source for "which branch is trunk" —
  * unlike `git branch --show-current`, it's unaffected by which branch this
  * checkout happens to have open right now (several repos in this fleet sit on
@@ -775,7 +795,8 @@ async function writeSharedDoc(
   if (!hasMarkers && DOC_FOOTERS.some((footer) => existing.includes(footer))) {
     return "skipped-legacy";
   }
-  const section = options.force && hasMarkers ? keepFilledSections(rendered, existing) : rendered;
+  const section =
+    options.force && hasMarkers ? keepFilledSections(rendered, emetSectionOf(existing)) : rendered;
   if (options.apply) await Bun.write(filePath, upsertEmetSection(existing, section));
   return "updated";
 }
@@ -1170,6 +1191,7 @@ interface InterviewHints {
   readonly idPrefix: string;
   readonly repoName: string;
   readonly confirm: boolean;
+  readonly rerunFlags: readonly string[];
 }
 
 /** Asks the questions, shows the summary and confirms; `null` means cancelled and nothing is written. */
@@ -1195,7 +1217,7 @@ async function interview(
     if (isCancelled(confirmed) || !confirmed) return null;
   }
   console.log("Run this again without prompts:");
-  console.log(`  ${equivalentCommand(asked)}`);
+  console.log(`  ${equivalentCommand(asked, hints.rerunFlags)}`);
   return asked;
 }
 
@@ -1219,6 +1241,7 @@ async function resolveAnswers(
       idPrefix: defaults.idPrefix,
       repoName: path.basename(repoRoot),
       confirm: !options.dryRun,
+      rerunFlags: [...(options.force ? ["--force"] : []), ...(options.dryRun ? ["--dry-run"] : [])],
     });
   } finally {
     adapter.close();
@@ -1235,6 +1258,43 @@ function keepsExistingTicket(
   if (existing.answers.tracker !== answers.tracker) return false;
   if (answers.linearTeam !== null && answers.linearTeam !== existing.idPrefix) return false;
   return isObject(readPath(existing.config, "ticket"));
+}
+
+/** Whether `--force` may keep the existing `tracker` and `worktree` answers: the tracker did not change. */
+function keepsExistingTracker(
+  options: InitOptions,
+  existing: ExistingAnswers,
+  answers: InitAnswers,
+): boolean {
+  if (!options.force || existing.config === undefined) return false;
+  return (
+    existing.answers.tracker === answers.tracker && isObject(readPath(existing.config, "tracker"))
+  );
+}
+
+/** The generated tracker section with every key the existing one already sets laid over it. */
+function mergeKeptTracker(
+  generated: Record<string, unknown>,
+  existing: unknown,
+): Record<string, unknown> {
+  if (!isObject(existing)) return generated;
+  const merged: Record<string, unknown> = { ...generated };
+  for (const [key, value] of Object.entries(existing)) {
+    const base = merged[key];
+    merged[key] = isObject(base) && isObject(value) ? mergeKeptTracker({ ...base }, value) : value;
+  }
+  return merged;
+}
+
+/** The existing `worktree` section when `--force` keeps the answers, else `undefined`. */
+function keptWorktree(
+  options: InitOptions,
+  existing: ExistingAnswers,
+  answers: InitAnswers,
+): Record<string, unknown> | undefined {
+  if (!keepsExistingTracker(options, existing, answers)) return undefined;
+  const kept = readPath(existing.config ?? {}, "worktree");
+  return isObject(kept) ? { ...kept } : undefined;
 }
 
 async function main(options: InitOptions, argv: readonly string[], host: InitHost): Promise<void> {
@@ -1314,9 +1374,13 @@ async function main(options: InitOptions, argv: readonly string[], host: InitHos
     review: { highRiskPaths: [...config.review.highRiskPaths] },
     ...(ownedPaths.length > 0 ? { schema: { ownedPaths } } : {}),
     ...(await readPreservedHostKeys(configPath)),
-    tracker: buildTrackerConfig(detected),
+    tracker: keepsExistingTracker(options, existing, answers)
+      ? mergeKeptTracker(buildTrackerConfig(detected), readPath(existing.config ?? {}, "tracker"))
+      : buildTrackerConfig(detected),
     commands: { selfCheck: detected.selfCheck },
-    worktree: { bootstrap: defaultBootstrap(packageManager) },
+    worktree: keptWorktree(options, existing, answers) ?? {
+      bootstrap: defaultBootstrap(packageManager),
+    },
   };
   if (apply) await Bun.write(configPath, `${JSON.stringify(configJson, null, 2)}\n`);
 
@@ -1390,7 +1454,7 @@ async function main(options: InitOptions, argv: readonly string[], host: InitHos
   if (!apply) {
     console.log(`\nChanges to ${CONFIG_FILE}:`);
     console.log(
-      existing.config === undefined
+      existing.config === undefined || Object.keys(existing.config).length === 0
         ? serializeConfig(configJson)
             .trimEnd()
             .split("\n")

@@ -27,6 +27,7 @@ import {
   detectPackageManager,
   detectTrackerKind,
   detectTrunk,
+  emetSectionOf,
   hasLinearMcpServer,
   InitUsageError,
   keepFilledSections,
@@ -945,6 +946,52 @@ describe("emet init without a terminal", () => {
     const after = await Bun.file(docPath).text();
     expect(after).toContain("One database, filled by hand.");
     expect(after).toContain("Schema / migration ownership\n\nTODO(emet)");
+  });
+
+  test("--force twice on a filled shared doc keeps one marker pair and one trailing note", async () => {
+    await runInit("--tracker", "github", "--trunk", "develop");
+    const docPath = path.join(repoRoot, "docs", "agents", "triage-labels.md");
+    const original = await Bun.file(docPath).text();
+    const filled = original.replace(/TODO\(emet\)[^\n]*\n?/g, "Labels filled by hand.\n");
+    await Bun.write(docPath, `${filled}\nTrailing note outside the block.\n`);
+    await runInit("--force", "--tracker", "github");
+    await runInit("--force", "--tracker", "github");
+    const after = await Bun.file(docPath).text();
+    expect(after.match(/<!-- emet:end -->/g)).toHaveLength(1);
+    expect(after.match(/<!-- emet:begin -->/g)).toHaveLength(1);
+    expect(after.match(/Trailing note outside the block\./g)).toHaveLength(1);
+    expect(after).toContain("Labels filled by hand.");
+  });
+
+  test("--force keeps the filled priority labels and the worktree bootstrap of the config", async () => {
+    await runInit("--tracker", "github", "--trunk", "develop");
+    const configPath = path.join(repoRoot, "emet.config.json");
+    const written = readFileSync(configPath, "utf8")
+      .replace('"priorityLabels": {}', '"priorityLabels": { "1": "P0" }')
+      .replace(/"worktree": \{[\s\S]*?\n {2}\}/, '"worktree": { "bootstrap": ["make setup"] }');
+    writeFileSync(configPath, written);
+    await runInit("--force", "--tracker", "github");
+    const config: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+    expect(config).toMatchObject({
+      tracker: { kind: "github", github: { priorityLabels: { "1": "P0" } } },
+      worktree: { bootstrap: ["make setup"] },
+    });
+  });
+
+  test("--force --dry-run over an empty config finishes and prints the added lines", async () => {
+    writeFileSync(path.join(repoRoot, "emet.config.json"), "{}");
+    const result = await runInit("--force", "--dry-run", "--yes", "--tracker", "github");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain('+   "tracker": {');
+    expect(readFileSync(path.join(repoRoot, "emet.config.json"), "utf8")).toBe("{}");
+  });
+});
+
+describe("emetSectionOf", () => {
+  test("returns the text between the markers, or the whole text without them", () => {
+    const block = "<!-- emet:begin -->\n# A\n\nbody\n<!-- emet:end -->";
+    expect(emetSectionOf(`before\n${block}\nafter\n`)).toBe("# A\n\nbody");
+    expect(emetSectionOf("plain text")).toBe("plain text");
   });
 });
 

@@ -47,7 +47,10 @@ function shellQuote(value: string): string {
 }
 
 /** The `emet init` command that gives `answers` again with no prompts. */
-export function equivalentCommand(answers: InitAnswers): string {
+export function equivalentCommand(
+  answers: InitAnswers,
+  extraFlags: readonly string[] = [],
+): string {
   const parts = ["emet", "init", "--tracker", answers.tracker];
   if (answers.linearTeam !== null) parts.push("--linear-team", shellQuote(answers.linearTeam));
   if (answers.linearProject !== null) {
@@ -59,7 +62,7 @@ export function equivalentCommand(answers: InitAnswers): string {
   if (answers.schemaPaths.length > 0) {
     parts.push("--schema-paths", shellQuote(answers.schemaPaths.join(",")));
   }
-  parts.push("--yes");
+  parts.push(...extraFlags, "--yes");
   return parts.join(" ");
 }
 
