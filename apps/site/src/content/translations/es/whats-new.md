@@ -2,8 +2,33 @@
 title: Novedades
 description: Notas de versión de emet: qué cambió en cada versión.
 seoTitle: Novedades de emet: notas de versión
-sourceHash: d1aec3b799b135eb
+sourceHash: 610e4318cc16e6f1
 ---
+
+## 0.25.0
+
+2026-12-01
+
+### Añadido
+
+- `emet config` abre un menú de secciones en un terminal, y `emet config get`, `set` y `explain` funcionan sin uno. `set` valida contra un nuevo config catalog y admite `--dry-run` y `--json`.
+- `emet init` hace sus preguntas de forma interactiva en un terminal (tracker, equipo y proyecto de Linear, trunk, comando de comprobación, modo after-spec, rutas de schema compartidas), muestra qué cambia cada una, confirma antes de escribir e imprime el comando equivalente. Cada pregunta tiene un flag (`--tracker`, `--linear-team`, `--linear-project`, `--trunk`, `--check-cmd`, `--after-spec`, `--schema-paths`), y `--yes`, `--dry-run` y `--no-input` cubren scripts y agentes. `emet init --force` conserva las respuestas que ya están en `emet.config.json`.
+- Un único resolvedor de modo decide la interacción, el formato, el color y el consentimiento a partir de los flags, `CI`, un agente detectado y el terminal. `--yes` y `--no-input` son flags globales.
+- La ayuda se genera a partir del registro de comandos: ayuda raíz agrupada, descripciones por flag, `emet help <command>`, `emet help --all` y `--help --json`. Un comando mal escrito sugiere los comandos más cercanos.
+- `ACCESSIBLE=1` cambia los prompts a prompts de línea numerados, y `EMET_NO_UPDATE_NOTIFIER=1` desactiva el aviso de actualización.
+
+### Cambiado
+
+- Los errores comparten una sola forma (`✗ <what failed>`, la causa, `Try:`) sin traza de pila fuera de `--verbose`. Los errores de uso salen con 2, un prompt cancelado sale con 130, y el sobre `--json` incluye un `reason` estable y pasos `next`.
+- El banner se imprime solo en un terminal interactivo, por stderr, y nunca antes de un error. El color sigue `NO_COLOR`, `FORCE_COLOR`, `--no-color` y el terminal de cada flujo. `emet setup` omite lo ya instalado y termina con un resumen.
+- El aviso de actualización va a stderr después de la salida del comando, una vez al día, para una persona en un terminal. `emet doctor` señala una actualización pendiente con `emet self update`.
+- La documentación y las nueve traducciones describen el nuevo comportamiento de la CLI. `emet preflight` dirige los marcadores `TODO(emet):` pendientes a `emet config` y `emet init`.
+- `emet/` incorpora las dependencias fijadas `@clack/prompts` y `@clack/core`.
+
+### Corregido
+
+- Se acepta `emet self update --auto --child <plan>`, de modo que la actualización automática desacoplada se ejecuta. Registra cada resultado (`offline`, `failed`, `staged`, `updated`) y escribe `lastCheckAt` solo después de una comprobación terminada.
+- Un `emet self update` manual aplica una versión ya preparada sin descargarla de nuevo, y nombra el slot retenido cuando uno bloquea el intercambio.
 
 ## 0.24.0
 

@@ -2,7 +2,7 @@
 title: 아키텍처
 description: emet/src의 코드 맵과 /emet 프롬프트가 이를 어떻게 구동하는지 설명합니다.
 seoTitle: emet 아키텍처
-sourceHash: ac65f41cf78af13e
+sourceHash: 5259dac7793365cc
 ---
 
 `emet/src`의 코드 맵과 `/emet` 프롬프트가 이를 어떻게 구동하는지 설명합니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따르며, 이 구조의 배경이 된 결정은 [docs/adr](../adr/README.md)에 있습니다. 문제가 생기면 [문제 해결](../troubleshooting.md)을 참고하세요.
@@ -39,9 +39,14 @@ sourceHash: ac65f41cf78af13e
 
 **설정, 설치, 감사**
 
-- `init.ts`는 설정과 문서 골격을 작성하고, `config.ts`는 `emet.config.json`을 읽으며(예전 `forge.config.json`도 여전히 읽음), `names.ts`는 이름을 현재 또는 예전 표기로 해석합니다.
+- `help.ts`는 명령 레지스트리에서 그룹화된 루트 도움말, 각 명령의 도움말, 오타 제안을 생성합니다.
+- `init.ts`는 설정과 문서 골격을 작성하고 `init-wizard.ts`는 대화형 터미널에서 질문을 합니다. `config.ts`는 `emet.config.json`을 읽으며(예전 `forge.config.json`도 여전히 읽음), `names.ts`는 이름을 현재 또는 예전 표기로 해석합니다.
 - `doctor.ts`는 플릿 스윕이고, `preflight.ts`는 디스패치 위생을 점검하며, `dependencies.ts`와 `skills.ts`(mattpocock-skills 계약)는 실행에 필요한 것을 점검하고, `map.ts`는 코드베이스 개요를 작성하며, `plugin-detect.ts`는 어떤 플러그인이 설치되어 있는지 보고합니다.
 - `setup.ts`는 선택 사항 추가 항목을 설치하고, `setupledger.ts`는 되돌릴 수 있도록 각 변경을 기록하며, `settingsapply.ts`는 권장 Claude Code 설정을 담고 있습니다.
+- `mode.ts`는 플래그, 환경, 터미널에서 Mode(상호작용, 형식, 색상, 동의)를 결정하므로 어떤 명령도 스스로 터미널을 확인하지 않습니다.
+- `prompt.ts`는 Prompt 어댑터로, `@clack/prompts` 위에서 clack, accessible, none 모드를 제공합니다(ADR-0051).
+- `config-catalog.ts`는 Config catalog로, 편집 가능한 모든 설정 키의 설명, 허용 값, 기본값, 예시를 담고 있습니다.
+- `config-edit.ts`는 `emet config` 뒤에 있는 순수 편집 코어로, 패치를 적용하고 검증하며 diff를 렌더링하고 `emet.config.json`을 씁니다. `config-cmd.ts`는 명령 본체로, 섹션 메뉴, `get`, `set`, `explain`을 담당합니다.
 - `self.ts`, `self-install.ts`, `self-source.ts`, `self-types.ts`, `self-update.ts`, `self-host-claude.ts`, `self-host-codex.ts`는 `emet self`, 즉 설치, 소스 설치, 업데이트, 호스트별 파일을 구현합니다. `hooks-merge.ts`는 emet 훅을 호스트 설정에 병합하고, `uninstall.ts`는 원장을 보고 설치를 되돌리며, `migrate.ts`는 예전 이름을 옮기고, `update-notice.ts`와 `whats-new.ts`는 새 릴리스를 사용자에게 알리며, `embedded-tree.generated.ts`는 컴파일된 바이너리에 내장된 파일을 담고 있습니다.
 - `assets.ts`는 그 내장 파일을 읽습니다.
 

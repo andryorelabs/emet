@@ -2,8 +2,33 @@
 title: 새로운 소식
 description: emet 릴리스 노트. 각 버전에서 무엇이 바뀌었는지 정리합니다.
 seoTitle: "emet 새로운 소식: 릴리스 노트"
-sourceHash: d1aec3b799b135eb
+sourceHash: 610e4318cc16e6f1
 ---
+
+## 0.25.0
+
+2026-12-01
+
+### 추가됨
+
+- `emet config`는 터미널에서 섹션 메뉴를 열고, `emet config get`, `set`, `explain`은 터미널 없이도 동작합니다. `set`은 새 설정 카탈로그를 기준으로 검증하며 `--dry-run`과 `--json`을 지원합니다.
+- `emet init`은 터미널에서 질문을 대화형으로 진행하고(트래커, Linear 팀과 프로젝트, 트렁크, 검사 명령, 스펙 이후 모드, 공유 스키마 경로), 각 질문이 무엇을 바꾸는지 보여 주며, 쓰기 전에 확인하고 동등한 명령을 출력합니다. 모든 질문에는 플래그가 있으며(`--tracker`, `--linear-team`, `--linear-project`, `--trunk`, `--check-cmd`, `--after-spec`, `--schema-paths`), `--yes`, `--dry-run`, `--no-input`이 스크립트와 에이전트를 지원합니다. `emet init --force`는 `emet.config.json`에 이미 있는 답변을 유지합니다.
+- 하나의 모드 리졸버가 플래그, `CI`, 감지된 에이전트, 터미널에서 상호작용, 형식, 색상, 동의를 결정합니다. `--yes`와 `--no-input`은 전역 플래그입니다.
+- 도움말은 명령 레지스트리에서 생성됩니다. 그룹화된 루트 도움말, 플래그별 설명, `emet help <command>`, `emet help --all`, `--help --json`이 있습니다. 잘못 입력한 명령은 가장 가까운 명령을 제안합니다.
+- `ACCESSIBLE=1`은 프롬프트를 번호가 매겨진 줄 프롬프트로 전환하고, `EMET_NO_UPDATE_NOTIFIER=1`은 업데이트 알림을 끕니다.
+
+### 변경됨
+
+- 오류는 하나의 형식(`✗ <what failed>`, 원인, `Try:`)을 공유하며 `--verbose` 밖에서는 스택 트레이스가 없습니다. 사용법 오류는 2로 종료하고, 취소된 프롬프트는 130으로 종료하며, `--json` 봉투에는 안정적인 `reason`과 `next` 단계가 담깁니다.
+- 배너는 대화형 터미널에서만 stderr로 출력되며 오류 앞에는 절대 출력되지 않습니다. 색상은 `NO_COLOR`, `FORCE_COLOR`, `--no-color`, 각 스트림의 터미널을 따릅니다. `emet setup`은 이미 설치된 것을 건너뛰고 요약으로 끝납니다.
+- 업데이트 알림은 터미널을 쓰는 사람에게 하루에 한 번, 명령 출력 뒤에 stderr로 출력됩니다. `emet doctor`는 대기 중인 업데이트를 `emet self update`로 안내합니다.
+- 문서와 아홉 개 번역 모두 새로운 CLI 동작을 설명합니다. `emet preflight`는 남아 있는 `TODO(emet):` 표식을 `emet config`와 `emet init`으로 안내합니다.
+- `emet/`에 고정 버전의 `@clack/prompts`와 `@clack/core` 의존성이 추가됩니다.
+
+### 수정됨
+
+- `emet self update --auto --child <plan>`이 허용되어 분리된 자동 업데이트가 실행됩니다. 모든 결과(`offline`, `failed`, `staged`, `updated`)를 기록하며 `lastCheckAt`은 검사가 끝난 뒤에만 씁니다.
+- 수동 `emet self update`는 이미 준비된 버전을 다시 다운로드하지 않고 적용하며, 슬롯이 교체를 막으면 붙잡고 있는 슬롯을 알려 줍니다.
 
 ## 0.24.0
 

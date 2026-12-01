@@ -2,7 +2,7 @@
 title: 配置参考
 description: emet.config.json 中的每个键，包括其默认值和含义。
 seoTitle: emet 配置参考
-sourceHash: 88b4b132942fa39e
+sourceHash: d7898e480f2f3bed
 ---
 
 `emet.config.json` 中的每个键，及其默认值和含义。权威来源是 [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json)。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。返回 [README](../../README.md)。
@@ -334,6 +334,28 @@ Claude Code 宿主上每个角色的模型和推理强度；Codex 宿主改为�
 
 - `canvasIndex`（deprecated）：设计画布文件的路径，工作者在进行 UI 变更之前会查看它。
 
+## 编辑器处理的键
+
+`emet config`（终端上的分区菜单）、`emet config get`、`emet config set` 和 `emet config explain` 会编辑这些键，`emet init` 的提问也是如此。它们都读取同一个 **Config catalog**，如果本页缺少 catalog 中的某个键，测试就会失败。参见 [`emet config`](cli.md#emet-config) 和 [`emet init`](cli.md#emet-init)。
+
+```bash
+emet config explain                      # every section with its keys
+emet config explain landing.mode         # what it is, allowed values, default, example, what it changes
+emet config set landing.mode=merge       # validated against the catalog and the loader
+emet config set landing.mode=merge --dry-run
+```
+
+| 菜单分区    | 键                                                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracker     | [`tracker.kind`](#tracker)                                                                                                                                           |
+| Branches    | [`repo.trunk`](#repo)、[`repo.remote`](#repo)、[`ticket.branchPrefix`](#ticket)                                                                                      |
+| Landing     | [`landing.mode`](#landing)、[`landing.unit`](#landing)、[`landing.specMergeMethod`](#landing)、[`landing.pushSpecBranch`](#landing)、[`handoff.afterSpec`](#handoff) |
+| Self-check  | [`commands.selfCheck`](#commands)                                                                                                                                    |
+| Schema      | [`schema.ownedPaths`](#schema)                                                                                                                                       |
+| Concurrency | [`concurrency.waveSize`](#concurrency)、[`concurrency.maxLiveWorkers`](#concurrency)、[`concurrency.runIdleThresholdMs`](#concurrency)                               |
+
+列表值以逗号分隔传给 `config set`，例如 `commands.selfCheck="bun run check,bun run test"`。被 catalog 或配置加载器拒绝的值会以退出码 `2` 退出，列出允许的值，并且不写入任何内容。
+
 ## 环境变量
 
 CLI 会读取这些变量，全部通过 `emet/src/env.ts` 完成。采用 `FORGE_` 拼写的变量仍可作为对应 `EMET_` 名称的回退使用，并会打印一次警告。空值视为未设置。`tools/env-docs.test.ts` 使该表与代码保持一致。
@@ -348,6 +370,7 @@ CLI 会读取这些变量，全部通过 `emet/src/env.ts` 完成。采用 `FORG
 | `EMET_MEM_RESERVE_GIB`        | `FORGE_MEM_RESERVE_GIB`        | 授予工作者槽位之前保持空闲的内存 GiB 数。                                                         |
 | `EMET_MEM_PER_WORKER_GIB`     | `FORGE_MEM_PER_WORKER_GIB`     | 自动工作者上限为每个工作者假定的内存 GiB 数。                                                     |
 | `EMET_AGENT_HOST`             |                                | 在 Codex 智能体宿主下运行时设为 `codex`；其他任何值都表示 Claude。                                |
+| `EMET_NO_UPDATE_NOTIFIER`     |                                | 设为 `1` 可关闭每天一次的“有更新的 emet 版本”提示。                                               |
 | `EMET_AUTO_UPDATE`            |                                | 设为 `0` 可为独立安装关闭 `emet self update --auto`。                                             |
 | `EMET_RELEASE_BASE_URL`       |                                | `emet self update` 的下载根地址：资源从 `<root>/vX.Y.Z` 或 `<root>/latest` 读取。                 |
 | `CODEX_HOME`                  |                                | Codex 的主目录；默认为 `~/.codex`。只会被读取。                                                   |
