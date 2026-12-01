@@ -2,8 +2,33 @@
 title: 新功能
 description: emet 的发布说明：每个版本都有哪些变化。
 seoTitle: "emet 新功能：发布说明"
-sourceHash: d1aec3b799b135eb
+sourceHash: 610e4318cc16e6f1
 ---
+
+## 0.25.0
+
+2026-12-01
+
+### 新增
+
+- `emet config` 在终端上打开分区菜单，`emet config get`、`set` 和 `explain` 无需终端即可使用。`set` 会根据新的 config catalog 进行验证，并支持 `--dry-run` 和 `--json`。
+- `emet init` 在终端上以交互方式提问（tracker、Linear 团队和项目、trunk、检查命令、after-spec 模式、共享 schema 路径），说明每个问题会改变什么，写入前先确认，并打印等效命令。每个问题都有对应标志（`--tracker`、`--linear-team`、`--linear-project`、`--trunk`、`--check-cmd`、`--after-spec`、`--schema-paths`），`--yes`、`--dry-run` 和 `--no-input` 适用于脚本和 agent。`emet init --force` 会保留 `emet.config.json` 中已有的答案。
+- 一个统一的 mode 解析器根据标志、`CI`、检测到的 agent 和终端来决定交互、格式、颜色和同意。`--yes` 和 `--no-input` 是全局标志。
+- 帮助由命令注册表生成：分组的根帮助、每个标志的说明、`emet help <command>`、`emet help --all` 和 `--help --json`。输错命令时会建议最接近的命令。
+- `ACCESSIBLE=1` 把提示切换为带编号的行提示，`EMET_NO_UPDATE_NOTIFIER=1` 关闭更新提示。
+
+### 变更
+
+- 错误共享同一种形式（`✗ <what failed>`、原因、`Try:`），除 `--verbose` 外不显示堆栈跟踪。用法错误以 2 退出，取消的提示以 130 退出，`--json` 信封带有稳定的 `reason` 和 `next` 步骤。
+- 横幅只在交互式终端上、输出到 stderr，且绝不在错误之前打印。颜色遵循 `NO_COLOR`、`FORCE_COLOR`、`--no-color` 以及每个流的终端状态。`emet setup` 会跳过已安装的内容并以摘要结束。
+- 更新提示在命令输出之后输出到 stderr，每天一次，且只面向终端上的用户。`emet doctor` 会把待处理的更新指向 `emet self update`。
+- 文档和全部九种翻译都描述了新的 CLI 行为。`emet preflight` 会把遗留的 `TODO(emet):` 标记指向 `emet config` 和 `emet init`。
+- `emet/` 新增了固定版本的 `@clack/prompts` 和 `@clack/core` 依赖。
+
+### 已修复
+
+- `emet self update --auto --child <plan>` 现在被接受，因此分离的自动更新可以运行。它会记录每个结果（`offline`、`failed`、`staged`、`updated`），并且只在检查完成后才写入 `lastCheckAt`。
+- 手动执行 `emet self update` 会直接应用已暂存的版本而无需再次下载，并在某个槽位阻止交换时指出被占用的槽位。
 
 ## 0.24.0
 

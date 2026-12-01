@@ -2,7 +2,7 @@
 title: アーキテクチャ
 description: emet/src のコードマップと、/emet のプロンプトがそれをどのように動かすかを説明します。
 seoTitle: emet のアーキテクチャ
-sourceHash: ac65f41cf78af13e
+sourceHash: 5259dac7793365cc
 ---
 
 `emet/src` のコードマップと、`/emet` のプロンプトがそれをどのように動かすかを説明します。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。この構成の背景にある決定は [docs/adr](../adr/README.md) にあります。問題が起きた場合は、[トラブルシューティング](../troubleshooting.md)を参照してください。
@@ -39,9 +39,14 @@ sourceHash: ac65f41cf78af13e
 
 **セットアップ、インストール、監査**
 
-- `init.ts` は設定とドキュメントの骨組みを書き出します。`config.ts` は `emet.config.json` を読み取ります（旧形式の `forge.config.json` も引き続き読み取ります）。`names.ts` は名前を現在の綴りまたは旧来の綴りに解決します。
+- `help.ts` は、コマンドレジストリからグループ化されたルートヘルプ、各コマンドのヘルプ、タイプミスの候補を生成します。
+- `init.ts` は設定とドキュメントの骨組みを書き出し、`init-wizard.ts` は対話型ターミナルで質問を行います。`config.ts` は `emet.config.json` を読み取ります（旧形式の `forge.config.json` も引き続き読み取ります）。`names.ts` は名前を現在の綴りまたは旧来の綴りに解決します。
 - `doctor.ts` はフリートのスイープです。`preflight.ts` はディスパッチの衛生状態をチェックします。`dependencies.ts` と `skills.ts`（mattpocock-skills の契約）は実行に必要なものをチェックします。`map.ts` はコードベースの概要を書き出します。`plugin-detect.ts` はインストールされているプラグインを報告します。
 - `setup.ts` は任意のエクストラをインストールし、`setupledger.ts` は各変更を元に戻せるよう記録し、`settingsapply.ts` は推奨される Claude Code の設定を保持します。
+- `mode.ts` は、フラグ、環境、ターミナルから Mode（対話、フォーマット、色、同意）を解決するため、各コマンドが自らターミナルを確認することはありません。
+- `prompt.ts` は Prompt アダプターです。`@clack/prompts` の上に clack、accessible、none の各モードを提供します（ADR-0051）。
+- `config-catalog.ts` は Config catalog です。編集可能なすべての設定キーについて、説明、許可される値、デフォルト、例を持ちます。
+- `config-edit.ts` は `emet config` の背後にある純粋な編集コアです。パッチを適用し、検証し、差分を表示して `emet.config.json` を書き込みます。`config-cmd.ts` はコマンド本体で、セクションメニュー、`get`、`set`、`explain` を担います。
 - `self.ts`、`self-install.ts`、`self-source.ts`、`self-types.ts`、`self-update.ts`、`self-host-claude.ts`、`self-host-codex.ts` は `emet self` を実装します。インストール、ソースからのインストール、更新、ホストごとのファイルです。`hooks-merge.ts` は emet のフックをホストの設定にマージし、`uninstall.ts` は台帳をもとにインストールを元に戻し、`migrate.ts` は旧来の名前を移行し、`update-notice.ts` と `whats-new.ts` は新しいリリースを利用者に知らせ、`embedded-tree.generated.ts` はコンパイル済みバイナリに埋め込まれたファイルを保持します。
 - `assets.ts` はそれらの埋め込みファイルを読み取ります。
 

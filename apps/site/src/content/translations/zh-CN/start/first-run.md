@@ -2,7 +2,7 @@
 title: 首次运行
 description: 用 emet doctor 检查安装，并首次运行 emet。
 seoTitle: emet 首次运行
-sourceHash: 7daec76e45f50b8c
+sourceHash: 1b9afd26f7915456
 ---
 
 用 `emet doctor` 检查安装，并首次运行 emet。请先安装 emet；参见[安装](install.md)。
@@ -21,6 +21,12 @@ sourceHash: 7daec76e45f50b8c
 emet init          # autodetects package manager, trunk branch, tracker kind
 emet preflight     # confirms the repo is dispatch-ready
 ```
+
+在终端中，`emet init` 会提问几个问题：tracker、Linear 团队和项目（仅限 Linear）、trunk 分支、检查命令、spec 落地后的处理方式，以及仓库是否有共享的 schema 或迁移文件。每个问题都会说明它是什么以及会改变什么，默认值就是 emet 检测到的值，因此按 Enter 即可接受。写入任何内容之前，它会打印摘要并请你确认，然后打印一条 `Run this again without prompts:` 命令。每个问题都有对应的标志（`--tracker`、`--linear-team`、`--linear-project`、`--trunk`、`--check-cmd`、`--after-spec`、`--schema-paths`）。`--yes` 接受检测到的值，`--dry-run` 显示文件和 diff 但不写入，`--no-input` 则直接失败而不提问。Ctrl+C 会取消且不写入任何内容。
+
+在没有终端的情况下，或在 agent 或 CI 中，emet 从不提问：它使用标志和检测到的值，当缺少必需的值（例如 `--tracker`）时，会以退出码 `2` 退出并指出该标志。
+
+之后若要更改设置，请运行 `emet config`。它会打开一个分区菜单，显示每个当前值及一行说明，并在写入之前打印 `emet.config.json` 的 diff。`emet config explain` 会描述每个键；`emet config set <key>=<value>` 可在没有终端的情况下更改单个键。参见[配置参考](../reference/configuration.md#编辑器处理的键)。
 
 在会话中，`/emet:init` 的作用与 `emet init` 相同（在 Codex 上是 `$emet:init`）。对于 `emet init` 无法自行推断的内容，例如共享测试数据库锁或模式归属，它会在生成的 `docs/agents/*.md` 文件中留下 `TODO(emet):` 标记；请把这些内容补全。只要还有标记残留，`emet preflight` 就会拒绝派发。
 
