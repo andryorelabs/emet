@@ -1,5 +1,7 @@
 /** `emet ci`: wait for a PR's checks and report the outcome, never merging. */
 
+import { EmetError, reportCaught } from "./errors";
+import { exitCodes } from "./exit-codes";
 import { BINARY } from "./names";
 import {
   classifyChecks,
@@ -138,7 +140,6 @@ export async function waitForChecks(
 const DEFAULT_TIMEOUT_MINUTES = 30;
 const DEFAULT_POLL_SECONDS = 30;
 const EXIT_FAILED = 1;
-const EXIT_USAGE = 2;
 const EXIT_TIMEOUT = 3;
 const USAGE = `usage: ${BINARY} ci --pr <n> --wait [--rerun-flakes] [--timeout-minutes <n>] [--poll-seconds <n>]`;
 const KNOWN_FLAGS: ReadonlySet<string> = new Set([
@@ -151,7 +152,11 @@ const KNOWN_FLAGS: ReadonlySet<string> = new Set([
 ]);
 const VALUE_FLAGS: ReadonlySet<string> = new Set(["--pr", "--timeout-minutes", "--poll-seconds"]);
 
-class CiUsageError extends Error {}
+class CiUsageError extends EmetError {
+  constructor(message: string) {
+    super("usage", message, "see `emet ci --help`", exitCodes.usage);
+  }
+}
 
 function positiveNumber(argv: readonly string[], flag: string, fallback: number): number {
   const index = argv.indexOf(flag);
@@ -213,7 +218,6 @@ export async function run(
     console.log(JSON.stringify(outcome));
     process.exitCode = exitCodeFor(outcome.state);
   } catch (error: unknown) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = error instanceof CiUsageError ? EXIT_USAGE : EXIT_FAILED;
+    process.exitCode = reportCaught(error, EXIT_FAILED);
   }
 }

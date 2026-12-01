@@ -1,9 +1,18 @@
-import { EmetError } from "./errors";
+import { EmetError, type NextStep } from "./errors";
 
 /** The one JSON object `--json` prints: a success carries `data`, a failure carries a structured `error`. */
 export type Envelope =
   | { ok: true; data: unknown; error: null }
-  | { ok: false; data: unknown; error: { code: string; message: string; fix: string } };
+  | { ok: false; data: unknown; error: EnvelopeError };
+
+/** The structured error of a failure envelope. */
+interface EnvelopeError {
+  code: string;
+  message: string;
+  fix: string;
+  reason: string;
+  next: readonly NextStep[];
+}
 
 /** Wraps a command result as a success envelope. */
 export function successEnvelope(data: unknown): Envelope {
@@ -19,14 +28,26 @@ export function failureEnvelope(thrown: unknown, data: unknown = null): Envelope
     return {
       ok: false,
       data,
-      error: { code: thrown.code, message: thrown.message, fix: thrown.fix },
+      error: {
+        code: thrown.code,
+        message: thrown.message,
+        fix: thrown.fix,
+        reason: thrown.reason,
+        next: thrown.next,
+      },
     };
   }
   const message = thrown instanceof Error ? thrown.message : String(thrown);
   return {
     ok: false,
     data,
-    error: { code: "internal", message, fix: "Re-run with --verbose and report the stack." },
+    error: {
+      code: "internal",
+      message,
+      fix: "Re-run with --verbose and report the stack.",
+      reason: "internal",
+      next: [],
+    },
   };
 }
 

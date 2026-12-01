@@ -38,6 +38,7 @@ import {
 } from "./config";
 import { resolveBinaryOnPath } from "./dependencies";
 import { readEnv } from "./env";
+import { reportCaught } from "./errors";
 import { LOCKFILE_PATTERN, findGeneratedPaths } from "./reviewpackage";
 
 type AssessTier = "passive" | "medium" | "high";
@@ -384,13 +385,7 @@ export async function run(argv: string[]): Promise<void> {
     }
     console.log(JSON.stringify(result, null, 2));
   } catch (error: unknown) {
-    if (error instanceof ForgeConfigError) {
-      console.error(error.message);
-      process.exitCode = 2;
-      return;
-    }
-    console.error(error);
-    process.exitCode = 3;
+    process.exitCode = reportCaught(error, 3);
   }
 }
 

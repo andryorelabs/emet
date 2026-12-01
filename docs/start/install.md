@@ -37,11 +37,19 @@ emet self update            # latest
 emet self update 1.2.3      # a specific version
 ```
 
-The release is downloaded, verified against `SHA256SUMS` (and the attestation when `gh` is present) and staged. The swap of the symlink and the installed files happens only when no worker slot is held; otherwise the update stays pending and is applied at the next session start. A failure leaves the current version untouched and is recorded in the journal. The previous version is kept for rollback and older ones are pruned. `emet doctor` warns when an update is pending.
+The release is downloaded, verified against `SHA256SUMS` (and the attestation when `gh` is present) and staged. The swap of the symlink and the installed files happens only when no worker slot is held. When a slot blocks it, the command prints `Not applied yet: slot <n> is held by <ticket> (<repo>)` and the update applies at the next session start after the slot frees. Running `emet self update` again applies an already staged version without downloading it again. A failure leaves the current version untouched and is recorded in the journal. The previous version is kept for rollback and older ones are pruned. `emet doctor` warns when an update is pending and points to `emet self update`.
 
 ### Auto-update
 
-A `SessionStart` hook runs `emet self update --auto` at most once a day, detached and silent when offline. It verifies the checksum, stages the new version and swaps the symlink only when no worker slot is held; otherwise the update stays pending until the next session start. The previous version is kept for rollback. To turn it off, set `EMET_AUTO_UPDATE=0` or run `emet self update --auto off`; `emet self update --auto on` turns it back on. Auto-update does nothing for plugin installs.
+A `SessionStart` hook runs `emet self update --auto` in a detached background process, at most once a day. When a newer release exists it stages it, or applies it straight away when no worker slot is held; otherwise it stays pending until the slot frees and the next session starts. The previous version is kept for rollback.
+
+Every outcome is written to the journal as a `self.update` event with `origin: "auto"` and an outcome of `offline`, `failed`, `staged` or `updated`. The time of the last check is saved only after a check finished, so being offline or a failed check never uses up the day: the next session start checks again.
+
+To turn it off, set `EMET_AUTO_UPDATE=0` or run `emet self update --auto off`; `emet self update --auto on` turns it back on. Auto-update does nothing for plugin installs.
+
+### Update notice
+
+When a newer release is known, `emet` prints one line on stderr, after the command's own output, telling you to run `emet self update`. It says so when an update is already staged and which slot holds it back. It shows only for a person on an interactive terminal, not under an agent, in CI or with `--json`, at most once a day, and never on a plugin install. Set `EMET_NO_UPDATE_NOTIFIER=1` to turn it off.
 
 ### Uninstall
 

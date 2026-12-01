@@ -2,7 +2,7 @@
 title: 設定リファレンス
 description: emet.config.json のすべてのキーについて、既定値と意味を説明します。
 seoTitle: emet の設定リファレンス
-sourceHash: 88b4b132942fa39e
+sourceHash: d7898e480f2f3bed
 ---
 
 `emet.config.json` のすべてのキーを、既定値と意味とともに示します。信頼できる情報源は [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json) です。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。[README](../../README.md) に戻る。
@@ -334,6 +334,28 @@ prose-only です。
 
 - `canvasIndex`（deprecated）: ワーカーが UI の変更の前に確認する、デザインキャンバスファイルへのパスです。
 
+## エディターが扱うキー
+
+`emet config`（ターミナルではセクションのメニュー）、`emet config get`、`emet config set`、`emet config explain` は、`emet init` の質問と同じく、これらのキーを編集します。これらはすべて 1 つの**設定カタログ**を読み取り、このページにカタログのキーが欠けていればテストが失敗します。[`emet config`](cli.md#emet-config) と [`emet init`](cli.md#emet-init) を参照してください。
+
+```bash
+emet config explain                      # every section with its keys
+emet config explain landing.mode         # what it is, allowed values, default, example, what it changes
+emet config set landing.mode=merge       # validated against the catalog and the loader
+emet config set landing.mode=merge --dry-run
+```
+
+| メニューのセクション | キー                                                                                                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracker              | [`tracker.kind`](#tracker)                                                                                                                                           |
+| Branches             | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
+| Landing              | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check           | [`commands.selfCheck`](#commands)                                                                                                                                    |
+| Schema               | [`schema.ownedPaths`](#schema)                                                                                                                                       |
+| Concurrency          | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+
+リスト値は `config set` にカンマ区切りで渡します。たとえば `commands.selfCheck="bun run check,bun run test"` です。カタログまたは設定ローダーが拒否した値は `2` で終了し、許可される値を列挙して、何も書き込みません。
+
 ## 環境変数
 
 CLI はこれらの変数を、すべて `emet/src/env.ts` 経由で読み取ります。`FORGE_` 表記の変数は、対応する `EMET_` 名のフォールバックとして引き続き動作し、一度だけ警告を表示します。空の値は未設定として扱われます。`tools/env-docs.test.ts` が、この表とコードの整合を保ちます。
@@ -348,6 +370,7 @@ CLI はこれらの変数を、すべて `emet/src/env.ts` 経由で読み取り
 | `EMET_MEM_RESERVE_GIB`        | `FORGE_MEM_RESERVE_GIB`        | ワーカースロットを付与する前に空けておくメモリの GiB 数です。                                                                                         |
 | `EMET_MEM_PER_WORKER_GIB`     | `FORGE_MEM_PER_WORKER_GIB`     | 自動ワーカー上限がワーカー 1 つあたりに見込むメモリの GiB 数です。                                                                                    |
 | `EMET_AGENT_HOST`             |                                | Codex エージェントホストで実行している場合は `codex` に設定します。それ以外の値は Claude を意味します。                                               |
+| `EMET_NO_UPDATE_NOTIFIER`     |                                | `1` に設定すると、より新しい emet リリースがあることを知らせる 1 日 1 回のお知らせを無効にします。                                                    |
 | `EMET_AUTO_UPDATE`            |                                | スタンドアロンインストールで `emet self update --auto` を無効にするには `0` に設定します。                                                            |
 | `EMET_RELEASE_BASE_URL`       |                                | `emet self update` のダウンロード元ルート。アセットは `<root>/vX.Y.Z` または `<root>/latest` から読み込まれます。                                     |
 | `CODEX_HOME`                  |                                | Codex のホームディレクトリで、既定は `~/.codex` です。読み取りのみ行われます。                                                                        |

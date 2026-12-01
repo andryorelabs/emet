@@ -33,6 +33,7 @@ import {
   type DependencyProbes,
 } from "./dependencies";
 import { readEnv, type Env } from "./env";
+import { reportCaught } from "./errors";
 import { findEmetHookPositions } from "./hooks-merge";
 import {
   AGENTS_DOC,
@@ -1636,9 +1637,8 @@ export async function run(argv: string[]): Promise<void> {
     const targets = parseDoctorArguments(argv);
     await main(targets);
   } catch (error: unknown) {
-    console.error(error);
     const previousExitCode = Number(process.exitCode ?? 0);
-    process.exitCode = previousExitCode === 0 ? 3 : previousExitCode;
+    process.exitCode = reportCaught(error, previousExitCode === 0 ? 3 : previousExitCode);
   }
 }
 

@@ -7,6 +7,7 @@ import {
   type ForgeConfig,
 } from "./config";
 import { openEngramClient, type EngramClient, type EngramUnavailable } from "./engram-client";
+import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { errorMessage } from "./narrow";
 
@@ -46,7 +47,11 @@ export interface MemoryResult {
   readonly content: string;
 }
 
-class UsageError extends Error {}
+class UsageError extends EmetError {
+  constructor(message: string) {
+    super("usage", message, USAGE, exitCodes.usage);
+  }
+}
 
 async function defaultLoadConfig(repoRoot: string): Promise<ForgeConfig> {
   return (await loadForgeConfigWithDefaults(repoRoot)).config;
@@ -357,8 +362,7 @@ export async function run(argv: string[], overrides: Partial<MemoryDeps> = {}): 
     command = await parseSubcommand(argv, deps);
   } catch (error: unknown) {
     if (!(error instanceof UsageError)) throw error;
-    console.error(`emet memory: ${error.message}\n${USAGE}`);
-    process.exitCode = exitCodes.usage;
+    process.exitCode = reportCaught(error, exitCodes.usage);
     return;
   }
   const root = await deps.resolveRepoRoot();

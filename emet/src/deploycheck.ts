@@ -1,6 +1,7 @@
 /** `emet deploy-check`: runs the configured post-deploy check until it passes. */
 
 import { loadForgeConfigWithDefaults, resolveRepoRoot, type ForgeConfig } from "./config";
+import { reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 
 type DeployCheckConfig = NonNullable<NonNullable<ForgeConfig["deploy"]>["check"]>;
@@ -109,7 +110,6 @@ export async function run(argv: string[]): Promise<void> {
     printResult(result, json);
     process.exitCode = exitCodeFor(result.state);
   } catch (error: unknown) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = exitCodes.usage;
+    process.exitCode = reportCaught(error, exitCodes.usage);
   }
 }

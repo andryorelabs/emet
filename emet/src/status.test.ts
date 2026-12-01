@@ -859,7 +859,7 @@ describe("run", () => {
     makeRepo();
     const failure = new Error("slots unreadable");
     await run([], deps({ listOccupiedSlots: () => Promise.reject(failure) }));
-    expect(stderr[0]).toBe(String(failure));
+    expect(stderr[0]).toContain("slots unreadable");
     expect(currentExitCode()).toBe(3);
   });
 

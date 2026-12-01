@@ -17,6 +17,12 @@ emet init          # autodetects package manager, trunk branch, tracker kind
 emet preflight     # confirms the repo is dispatch-ready
 ```
 
+In a terminal, `emet init` asks a few questions: the tracker, the Linear team and project (Linear only), the trunk branch, the check command, what happens after a spec lands and whether the repo has shared schema or migration files. Each question explains what it is and what it changes, and the default is what emet detected, so Enter accepts it. Before writing anything it prints a summary and asks you to confirm, then prints a `Run this again without prompts:` command. Every question has a flag (`--tracker`, `--linear-team`, `--linear-project`, `--trunk`, `--check-cmd`, `--after-spec`, `--schema-paths`). `--yes` accepts the detected values, `--dry-run` shows the files and the diff and writes nothing, and `--no-input` fails instead of asking. Ctrl+C cancels and writes nothing.
+
+Without a terminal, or under an agent or in CI, emet never asks: it uses the flags and the detected values, and exits `2` naming the flag when a required value, such as `--tracker`, is missing.
+
+To change a setting later, run `emet config`. It opens a menu of sections, shows each current value with a one-line explanation, and prints the diff of `emet.config.json` before it writes. `emet config explain` describes every key; `emet config set <key>=<value>` changes one without a terminal. See the [configuration reference](../reference/configuration.md#keys-the-editor-handles).
+
 Inside a session, `/emet:init` does the same as `emet init` (`$emet:init` on Codex). `emet init` leaves a `TODO(emet):` marker in the generated `docs/agents/*.md` files for anything it cannot infer on its own, such as a shared test-database lock or schema ownership; fill those in. `emet preflight` refuses to dispatch while one remains.
 
 Then run emet inside Claude Code (on Codex, use `$emet:run` instead of `/emet:run`):

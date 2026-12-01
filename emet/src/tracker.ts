@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { loadForgeConfig, resolveRepoRoot } from "./config";
-import { EmetError } from "./errors";
+import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { appendEvent } from "./journal";
 import { didAcquireLock, didReclaimStaleLock, releaseLock, resolveLockDirectory } from "./locks";
@@ -452,27 +452,23 @@ async function dispatch(subcommand: string, argv: readonly string[]): Promise<un
     case "close":
       return close(root, argv);
     default:
-      throw new TrackerUsageError(`unknown subcommand "${subcommand}"\n\n${USAGE}`);
+      throw new TrackerUsageError(`unknown subcommand "${subcommand}"`);
   }
 }
 
 export async function run(argv: string[]): Promise<void> {
   const [subcommand, ...rest] = argv;
   if (subcommand === undefined) {
-    console.error(USAGE);
-    process.exitCode = EXIT_USAGE;
+    process.exitCode = reportCaught(new TrackerUsageError("missing subcommand"), EXIT_USAGE);
     return;
   }
   try {
     console.log(JSON.stringify(await dispatch(subcommand, rest)));
   } catch (error) {
-    console.error(errorMessage(error));
-    process.exitCode =
-      error instanceof TrackerUsageError
-        ? EXIT_USAGE
-        : error instanceof TrackerRefusedError || errnoCode(error) === "ENOENT"
-          ? EXIT_REFUSED
-          : EXIT_USAGE;
+    process.exitCode = reportCaught(
+      error,
+      errnoCode(error) === "ENOENT" ? EXIT_REFUSED : EXIT_USAGE,
+    );
   }
 }
 

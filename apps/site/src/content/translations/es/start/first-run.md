@@ -2,7 +2,7 @@
 title: Primera ejecución
 description: Comprueba la instalación con emet doctor y ejecuta emet por primera vez.
 seoTitle: Primera ejecución de emet
-sourceHash: 7daec76e45f50b8c
+sourceHash: 1b9afd26f7915456
 ---
 
 Comprueba la instalación con `emet doctor` y ejecuta emet por primera vez. Instala emet primero; consulta [Instalar](install.md).
@@ -21,6 +21,12 @@ En cada repositorio, ejecuta primero la skill `setup-matt-pocock-skills` (`/setu
 emet init          # autodetects package manager, trunk branch, tracker kind
 emet preflight     # confirms the repo is dispatch-ready
 ```
+
+En una terminal, `emet init` hace unas preguntas: el tracker, el equipo y el proyecto de Linear (solo Linear), la rama trunk, el comando de comprobación, qué ocurre después de que un spec aterriza y si el repositorio tiene archivos compartidos de esquema o de migraciones. Cada pregunta explica qué es y qué cambia, y el valor por defecto es lo que emet detectó, así que Enter lo acepta. Antes de escribir nada imprime un resumen y te pide confirmar; después imprime un comando `Run this again without prompts:`. Cada pregunta tiene una bandera (`--tracker`, `--linear-team`, `--linear-project`, `--trunk`, `--check-cmd`, `--after-spec`, `--schema-paths`). `--yes` acepta los valores detectados, `--dry-run` muestra los archivos y el diff y no escribe nada, y `--no-input` falla en lugar de preguntar. Ctrl+C cancela y no escribe nada.
+
+Sin terminal, bajo un agente o en CI, emet nunca pregunta: usa las banderas y los valores detectados, y termina con `2` nombrando la bandera cuando falta un valor obligatorio, como `--tracker`.
+
+Para cambiar un ajuste más adelante, ejecuta `emet config`. Abre un menú de secciones, muestra cada valor actual con una explicación de una línea e imprime el diff de `emet.config.json` antes de escribir. `emet config explain` describe cada clave; `emet config set <key>=<value>` cambia una sin terminal. Consulta la [referencia de configuración](../reference/configuration.md#claves-que-maneja-el-editor).
 
 Dentro de una sesión, `/emet:init` hace lo mismo que `emet init` (`$emet:init` en Codex). `emet init` deja un marcador `TODO(emet):` en los archivos `docs/agents/*.md` generados para todo lo que no puede inferir por sí mismo, como un bloqueo compartido de la base de datos de pruebas o la propiedad del esquema; complétalos. `emet preflight` se niega a despachar mientras quede alguno.
 
