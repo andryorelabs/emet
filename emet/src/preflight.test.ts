@@ -989,7 +989,7 @@ describe("findTodoMarkers", () => {
     const templatesDirectory = path.join(import.meta.dir, "..", "templates");
     const expectedMarkerCounts: Record<string, number> = {
       "emet.md.tpl": 3,
-      "issue-tracker-linear.md.tpl": 2,
+      "issue-tracker-linear.md.tpl": 1,
       "issue-tracker-github.md.tpl": 1,
       "issue-tracker-local.md.tpl": 0,
       "triage-labels-linear.md.tpl": 1,
@@ -1331,5 +1331,13 @@ describe("checkPhaseFiveRecordsLanded on a spec branch", () => {
     expect(
       await inside(directory, () => checkPhaseFiveRecordsLanded("main", directory, "spec/42")),
     ).toEqual({ ok: true });
+  });
+});
+
+describe("leftover TODO advice", () => {
+  test("points to emet config and emet init instead of recommending --force", () => {
+    const source = readFileSync(path.join(import.meta.dir, "preflight.ts"), "utf8");
+    expect(source).toContain('fill these in with "emet config" or "emet init" before dispatching');
+    expect(source).not.toContain("emet init --force");
   });
 });

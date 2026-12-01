@@ -2,7 +2,7 @@
 title: Справочник по конфигурации
 description: Каждый ключ emet.config.json со значением по умолчанию и смыслом.
 seoTitle: Справочник по конфигурации emet
-sourceHash: 88b4b132942fa39e
+sourceHash: d7898e480f2f3bed
 ---
 
 Каждый ключ `emet.config.json` со значением по умолчанию и смыслом. Источник истины — [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json). Термины соответствуют [GLOSSARY.md](../../GLOSSARY.md). Назад к [README](../../README.md).
@@ -334,6 +334,28 @@ sourceHash: 88b4b132942fa39e
 
 - `canvasIndex` (deprecated): путь к файлу дизайн-холста, который воркеры проверяют перед изменениями интерфейса.
 
+## Keys the editor handles
+
+`emet config` (меню разделов в терминале), `emet config get`, `emet config set` и `emet config explain` редактируют эти ключи, как и вопросы `emet init`. Все они читают один **Config catalog**, и тест падает, если на этой странице нет ключа, который есть в каталоге. См. [`emet config`](cli.md#emet-config) и [`emet init`](cli.md#emet-init).
+
+```bash
+emet config explain                      # every section with its keys
+emet config explain landing.mode         # what it is, allowed values, default, example, what it changes
+emet config set landing.mode=merge       # validated against the catalog and the loader
+emet config set landing.mode=merge --dry-run
+```
+
+| Menu section | Keys                                                                                                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracker      | [`tracker.kind`](#tracker)                                                                                                                                           |
+| Branches     | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
+| Landing      | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check   | [`commands.selfCheck`](#commands)                                                                                                                                    |
+| Schema       | [`schema.ownedPaths`](#schema)                                                                                                                                       |
+| Concurrency  | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+
+Значения-списки передаются в `config set` через запятую, например `commands.selfCheck="bun run check,bun run test"`. Значение, которое отклоняет каталог или загрузчик конфигурации, завершается с кодом `2`, перечисляет допустимые значения и ничего не записывает.
+
 ## Переменные окружения
 
 CLI читает эти переменные, все через `emet/src/env.ts`. Переменная с написанием `FORGE_` по-прежнему работает как запасной вариант для своего имени `EMET_` и один раз выводит предупреждение. Пустые значения считаются незаданными. `tools/env-docs.test.ts` поддерживает эту таблицу и код согласованными.
@@ -348,6 +370,7 @@ CLI читает эти переменные, все через `emet/src/env.ts
 | `EMET_MEM_RESERVE_GIB`        | `FORGE_MEM_RESERVE_GIB`        | Сколько ГиБ памяти остаётся свободными до выдачи слота воркера.                                                                                         |
 | `EMET_MEM_PER_WORKER_GIB`     | `FORGE_MEM_PER_WORKER_GIB`     | Сколько ГиБ памяти автоматическое ограничение числа воркеров закладывает на одного воркера.                                                             |
 | `EMET_AGENT_HOST`             |                                | Задайте `codex` при работе под агентным хостом Codex; любое другое значение означает Claude.                                                            |
+| `EMET_NO_UPDATE_NOTIFIER`     |                                | Задайте `1`, чтобы отключить ежедневное уведомление о выходе более новой версии emet.                                                                   |
 | `EMET_AUTO_UPDATE`            |                                | Задайте `0`, чтобы отключить `emet self update --auto` для автономной установки.                                                                        |
 | `EMET_RELEASE_BASE_URL`       |                                | Корень загрузки для `emet self update`: ресурсы читаются из `<root>/vX.Y.Z` или `<root>/latest`.                                                        |
 | `CODEX_HOME`                  |                                | Домашний каталог Codex; по умолчанию `~/.codex`. Только читается.                                                                                       |

@@ -8,6 +8,7 @@ import {
   resolveRepoRoot,
   type HandoffLauncher,
 } from "./config";
+import { reportCaught } from "./errors";
 import type { GateResult } from "./gate";
 import {
   defaultRunner,
@@ -18,7 +19,7 @@ import {
   type OrcaTabOutcome,
 } from "./launch";
 import { BINARY, LEGACY_PRODUCT, PRODUCT } from "./names";
-import { errorMessage, isObject } from "./narrow";
+import { isObject } from "./narrow";
 import {
   checkMemoryHeadroom,
   readHostResources,
@@ -283,7 +284,6 @@ export async function run(argv: string[], runner: CommandRunner = defaultRunner)
     else console.log(describeOutcome(outcome));
     if (!outcome.launched) process.exitCode = 1;
   } catch (error: unknown) {
-    console.error(errorMessage(error));
-    process.exitCode = error instanceof ForgeConfigError ? 2 : 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }

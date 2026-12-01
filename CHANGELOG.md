@@ -8,6 +8,29 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-01
+
+### Added
+
+- `emet config` opens a section menu on a terminal, and `emet config get`, `set` and `explain` work without one. `set` validates against a new config catalog and supports `--dry-run` and `--json`.
+- `emet init` asks its questions interactively on a terminal (tracker, Linear team and project, trunk, check command, after-spec mode, shared schema paths), shows what each one changes, confirms before writing and prints the equivalent command. Every question has a flag (`--tracker`, `--linear-team`, `--linear-project`, `--trunk`, `--check-cmd`, `--after-spec`, `--schema-paths`), and `--yes`, `--dry-run` and `--no-input` cover scripts and agents. `emet init --force` keeps the answers already in `emet.config.json`.
+- One mode resolver decides interaction, format, color and consent from the flags, `CI`, a detected agent and the terminal. `--yes` and `--no-input` are global flags.
+- Help is generated from the command registry: grouped root help, per-flag descriptions, `emet help <command>`, `emet help --all` and `--help --json`. A mistyped command suggests the closest commands.
+- `ACCESSIBLE=1` switches prompts to numbered line prompts, and `EMET_NO_UPDATE_NOTIFIER=1` turns the update notice off.
+
+### Changed
+
+- Errors share one shape (`✗ <what failed>`, the cause, `Try:`) with no stack trace outside `--verbose`. Usage errors exit 2, a cancelled prompt exits 130, and the `--json` envelope carries a stable `reason` and `next` steps.
+- The banner prints only on an interactive terminal, on stderr, and never before an error. Color follows `NO_COLOR`, `FORCE_COLOR`, `--no-color` and each stream's terminal. `emet setup` skips what is installed and ends with a summary.
+- The update notice goes to stderr after a command's output, once a day, for a person on a terminal. `emet doctor` points a pending update at `emet self update`.
+- The docs and all nine translations describe the new CLI behavior. `emet preflight` points leftover `TODO(emet):` markers to `emet config` and `emet init`.
+- `emet/` gains the pinned `@clack/prompts` and `@clack/core` dependencies.
+
+### Fixed
+
+- `emet self update --auto --child <plan>` is accepted, so the detached auto-update runs. It journals every outcome (`offline`, `failed`, `staged`, `updated`) and writes `lastCheckAt` only after a finished check.
+- A manual `emet self update` applies an already staged version without downloading it again, and names the held slot when one blocks the swap.
+
 ## [0.24.0] - 2026-11-29
 
 ### Changed
@@ -697,7 +720,8 @@ and this project adheres to
 - Per-repo configuration through `forge.config.json`.
 - `install.sh`, which installs the CLI, command and agents.
 
-[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/andryorelabs/emet/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/andryorelabs/emet/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/andryorelabs/emet/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/andryorelabs/emet/compare/v0.22.2...v0.23.0

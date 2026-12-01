@@ -39,6 +39,7 @@ import {
   resolveRepoRoot,
   type ForgeConfig,
 } from "./config";
+import { reportCaught } from "./errors";
 import { metricsParsers, type MetricsParser, type TranscriptFormat } from "./metrics";
 import { BINARY, LEGACY_RUN_DIR, RUN_DIR } from "./names";
 import { isObject } from "./narrow";
@@ -837,8 +838,7 @@ export async function run(argv: string[]): Promise<void> {
     if (note) console.error(note);
     await main(config);
   } catch (error: unknown) {
-    console.error(error);
-    process.exitCode = 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }
 

@@ -4,6 +4,7 @@ Status: Accepted (2026-11-03). Amended by [0036](0036-prompt-wording-changes-und
 Spec: #73 (S1)
 Amended by [0043](0043-reversible-setup-and-data-driven-uninstall.md): `install.sh` gains the `--uninstall` wrapper.
 Amended by [0044](0044-standalone-install-without-plugins.md): `install.sh` is removed and the installer is `emet self install`.
+Amended by [0051](0051-clack-prompts-as-the-pinned-runtime-dependency.md): `emet/` gains the exact-pinned runtime dependencies `@clack/prompts` and `@clack/core`, and no others.
 
 ## Context
 

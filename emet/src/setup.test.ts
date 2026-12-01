@@ -25,6 +25,7 @@ import {
   runSetup,
   restoreSetupItem,
   showNoticeOnce,
+  summarizeResults,
   appArmorProfileMessage,
   findAgentBrowserChrome,
   type SetupEnv,
@@ -936,6 +937,39 @@ describe("runSetup", () => {
     ]);
     expect(questions[0]).toContain("[Y/n]");
     expect(questions[1]).toContain("[y/N]");
+  });
+});
+
+describe("interactive setup and summary", () => {
+  test("an already installed item is not prompted for and reports already-present", async () => {
+    const present = stubItem("engram", { present: true });
+    const missing = stubItem("mascot", {});
+    const questions: string[] = [];
+    const results = await runSetup(
+      { yes: false, with: [], tty: true },
+      {
+        catalog: [present.item, missing.item],
+        ask: (question) => {
+          questions.push(question);
+          return Promise.resolve("y");
+        },
+      },
+    );
+    expect(questions).toHaveLength(1);
+    expect(results.map((result) => result.status)).toEqual(["already-present", "installed"]);
+    expect(present.installed).toEqual([]);
+  });
+
+  test("summarizeResults counts each status in a fixed order", () => {
+    expect(
+      summarizeResults([
+        { id: "a", status: "failed" },
+        { id: "b", status: "installed" },
+        { id: "c", status: "already-present" },
+        { id: "d", status: "installed" },
+      ]),
+    ).toBe("Summary: 2 installed, 1 already present, 1 failed");
+    expect(summarizeResults([])).toBe("Summary: nothing to do");
   });
 });
 

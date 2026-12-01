@@ -21,7 +21,7 @@ import { exitCodes } from "./exit-codes";
 import { appendEvent, type JournalDeps } from "./journal";
 import { stateDir } from "./names";
 import { readInstallState, type SelfDeps } from "./self-install";
-import { listOccupiedSlots } from "./slots";
+import { listOccupiedSlots, type SlotListEntry } from "./slots";
 
 /** What a detached `--auto` child does: apply a pending update, check for a new release, or both. */
 export interface AutoChildPlan {
@@ -39,8 +39,8 @@ export interface UpdateSeams {
   asset: string | null;
   /** Resolves to the bytes at `url`; rejects with `OfflineError` when the host is unreachable. */
   fetchBytes(url: string): Promise<Uint8Array>;
-  /** True when any worker slot of the host-wide pool is held by a live or idle run. */
-  slotHeld(): Promise<boolean>;
+  /** The first worker slot of the host-wide pool held by a live or idle run, or undefined when none is. */
+  slotHeld(): Promise<SlotBlocker | undefined>;
   verifyAttestation(file: string): Promise<"verified" | "skipped" | "failed">;
   /** The version a verified binary reports with `--version`, or null. */
   readVersion(binary: string): Promise<string | null>;
@@ -48,6 +48,13 @@ export interface UpdateSeams {
   runHostAdapters(binary: string, home: string): Promise<{ code: number; output: string }>;
   /** Starts the `--auto` work in a detached child, as `self update --auto --child <plan>`. */
   detach(plan: AutoChildPlan): void;
+}
+
+/** The worker slot that keeps an update from being applied. */
+export interface SlotBlocker {
+  index: number;
+  ticket: string;
+  repo: string;
 }
 
 /** A failure to reach the release host, which `--auto` treats as offline and keeps silent. */
@@ -65,6 +72,7 @@ interface PendingUpdate {
 interface AutoState {
   auto?: "on" | "off";
   lastCheckAt?: string;
+  checkStartedAt?: string;
 }
 
 interface UpdateLayout {
@@ -89,6 +97,7 @@ const RELEASE_REPOSITORY = "andryorelabs/emet";
 const DEFAULT_RELEASE_BASE_URL = `https://github.com/${RELEASE_REPOSITORY}/releases`;
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const AUTO_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CHECK_LEASE_MS = 5 * 60 * 1000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const CHILD_FLAG = "--child";
 const CHILD_PLAN_PATTERN = /^(?:pending|check)(?:,(?:pending|check))*$/;
@@ -126,6 +135,7 @@ function readAutoState(stateDirectory: string): AutoState {
   const state: AutoState = {};
   if (parsed.auto === "on" || parsed.auto === "off") state.auto = parsed.auto;
   if (typeof parsed.lastCheckAt === "string") state.lastCheckAt = parsed.lastCheckAt;
+  if (typeof parsed.checkStartedAt === "string") state.checkStartedAt = parsed.checkStartedAt;
   return state;
 }
 
@@ -317,15 +327,27 @@ async function applyStaged(
   current: { version: string; binary: string },
 ): Promise<number> {
   const { layout, seams } = run;
-  if (await seams.slotHeld()) {
+  const blocker = await seams.slotHeld();
+  if (blocker !== undefined) {
     const pending: PendingUpdate = {
       ...staged,
       stagedAt: run.deps.now().toISOString(),
     };
     writeFileSync(layout.pendingPath, `${JSON.stringify(pending, null, 2)}\n`);
+    journalUpdate(run, {
+      outcome: "staged",
+      from: current.version,
+      to: staged.version,
+      slot: blocker.index,
+      ticket: blocker.ticket,
+    });
     say(
       run,
-      `emet ${staged.version} is staged; a worker slot is held, so it is applied at the next session start`,
+      `Not applied yet: slot ${blocker.index} is held by ${blocker.ticket} (${blocker.repo})`,
+    );
+    say(
+      run,
+      `emet ${staged.version} is staged and applies at the next session start after the slot frees`,
     );
     return exitCodes.success;
   }
@@ -342,6 +364,15 @@ async function applyStaged(
   journalUpdate(run, { outcome: "updated", from: current.version, to: staged.version });
   say(run, `emet updated from ${current.version} to ${staged.version}`);
   return exitCodes.success;
+}
+
+/** Stamps the throttle file once a check reached the release host, so a failed check is retried. */
+function recordCheck(run: UpdateRun): void {
+  const { seams } = run;
+  writeAutoState(seams.stateDirectory, {
+    ...readAutoState(seams.stateDirectory),
+    lastCheckAt: run.deps.now().toISOString(),
+  });
 }
 
 async function updateOnce(
@@ -364,10 +395,20 @@ async function updateOnce(
   if (!plan.check) return exitCodes.success;
   const staged = await stageRelease(version, current, run.layout, run.seams);
   if (staged === undefined) {
+    if (run.auto) recordCheck(run);
     say(run, `emet ${current.version} is current; nothing to update`);
     return exitCodes.success;
   }
-  return applyStaged(run, staged, current);
+  const code = await applyStaged(run, staged, current);
+  if (run.auto && code === exitCodes.success) recordCheck(run);
+  return code;
+}
+
+/** Ends the lease a detached child holds, so the next session start is not held off by it. */
+function releaseCheckLease(run: UpdateRun): void {
+  const state = readAutoState(run.seams.stateDirectory);
+  delete state.checkStartedAt;
+  writeAutoState(run.seams.stateDirectory, state);
 }
 
 async function guardedUpdate(
@@ -381,7 +422,10 @@ async function guardedUpdate(
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     if (error instanceof OfflineError) {
-      if (run.auto) return exitCodes.success;
+      if (run.auto) {
+        journalUpdate(run, { outcome: "offline", reason });
+        return exitCodes.success;
+      }
     } else if (!(error instanceof UpdateFailure)) {
       journalUpdate(run, { outcome: "failed", reason });
       run.deps.error(`emet self update: ${reason}`);
@@ -390,10 +434,12 @@ async function guardedUpdate(
     journalUpdate(run, { outcome: "failed", reason, requested: version ?? "latest" });
     if (!run.auto) run.deps.error(`emet self update: ${reason}; the current version is unchanged`);
     return exitCodes.findings;
+  } finally {
+    if (run.auto) releaseCheckLease(run);
   }
 }
 
-/** Plans the `--auto` work from the throttle file, or returns undefined when there is none. */
+/** Plans the `--auto` work from the throttle file, or returns undefined when there is none. The child stamps `lastCheckAt`. */
 function planAuto(run: UpdateRun): AutoChildPlan | undefined {
   const { seams } = run;
   const state = readAutoState(seams.stateDirectory);
@@ -402,8 +448,27 @@ function planAuto(run: UpdateRun): AutoChildPlan | undefined {
   const check = Number.isNaN(last) || now.getTime() - last >= AUTO_INTERVAL_MS;
   const applyPending = existsSync(run.layout.pendingPath);
   if (!check && !applyPending) return undefined;
-  if (check) writeAutoState(seams.stateDirectory, { ...state, lastCheckAt: now.toISOString() });
+  const started =
+    state.checkStartedAt === undefined ? Number.NaN : Date.parse(state.checkStartedAt);
+  if (!Number.isNaN(started) && now.getTime() - started < CHECK_LEASE_MS) return undefined;
+  writeAutoState(seams.stateDirectory, { ...state, checkStartedAt: now.toISOString() });
   return { applyPending, check };
+}
+
+/** A manual update applies the staged version when it is the one asked for, else checks the host. */
+function manualPlan(
+  run: UpdateRun,
+  version: string | undefined,
+  fallback: { version: string; binary: string },
+): AutoChildPlan {
+  const binary = currentBinary(run.layout, fallback.binary);
+  const installed = versionOfBinary(run.layout, binary, fallback.version);
+  const pending = readPending(run.layout);
+  const stagedWanted =
+    pending !== undefined &&
+    pending.version !== installed &&
+    (version === undefined || version === pending.version);
+  return stagedWanted ? { applyPending: true, check: false } : { applyPending: false, check: true };
 }
 
 /**
@@ -446,7 +511,8 @@ export async function runSelfUpdateWith(
   const run: UpdateRun = { deps, seams, layout, auto: parsed.auto };
   const fallback = { version: install.version, binary: install.binary };
   if (!parsed.auto) {
-    return guardedUpdate(run, { applyPending: false, check: true }, parsed.version, fallback);
+    const plan = manualPlan(run, parsed.version, fallback);
+    return guardedUpdate(run, plan, parsed.version, fallback);
   }
   if (parsed.childPlan !== undefined) {
     return guardedUpdate(run, parsed.childPlan, undefined, fallback);
@@ -454,6 +520,13 @@ export async function runSelfUpdateWith(
   const plan = planAuto(run);
   if (plan !== undefined) seams.detach(plan);
   return exitCodes.success;
+}
+
+/** The first slot whose run is live or idle, or undefined when every slot is dead. */
+export function firstBlocker(entries: readonly SlotListEntry[]): SlotBlocker | undefined {
+  const held = entries.find((entry) => entry.verdict !== "dead");
+  if (held === undefined) return undefined;
+  return { index: held.index, ticket: held.holder.ticket, repo: held.holder.repoRoot };
 }
 
 function platformAsset(): string | null {
@@ -535,10 +608,7 @@ export function processUpdateSeams(deps: SelfDeps): UpdateSeams {
     stateDirectory: directory,
     asset: platformAsset(),
     fetchBytes: fetchReleaseBytes,
-    slotHeld: async () =>
-      (await listOccupiedSlots(path.join(directory, "slots"))).some(
-        (entry) => entry.verdict !== "dead",
-      ),
+    slotHeld: async () => firstBlocker(await listOccupiedSlots(path.join(directory, "slots"))),
     verifyAttestation: verifyWithGh,
     readVersion: readBinaryVersion,
     runHostAdapters: runInstallFrom,

@@ -2,7 +2,7 @@
 title: 架构
 description: emet/src 的代码地图，以及 /emet 提示词如何驱动它。
 seoTitle: emet 架构
-sourceHash: ac65f41cf78af13e
+sourceHash: 5259dac7793365cc
 ---
 
 `emet/src` 的代码地图，以及 `/emet` 提示词如何驱动它。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)；这种结构背后的决策见 [docs/adr](../adr/README.md)。遇到问题时，参见[故障排除](../troubleshooting.md)。
@@ -39,9 +39,14 @@ sourceHash: ac65f41cf78af13e
 
 **设置、安装与审计**
 
-- `init.ts` 写入配置和文档骨架；`config.ts` 读取 `emet.config.json`（旧版 `forge.config.json` 仍会读取）；`names.ts` 把名称解析为其当前或旧版写法。
+- `help.ts` 根据命令注册表渲染分组的根帮助、每个命令的帮助和拼写建议。
+- `init.ts` 写入配置和文档骨架，`init-wizard.ts` 在交互式终端上提出其问题；`config.ts` 读取 `emet.config.json`（旧版 `forge.config.json` 仍会读取）；`names.ts` 把名称解析为其当前或旧版写法。
 - `doctor.ts` 是批量扫描；`preflight.ts` 检查派发卫生；`dependencies.ts` 和 `skills.ts`（mattpocock-skills 契约）检查运行所需的内容；`map.ts` 写入代码库概览；`plugin-detect.ts` 报告已安装的插件。
 - `setup.ts` 安装可选的附加项，`setupledger.ts` 记录每次更改以便撤销，`settingsapply.ts` 保存推荐的 Claude Code 设置。
+- `mode.ts` 根据标志、环境和终端解析 Mode（交互、格式、颜色和同意），因此没有命令需要自己检查终端。
+- `prompt.ts` 是 Prompt 适配器：基于 `@clack/prompts` 的 clack、accessible 和 none 模式（ADR-0051）。
+- `config-catalog.ts` 是 Config catalog：每个可编辑的配置键及其说明、允许的值、默认值和示例。
+- `config-edit.ts` 是 `emet config` 背后的纯编辑核心：它应用补丁、验证、渲染 diff 并写入 `emet.config.json`。`config-cmd.ts` 是命令本身：分区菜单、`get`、`set` 和 `explain`。
 - `self.ts`、`self-install.ts`、`self-source.ts`、`self-types.ts`、`self-update.ts`、`self-host-claude.ts` 和 `self-host-codex.ts` 实现 `emet self`：安装、源码安装、更新以及各宿主的文件。`hooks-merge.ts` 把 emet 的钩子合并到宿主设置中，`uninstall.ts` 依据台账撤销一次安装，`migrate.ts` 迁移旧名称，`update-notice.ts` 和 `whats-new.ts` 向用户告知新版本，`embedded-tree.generated.ts` 保存嵌入编译后二进制文件中的文件。
 - `assets.ts` 读取这些嵌入的文件。
 

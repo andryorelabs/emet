@@ -22,79 +22,44 @@
  * (the tool never actually ran), `3` internal error.
  */
 
+import os from "node:os";
 import path from "node:path";
 import { format } from "node:util";
 
 import { EMET_VERSION } from "../src/assets";
+import { isColorEnabled } from "../src/color";
 import {
+  COMMANDS,
   COMMANDS_WITH_BANNER,
   COMMANDS_WITH_OWN_HELP,
-  commandHelp,
   findCommand,
   outcomeCode,
   type CommandSpec,
 } from "../src/commands";
 import { failureEnvelope, stringifySorted, successEnvelope, type Envelope } from "../src/envelope";
-import { exitCodeFor } from "../src/errors";
+import {
+  EmetError,
+  exitCodeFor,
+  renderError,
+  takeReportedError,
+  toEmetError,
+  type NextStep,
+} from "../src/errors";
 import { currentExitCode } from "../src/exit-code";
 import { exitCodes } from "../src/exit-codes";
 import { parseGlobalFlags, unknownFlags, type GlobalFlags } from "../src/flags";
+import {
+  commandHelpData,
+  renderCommandHelp,
+  renderRootHelp,
+  rootHelpData,
+  suggestCommand,
+} from "../src/help";
+import { resolveMode, type Mode } from "../src/mode";
 import { stateDir } from "../src/names";
-import { updateNotice } from "../src/update-notice";
-
-const USAGE = `usage: emet <command> [...args]
-
-commands:
-  migrate   [--dry-run]  — rename a legacy repo to the emet names
-  init      [--tracker linear|github|local] [--force]
-  doctor    [--all] [<path> ...]  — read-only fleet sweep, defaults to cwd
-  preflight [--run <id>] [--post-dispatch]
-  skill-path <name>  — print the absolute SKILL.md path of a mattpocock-skills skill
-  claims    --reserve <ticket> --run <id> --anchor <pid> | --release <ticket> | --list | --prune [--dry-run]
-  slots     --acquire --run <id> --anchor <pid> --ticket <ticket> | --release --run <id> | --release-index <index> | --list
-  land      --spec <s> --branch <integration> --tickets <id,...>  — merge an integration branch into local trunk (landing.mode merge)
-  spec-branch  ensure|integrate|status|sync|land|abandon --spec <id>  — the spec branch that collects every integrated wave (landing.unit spec)
-  cleanup   [--run <id> | --all] [--dry-run] [--force]  — bare: reclaim closed or dead runs whose work landed; --run: this run; --all: repo-wide branch sweep
-  usage     [--session <id> | --file <path>] [--stalled [--minutes N]] [--project-dir <path>]
-  handoff   --check <path> | --render <path>
-  launch    <spec-id> --wave <n>  — start a wave as a detached session (\`claude --bg\` on Claude Code, \`codex exec\` on Codex) and open its Orca tab per handoff.launcher
-  lock-reason --run <id> --ticket <ticket> [--anchor <pid>]  — the \`git worktree lock\` reason a worker writes at bootstrap
-  assess    --base <ref> --head <ref>  — classify a diff as passive|medium|high and pick the reviewer model
-  status    [--spec <id>]  — Working / Checking / Ready / Needs-decision per wave as JSON + a summary line (\`emet status --help\` documents the JSON)
-  surfaces  --check <file.json | ->  — reject overlapping allowed-surface globs between a wave's tickets
-  verify    <ticket>  — post-worker enforcement check
-  review-package <base> <head>  — review range package
-  review    --ticket <ticket> [--round <n>]
-  dispatch  --role worker --run <id> --ticket <id> --prompt-file <f> [--wait]  — start a Codex worker (Codex host)
-  review-run --package <dir> --tier <tier>  — run a Codex review (Codex host)
-  ask       --run <id> --ticket <ticket> (--body <text> | --wait <n> [--slice <seconds>])  — worker mailbox: ask the coordinator, or wait for the reply (exit 0 reply, 3 slice timeout, 4 expired)
-  inbox     --run <id>  — open worker questions as JSON
-  reply     --run <id> --ticket <ticket> --id <n> --body <text>  — answer a worker question
-  approve   --run <id>
-  results   --run <id> [--ticket <ticket>]
-  materialize-log --run <id> [--ticket <ticket> --id <tracker-id>]
-  gate      <ticket> [--run <id>]  — merge|hold|chain|stop decision as JSON
-  validate  --spec <id> | --file <path>
-  spec-merge --spec <id> [--deltas-dir]
-  tracker   create-spec|create-ticket|read|frontier|set-state|comment|close  — local tracker over .scratch/ (JSON on stdout)
-  map       [--refresh]
-  metrics   [--run <id>]
-  ci        [--pr <n>] [--wait] [--rerun-flakes]  — wait for a PR's checks and rerun flakes
-  chain     --spec <s> --wave <n>  — gate a wave and launch the next one
-  insights  [--since <t>] [--repo <r>] [--all] [--json]  — report on the journal: runs by origin, gate decisions, interventions, launches
-  run       current  — run subcommands; \`current\` prints the active run
-  memory    search|save  — search and save cross-run lessons in Engram; an Engram problem never fails the command
-  promote   --spec <s> [--dry-run]  — promote develop to main after a spec lands
-  deploy-check  — run the configured post-deploy check
-  fleet     list|set|launch  — list, set and launch across repos
-  setup     [--yes] [--with <items>] [--list]  — install the optional extras
-  uninstall [--dry-run] [--yes] [--purge]  — remove the install, its guard hooks and the setup extras
-  self      install [latest|X.Y.Z] [--dry-run] [--force] [--from <checkout>] | update  — install or update the standalone emet binary
-  whats-new [--hook]  — print a one-time notice after emet updates
-  guard     — Claude Code PreToolUse hook (reads hook JSON on stdin); see src/guard.ts
-  selftest  — run this CLI's own unit tests (source installs only)
-  --version — print the emet version
-`;
+import { detectEmetPlugin } from "../src/plugin-detect";
+import { readInstallState } from "../src/self-install";
+import { readStagedUpdate, updateNotice, type SlotBlocker } from "../src/update-notice";
 
 /** What a command run left behind: its exit code and, under `--json`, the stdout it printed. */
 interface CommandOutcome {
@@ -103,13 +68,13 @@ interface CommandOutcome {
 }
 
 /**
- * Writes the brand banner to stdout. Skipped when the invocation asks for
- * machine-readable output with `--json`.
+ * Writes the brand banner to stderr, only on an interactive terminal and never
+ * with `--json`.
  */
-async function printBanner(json: boolean): Promise<void> {
-  if (json) return;
-  const { renderBanner } = await import("../src/banner");
-  process.stdout.write(renderBanner(process.stdout, process.env));
+async function printBanner(mode: Mode): Promise<void> {
+  const { bannerFor } = await import("../src/banner");
+  const banner = bannerFor(mode, process.stderr, process.env);
+  if (banner !== null) process.stderr.write(banner);
 }
 
 function emitEnvelope(envelope: Envelope): void {
@@ -173,6 +138,11 @@ function reportOutcome(spec: CommandSpec, outcome: CommandOutcome): void {
     emitEnvelope(successEnvelope(data));
     return;
   }
+  const reported = takeReportedError();
+  if (reported !== undefined) {
+    emitEnvelope(failureEnvelope(reported, data));
+    return;
+  }
   emitEnvelope({
     ok: false,
     data,
@@ -180,32 +150,91 @@ function reportOutcome(spec: CommandSpec, outcome: CommandOutcome): void {
       code: outcomeCode(spec.name, outcome.exitCode),
       message: `emet ${spec.name} exited with code ${outcome.exitCode}`,
       fix: "Re-run without --json to read the full output.",
+      reason: `exit-${outcome.exitCode}`,
+      next: [{ command: "emet", argv: [spec.name] }],
     },
   });
 }
 
-function reportUsageError(json: boolean, message: string, fix: string, plain: string): void {
+function reportUsageError(
+  mode: Mode,
+  message: string,
+  fix: string,
+  reason: string,
+  code: "usage" | "invalid-flag-value" = "usage",
+  next: readonly NextStep[] = [{ command: "emet", argv: ["help"] }],
+): void {
+  const error = new EmetError(code, message, fix, exitCodes.usage, { reason, next });
   process.exitCode = exitCodes.usage;
-  if (json) emitEnvelope({ ok: false, data: null, error: { code: "usage", message, fix } });
-  else console.error(plain);
+  if (mode.format === "json") emitEnvelope(failureEnvelope(error));
+  else console.error(renderError(error, mode, { color: stderrColor() }));
 }
 
-async function printUpdateNotice(json: boolean): Promise<void> {
+function stderrColor(): boolean {
+  return isColorEnabled({
+    env: process.env,
+    isTTY: process.stderr.isTTY,
+    noColorFlag: process.argv.includes("--no-color"),
+  });
+}
+
+/** The first value flag of `spec` that `args` names without a value, or undefined. */
+function valuelessFlag(spec: CommandSpec, args: readonly string[]): string | undefined {
+  const valueFlags = new Set(spec.flags.filter((flag) => flag.value).map((flag) => flag.name));
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index] ?? "";
+    if (token === "--") return undefined;
+    if (!valueFlags.has(token)) continue;
+    const following = args[index + 1];
+    if (following === undefined || following.startsWith("--")) return token;
+    index += 1;
+  }
+  return undefined;
+}
+
+async function listSlotBlockers(): Promise<readonly SlotBlocker[]> {
+  const { listOccupiedSlots } = await import("../src/slots");
+  const entries = await listOccupiedSlots(path.join(stateDir(), "slots"));
+  return entries
+    .filter((entry) => entry.verdict !== "dead")
+    .map((entry) => ({
+      slot: entry.index,
+      ticket: entry.holder.ticket,
+      repo: path.basename(entry.holder.repoRoot),
+    }));
+}
+
+async function printUpdateNotice(mode: Mode): Promise<void> {
+  const plugin = detectEmetPlugin(os.homedir());
+  const standalone = readInstallState(os.homedir())?.mode === "standalone";
   const notice = await updateNotice({
     current: EMET_VERSION,
-    isTTY: process.stderr.isTTY,
-    json,
+    mode,
+    env: process.env,
+    plugin: plugin.claude || plugin.codex || !standalone,
+    staged: mode.interactive ? await readStagedUpdate(os.homedir(), listSlotBlockers) : null,
     now: new Date(),
     cacheFile: path.join(stateDir(), "update-check.json"),
   });
   if (notice !== null) console.error(notice);
 }
 
+/** Prints the root help; `all` adds the plumbing commands. */
+async function printRootHelp(flags: GlobalFlags, mode: Mode, all: boolean): Promise<void> {
+  await printBanner(mode);
+  if (flags.json) emitEnvelope(successEnvelope(rootHelpData(COMMANDS, mode, all)));
+  else process.stdout.write(renderRootHelp(COMMANDS, mode, all));
+}
+
 /** Handles the invocations that name no command; true when it fully handled `head`. */
-async function handleTopLevel(head: string | undefined, flags: GlobalFlags): Promise<boolean> {
+async function handleTopLevel(
+  head: string | undefined,
+  rest: readonly string[],
+  flags: GlobalFlags,
+  mode: Mode,
+): Promise<boolean> {
   if (head === undefined) {
-    await printBanner(flags.json);
-    reportUsageError(flags.json, "no command given", "Run `emet --help`.", USAGE);
+    reportUsageError(mode, "no command given", "Run `emet help`.", "no-command");
     return true;
   }
   if (head === "--version" || head === "-v") {
@@ -213,13 +242,25 @@ async function handleTopLevel(head: string | undefined, flags: GlobalFlags): Pro
     else console.log(EMET_VERSION);
     return true;
   }
-  if (head === "--help" || head === "-h" || head === "help") {
-    await printBanner(flags.json);
-    if (flags.json) emitEnvelope(successEnvelope({ usage: USAGE }));
-    else console.log(USAGE);
+  if (head === "--help" || head === "-h") {
+    await printRootHelp(flags, mode, rest.includes("--all"));
     return true;
   }
   return false;
+}
+
+function reportUnknownCommand(name: string, mode: Mode): void {
+  const suggestions = suggestCommand(name, COMMANDS);
+  const hint =
+    suggestions.length > 0
+      ? `Did you mean ${suggestions.map((suggestion) => `emet ${suggestion}`).join(", ")}? `
+      : "";
+  reportUsageError(
+    mode,
+    `unknown command "${name}"`,
+    `${hint}Run \`emet help\`.`,
+    "unknown-command",
+  );
 }
 
 async function runHelp(spec: CommandSpec, commandArgs: string[], json: boolean): Promise<void> {
@@ -228,32 +269,54 @@ async function runHelp(spec: CommandSpec, commandArgs: string[], json: boolean):
     process.exitCode = outcome.exitCode;
     return;
   }
-  const help = commandHelp(spec);
-  if (json) emitEnvelope(successEnvelope({ usage: help }));
-  else process.stdout.write(help);
+  if (json) emitEnvelope(successEnvelope(commandHelpData(spec)));
+  else process.stdout.write(renderCommandHelp(spec));
 }
+
+/** `emet help [--all | <command>]`: the same output as `--help` on the root or the command. */
+async function runHelpCommand(
+  rest: readonly string[],
+  flags: GlobalFlags,
+  mode: Mode,
+): Promise<void> {
+  const name = rest.slice(rest.indexOf("help") + 1).find((token) => !token.startsWith("-"));
+  if (name === undefined) {
+    await printRootHelp(flags, mode, rest.includes("--all"));
+    return;
+  }
+  const spec = findCommand(name);
+  if (spec === undefined) {
+    reportUnknownCommand(name, mode);
+    return;
+  }
+  await runHelp(spec, ["--help"], flags.json);
+}
+
+/** Global flags the dispatcher forwards to a command only when that command declares them. */
+const GLOBAL_PASSTHROUGH_FLAGS: ReadonlySet<string> = new Set(["--json", "--yes", "--no-input"]);
 
 async function main(): Promise<void> {
   const { flags, rest } = parseGlobalFlags(process.argv.slice(2));
+  const mode = resolveMode(process.argv.slice(2), process.env, process);
   if (flags.noColor) process.env.NO_COLOR = "1";
   const head = rest.find((token) => token !== "--json");
 
-  if (await handleTopLevel(head, flags)) return;
+  if (head === "help") {
+    await runHelpCommand(rest, flags, mode);
+    return;
+  }
+  if (await handleTopLevel(head, rest, flags, mode)) return;
   const spec = head === undefined ? undefined : findCommand(head);
   if (head === undefined || spec === undefined) {
-    reportUsageError(
-      flags.json,
-      `unknown command "${head}"`,
-      "Run `emet --help`.",
-      `emet: unknown command "${head}"\n\n${USAGE}`,
-    );
+    reportUnknownCommand(String(head), mode);
     return;
   }
 
   const headIndex = rest.indexOf(head);
-  const acceptsJson = spec.flags.some((flag) => flag.name === "--json");
+  const declaredFlags = new Set(spec.flags.map((flag) => flag.name));
   const commandArgs = rest.filter(
-    (token, index) => index !== headIndex && (token !== "--json" || acceptsJson),
+    (token, index) =>
+      index !== headIndex && (!GLOBAL_PASSTHROUGH_FLAGS.has(token) || declaredFlags.has(token)),
   );
 
   if (flags.help) {
@@ -265,20 +328,32 @@ async function main(): Promise<void> {
   if (unknown.length > 0) {
     const named = unknown.join(", ");
     const fix = `Run \`emet ${spec.name} --help\` for the accepted flags.`;
+    reportUsageError(mode, `unknown flag ${named}`, fix, "unknown-flag", "usage", [
+      { command: "emet", argv: [spec.name, "--help"] },
+    ]);
+    return;
+  }
+
+  const valueless = valuelessFlag(spec, commandArgs);
+  if (valueless !== undefined) {
     reportUsageError(
-      flags.json,
-      `unknown flag ${named}`,
-      fix,
-      `emet ${spec.name}: unknown flag ${named}\n${fix}`,
+      mode,
+      `${valueless} needs a value`,
+      `Pass a value, for example \`${valueless} <value>\`, or run \`emet ${spec.name} --help\`.`,
+      "missing-flag-value",
+      "invalid-flag-value",
+      [{ command: "emet", argv: [spec.name, "--help"] }],
     );
     return;
   }
 
-  if (COMMANDS_WITH_BANNER.has(spec.name)) await printBanner(flags.json);
   const outcome = await runCommand(spec, commandArgs, flags.json);
+  if (COMMANDS_WITH_BANNER.has(spec.name) && outcome.exitCode === exitCodes.success) {
+    await printBanner(mode);
+  }
   if (flags.json) reportOutcome(spec, outcome);
   else process.exitCode = outcome.exitCode;
-  if (spec.name !== "guard") await printUpdateNotice(flags.json);
+  if (spec.name !== "guard") await printUpdateNotice(mode);
 }
 
 process.once("SIGINT", () => {
@@ -293,10 +368,8 @@ try {
   if (flags.json) {
     emitEnvelope(failureEnvelope(error));
   } else {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`emet: ${message}`);
-    if (flags.verbose && error instanceof Error && error.stack !== undefined) {
-      console.error(error.stack);
-    }
+    const mode = resolveMode(process.argv.slice(2), process.env, process);
+    const wrapped = toEmetError(error, exitCodes.internal);
+    console.error(renderError(wrapped, mode, { verbose: flags.verbose, color: stderrColor() }));
   }
 }

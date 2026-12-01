@@ -34,9 +34,14 @@ Each module has a `*.test.ts` beside it. `tools/architecture-map.test.ts` fails 
 
 **Setup, install and audit**
 
-- `init.ts` writes the config and the doc skeleton; `config.ts` reads `emet.config.json` (the legacy `forge.config.json` is still read); `names.ts` resolves a name to its current or legacy spelling.
+- `help.ts` renders the grouped root help, each command's help and the typo suggestions from the command registry.
+- `init.ts` writes the config and the doc skeleton, and `init-wizard.ts` asks its questions on an interactive terminal; `config.ts` reads `emet.config.json` (the legacy `forge.config.json` is still read); `names.ts` resolves a name to its current or legacy spelling.
 - `doctor.ts` is the fleet sweep; `preflight.ts` checks dispatch hygiene; `dependencies.ts` and `skills.ts` (the mattpocock-skills contract) check what a run needs; `map.ts` writes the codebase brief; `plugin-detect.ts` reports which plugins are installed.
 - `setup.ts` installs the optional extras, `setupledger.ts` records each change so it can be undone, and `settingsapply.ts` holds the recommended Claude Code settings.
+- `mode.ts` resolves the Mode (interactive, format, color and consent) from the flags, the environment and the terminal, so no command checks for a terminal itself.
+- `prompt.ts` is the Prompt adapter: clack, accessible and none modes over `@clack/prompts` (ADR-0051).
+- `config-catalog.ts` is the Config catalog: every editable config key with its explanation, allowed values, default and example.
+- `config-edit.ts` is the pure edit core behind `emet config`: it applies a patch, validates it, renders the diff and writes `emet.config.json`. `config-cmd.ts` is the command: the section menu, `get`, `set` and `explain`.
 - `self.ts`, `self-install.ts`, `self-source.ts`, `self-types.ts`, `self-update.ts`, `self-host-claude.ts` and `self-host-codex.ts` implement `emet self`: install, source installs, updates and the per-host files. `hooks-merge.ts` merges the emet hooks into the host settings, `uninstall.ts` undoes an install from the ledger, `migrate.ts` moves legacy names, `update-notice.ts` and `whats-new.ts` tell the person about new releases, and `embedded-tree.generated.ts` holds the files embedded in the compiled binary.
 - `assets.ts` reads those embedded files.
 

@@ -19,6 +19,7 @@ import {
   resolveRepoRoot,
   type ForgeConfig,
 } from "./config";
+import { reportCaught } from "./errors";
 import { present } from "./present";
 
 const REQUIRED_SECTIONS = [
@@ -255,8 +256,7 @@ export async function run(argv: string[]): Promise<void> {
     if (note) console.error(note);
     await main(config);
   } catch (error: unknown) {
-    console.error(error);
-    process.exitCode = 1;
+    process.exitCode = reportCaught(error, 1);
   }
 }
 

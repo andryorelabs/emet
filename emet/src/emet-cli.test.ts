@@ -27,13 +27,12 @@ function runCli(args: string[]): { stdout: string; stderr: string; exitCode: num
 }
 
 describe("emet --help", () => {
-  test("lists exactly the COMMANDS registry names plus --version", () => {
-    const result = runCli(["--help"]);
+  test("help --all lists exactly the COMMANDS registry names", () => {
+    const result = runCli(["help", "--all"]);
     const listed = result.stdout
       .split("\n")
-      .filter((line) => /^ {2}\S/.test(line))
-      .map((line) => line.trim().split(/\s+/)[0] ?? "")
-      .filter((name) => name !== "--version");
+      .filter((line) => /^ {2}\S/.test(line) && !line.startsWith("  emet "))
+      .map((line) => line.trim().split(/\s+/)[0] ?? "");
     const registered = COMMANDS.map((command) => command.name);
     const missing = registered.filter((name) => !listed.includes(name));
     const extra = listed.filter((name) => !registered.includes(name));
@@ -100,6 +99,60 @@ describe("emet CLI", () => {
     expect(runCli(["nope"]).exitCode).toBe(2);
   });
 
+  test("a mistyped command prints one line with the closest command and emet help", () => {
+    const result = runCli(["doctr"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(
+      '✗ unknown command "doctr"\nTry: Did you mean emet doctor? Run `emet help`.\n',
+    );
+  });
+
+  test("a mistyped command under --json is one failure envelope with the suggestion", () => {
+    const result = runCli(["doctr", "--json"]);
+    expect(result.exitCode).toBe(2);
+    expect(parseEnvelope(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "usage", fix: "Did you mean emet doctor? Run `emet help`." },
+    });
+  });
+
+  test("root help groups human commands, hides plumbing and ends with the docs link", () => {
+    const result = runCli(["--help"]);
+    expect(result.exitCode).toBe(0);
+    for (const title of ["Set up", "Work", "Maintain"])
+      expect(result.stdout).toContain(`${title}\n`);
+    expect(result.stdout).not.toContain("  claims ");
+    expect(result.stdout).toContain("emet help --all");
+    expect(result.stdout).toContain("https://emet.andryore.dev");
+    expect(runCli(["help"]).stdout).toBe(result.stdout);
+  });
+
+  test("help <command> equals <command> --help and --json returns the same data", () => {
+    const viaHelp = runCli(["help", "init"]);
+    const viaFlag = runCli(["init", "--help"]);
+    expect(viaHelp.exitCode).toBe(0);
+    expect(viaHelp.stdout).toBe(viaFlag.stdout);
+    expect(viaHelp.stdout).toContain("--tracker <linear|github|local>");
+    const json = parseEnvelope(runCli(["init", "--help", "--json"]).stdout);
+    expect(json).toMatchObject({ ok: true, data: { name: "init", usage: viaHelp.stdout } });
+    expect(parseEnvelope(runCli(["help", "init", "--json"]).stdout)).toEqual(json);
+  });
+
+  test("help <command> for a command with its own help never runs the command", () => {
+    for (const name of ["map", "status", "land"]) {
+      const viaHelp = runCli(["help", name]);
+      expect(viaHelp.stdout).toBe(runCli([name, "--help"]).stdout);
+      expect(viaHelp.stdout).toContain("usage:");
+    }
+  });
+
+  test("help for an unknown command suggests like the dispatcher does", () => {
+    const result = runCli(["help", "doctr"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Did you mean emet doctor?");
+  });
+
   test("--help --json wraps the usage in an envelope", () => {
     const result = runCli(["--help", "--json"]);
     expect(result.exitCode).toBe(0);
@@ -143,4 +196,101 @@ describe("emet CLI", () => {
       child.kill("SIGKILL");
     }
   }, 20_000);
+});
+
+describe("emet self update --auto --child", () => {
+  test("is accepted by the self command", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "emet-child-"));
+    try {
+      const result = Bun.spawnSync(["bun", entry, "self", "update", "--auto", "--child", "check"], {
+        env: { ...process.env, NO_COLOR: "1", HOME: home },
+      });
+      expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual({
+        code: 0,
+        stderr: "",
+      });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("global --yes and --no-input", () => {
+  test.each(["--yes", "--no-input"])(
+    "%s is accepted by a command that does not declare it",
+    (flag) => {
+      const home = mkdtempSync(path.join(tmpdir(), "emet-global-"));
+      try {
+        const result = Bun.spawnSync(["bun", entry, "self", "update", flag], {
+          env: { ...process.env, NO_COLOR: "1", HOME: home },
+        });
+        expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual({
+          code: 0,
+          stderr: "",
+        });
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe("value flags without a value", () => {
+  test("a value flag with no value is a usage error with exit 2", () => {
+    const result = runCli(["init", "--tracker"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("✗ --tracker needs a value");
+    expect(result.stderr).toContain("Try:");
+  });
+
+  test("a value flag followed by another flag is a usage error under --json", () => {
+    const result = runCli(["init", "--tracker", "--json"]);
+    expect(result.exitCode).toBe(2);
+    expect(parseEnvelope(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "invalid-flag-value", reason: "missing-flag-value" },
+    });
+  });
+  test("init --tracker nope exits 2 with the allowed values and no stack frame", () => {
+    const result = runCli(["init", "--tracker", "nope"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("linear|github|local");
+    expect(result.stderr).not.toMatch(/^\s+at .+\(.+:\d+:\d+\)/m);
+    expect(result.stderr).not.toMatch(/^\s+at \S+:\d+:\d+$/m);
+  });
+
+  test("init --tracker nope --json carries the real message and a semantic reason", () => {
+    const result = runCli(["init", "--tracker", "nope", "--json"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = parseEnvelope(result.stdout);
+    expect(JSON.stringify(envelope)).toContain("must be one of");
+    expect(JSON.stringify(envelope)).not.toMatch(/"reason":\s*"exit-/);
+  });
+
+  test.skipIf(process.platform === "darwin")(
+    "a failing interactive command prints no banner before the error",
+    () => {
+      const stripped = new Set([
+        "CLAUDECODE",
+        "CODEX_SANDBOX",
+        "CODEX_THREAD_ID",
+        "CODEX_CI",
+        "AI_AGENT",
+        "CI",
+      ]);
+      const env: Record<string, string> = { NO_COLOR: "1" };
+      for (const [name, value] of Object.entries(process.env)) {
+        if (value !== undefined && !stripped.has(name)) env[name] = value;
+      }
+      const scriptArgs =
+        process.platform === "darwin"
+          ? ["script", "-q", "/dev/null", "bun", entry, "init", "--tracker", "nope"]
+          : ["script", "-qec", `bun ${entry} init --tracker nope`, "/dev/null"];
+      const result = Bun.spawnSync(scriptArgs, { env: env, stdin: new Blob(["x"]) });
+      const output = result.stdout.toString();
+      const failIndex = output.indexOf("\u2717");
+      expect(failIndex).toBeGreaterThanOrEqual(0);
+      expect(output.slice(0, failIndex)).not.toContain("workflow for Claude Code");
+    },
+  );
 });

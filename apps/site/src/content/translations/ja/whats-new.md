@@ -2,8 +2,33 @@
 title: 新機能
 description: emet のリリースノート。各バージョンでの変更点をまとめています。
 seoTitle: "emet の新機能: リリースノート"
-sourceHash: d1aec3b799b135eb
+sourceHash: 610e4318cc16e6f1
 ---
+
+## 0.25.0
+
+2026-12-01
+
+### 追加
+
+- `emet config` はターミナルでセクションメニューを開き、`emet config get`、`set`、`explain` はターミナルなしでも動作します。`set` は新しい設定カタログに対して検証し、`--dry-run` と `--json` に対応します。
+- `emet init` はターミナルで質問を対話的に行い（トラッカー、Linear のチームとプロジェクト、トランク、チェックコマンド、スペック後のモード、共有スキーマのパス）、それぞれが何を変えるかを示し、書き込む前に確認し、同等のコマンドを出力します。すべての質問にフラグがあり（`--tracker`、`--linear-team`、`--linear-project`、`--trunk`、`--check-cmd`、`--after-spec`、`--schema-paths`）、`--yes`、`--dry-run`、`--no-input` がスクリプトとエージェントに対応します。`emet init --force` は `emet.config.json` にすでにある回答を保持します。
+- 1 つのモードリゾルバーが、フラグ、`CI`、検出されたエージェント、ターミナルから、対話、フォーマット、色、同意を決定します。`--yes` と `--no-input` はグローバルフラグです。
+- ヘルプはコマンドレジストリから生成されます。グループ化されたルートヘルプ、フラグごとの説明、`emet help <command>`、`emet help --all`、`--help --json` です。誤入力されたコマンドには、最も近いコマンドが提案されます。
+- `ACCESSIBLE=1` はプロンプトを番号付きの行プロンプトに切り替え、`EMET_NO_UPDATE_NOTIFIER=1` は更新通知をオフにします。
+
+### 変更
+
+- エラーは 1 つの形式（`✗ <what failed>`、原因、`Try:`）を共有し、`--verbose` 以外ではスタックトレースを出しません。使用法エラーは終了コード 2、キャンセルされたプロンプトは 130 で終了し、`--json` エンベロープには安定した `reason` と `next` の手順が含まれます。
+- バナーは対話型ターミナルでのみ、stderr に出力され、エラーの前には決して表示されません。色は `NO_COLOR`、`FORCE_COLOR`、`--no-color`、各ストリームのターミナルに従います。`emet setup` はインストール済みのものをスキップし、サマリーで終わります。
+- 更新通知は、ターミナル上の人に対して、コマンドの出力の後に stderr へ 1 日 1 回出力されます。`emet doctor` は保留中の更新を `emet self update` に案内します。
+- ドキュメントと 9 つの翻訳すべてが新しい CLI の動作を説明しています。`emet preflight` は残っている `TODO(emet):` マーカーを `emet config` と `emet init` に案内します。
+- `emet/` に、固定バージョンの `@clack/prompts` と `@clack/core` の依存関係が加わります。
+
+### 修正
+
+- `emet self update --auto --child <plan>` が受け付けられるようになり、切り離された自動更新が実行されます。すべての結果（`offline`、`failed`、`staged`、`updated`）を記録し、`lastCheckAt` はチェックが完了した後にのみ書き込みます。
+- 手動の `emet self update` は、すでにステージ済みのバージョンを再ダウンロードせずに適用し、スロットがスワップを妨げる場合は保持しているスロットを示します。
 
 ## 0.24.0
 

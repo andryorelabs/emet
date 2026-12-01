@@ -2,7 +2,7 @@
 title: Konfigurationsreferenz
 description: Jeder Schlüssel in emet.config.json mit Standardwert und Bedeutung.
 seoTitle: emet-Konfigurationsreferenz
-sourceHash: 88b4b132942fa39e
+sourceHash: d7898e480f2f3bed
 ---
 
 Jeder Schlüssel in `emet.config.json` mit Standardwert und Bedeutung. Die maßgebliche Quelle ist [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json). Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md). Zurück zur [README](../../README.md).
@@ -334,6 +334,28 @@ Optional, prose-only. `null` oder weggelassen überspringt den Design-/UI-Review
 
 - `canvasIndex` (deprecated): Pfad zu einer Design-Canvas-Datei, die Worker vor UI-Änderungen prüfen.
 
+## Schlüssel, die der Editor behandelt
+
+`emet config` (ein Abschnittsmenü im Terminal), `emet config get`, `emet config set` und `emet config explain` bearbeiten diese Schlüssel, ebenso die Fragen von `emet init`. Alle lesen einen einzigen **Config catalog**, und ein Test schlägt fehl, wenn dieser Seite ein Schlüssel fehlt, den der Katalog hat. Siehe [`emet config`](cli.md#emet-config) und [`emet init`](cli.md#emet-init).
+
+```bash
+emet config explain                      # every section with its keys
+emet config explain landing.mode         # what it is, allowed values, default, example, what it changes
+emet config set landing.mode=merge       # validated against the catalog and the loader
+emet config set landing.mode=merge --dry-run
+```
+
+| Menüabschnitt | Schlüssel                                                                                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracker       | [`tracker.kind`](#tracker)                                                                                                                                           |
+| Branches      | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
+| Landing       | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check    | [`commands.selfCheck`](#commands)                                                                                                                                    |
+| Schema        | [`schema.ownedPaths`](#schema)                                                                                                                                       |
+| Concurrency   | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+
+Listenwerte gehen kommagetrennt an `config set`, zum Beispiel `commands.selfCheck="bun run check,bun run test"`. Ein Wert, den der Katalog oder der Config-Loader ablehnt, endet mit `2`, listet die erlaubten Werte auf und schreibt nichts.
+
 ## Umgebungsvariablen
 
 Die CLI liest diese Variablen, alle über `emet/src/env.ts`. Eine Variable mit `FORGE_`-Schreibweise funktioniert weiterhin als Fallback für ihren `EMET_`-Namen und gibt einmalig eine Warnung aus. Leere Werte gelten als nicht gesetzt. `tools/env-docs.test.ts` hält diese Tabelle und den Code synchron.
@@ -348,6 +370,7 @@ Die CLI liest diese Variablen, alle über `emet/src/env.ts`. Eine Variable mit `
 | `EMET_MEM_RESERVE_GIB`        | `FORGE_MEM_RESERVE_GIB`        | GiB Arbeitsspeicher, die frei bleiben, bevor ein Worker-Slot vergeben wird.                                                                 |
 | `EMET_MEM_PER_WORKER_GIB`     | `FORGE_MEM_PER_WORKER_GIB`     | GiB Arbeitsspeicher, die die automatische Worker-Obergrenze pro Worker annimmt.                                                             |
 | `EMET_AGENT_HOST`             |                                | Auf `codex` setzen, wenn unter dem Codex-Agent-Host gelaufen wird; jeder andere Wert bedeutet Claude.                                       |
+| `EMET_NO_UPDATE_NOTIFIER`     |                                | Auf `1` setzen, um den einmal täglich erscheinenden Hinweis auf ein neueres emet-Release abzuschalten.                                      |
 | `EMET_AUTO_UPDATE`            |                                | Auf `0` setzen, um `emet self update --auto` bei einer Standalone-Installation auszuschalten.                                               |
 | `EMET_RELEASE_BASE_URL`       |                                | Download-Wurzel für `emet self update`: Assets werden aus `<root>/vX.Y.Z` oder `<root>/latest` gelesen.                                     |
 | `CODEX_HOME`                  |                                | Das Codex-Home-Verzeichnis; Standard `~/.codex`. Wird nur gelesen.                                                                          |

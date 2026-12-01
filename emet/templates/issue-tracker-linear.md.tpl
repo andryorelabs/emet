@@ -4,20 +4,15 @@ Issues and specs for {{REPO_NAME}} live in Linear. Every operation goes
 through the `mcp__linear-server__*` MCP tools — there is no CLI equivalent to
 `gh`/`glab` for Linear in this setup.
 
-TODO(emet): fill in this workspace's team key and project name below (`emet
-init` detected a Linear MCP server in `.mcp.json` but can't read your
-workspace's team/project settings over MCP without making live calls during
-`init`).
+{{LINEAR_INTRO}}- Team: {{LINEAR_TEAM}}
+- Project: {{LINEAR_PROJECT}}
 
-- Team: TODO(emet) `<key>`.
-- Project: TODO(emet) — does a Linear project named after this repo already
-  exist? If so, **every `Spec:` issue must pass `project: "<name>"`
-  explicitly** when created — an issue with `Auto-close stale issues` enabled
-  and no active cycle/project is only exempt from that auto-close while it
-  belongs to one. A `Spec:` can sit untouched for months while its tickets get
-  worked, so without `project` set it risks auto-closing out from under its
-  own ticket cascade. Sub-issues inherit the parent's project automatically —
-  no need to pass it on ticket creation.
+Every `Spec:` issue must pass `project: "<name>"` explicitly when created — an
+issue with `Auto-close stale issues` enabled and no active cycle/project is
+only exempt from that auto-close while it belongs to one. A `Spec:` can sit
+untouched for months while its tickets get worked, so without `project` set it
+risks auto-closing out from under its own ticket cascade. Sub-issues inherit
+the parent's project automatically — no need to pass it on ticket creation.
 
 ## Conventions
 

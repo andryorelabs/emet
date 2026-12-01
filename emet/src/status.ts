@@ -31,6 +31,7 @@ import {
   resolveRepoRoot,
   type ForgeConfig,
 } from "./config";
+import { reportCaught } from "./errors";
 import { resolveLandingUnit } from "./landing-unit";
 import { BINARY, LEGACY_PRODUCT, PRODUCT } from "./names";
 import { isObject } from "./narrow";
@@ -795,8 +796,7 @@ export async function run(argv: string[], overrides: Partial<StatusDeps> = {}): 
     console.log(JSON.stringify(report, null, 2));
     console.log(summarize(report));
   } catch (error: unknown) {
-    console.error(error);
-    process.exitCode = 3;
+    process.exitCode = reportCaught(error, 3);
   }
 }
 

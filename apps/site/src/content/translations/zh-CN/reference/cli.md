@@ -2,7 +2,7 @@
 title: CLI 参考
 description: 每个 emet 子命令、关卡与记录表、退出码和环境变量。
 seoTitle: emet CLI 参考
-sourceHash: 5f612062f6f49bcc
+sourceHash: 4be7d1bb9fd9aad5
 ---
 
 每个 `emet` 子命令、关卡与记录表、退出码和环境变量。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。返回 [README](../../README.md)。每个命令都可以用 `--help` 打印其用法。
@@ -12,6 +12,13 @@ sourceHash: 5f612062f6f49bcc
 在 Claude Code 内，有三个斜杠命令封装了 CLI：`/emet:run`（流水线）、`/emet:init`（`emet init`）和 `/emet:doctor`（`emet doctor .`）。在 Codex 上它们是 `$emet:run`、`$emet:init` 和 `$emet:doctor` 技能。在普通终端中使用 `emet` 需要 `emet self install`；否则请在会话中运行 `! emet <subcommand>`。
 
 `emet <command> [...args]`。`emet --version` 打印版本号。
+
+`emet --help` 列出人们会用到的命令，按 Set up、Work 和 Maintain 分组，并附有几个示例；底层命令会被隐藏。`emet help --all` 列出所有命令。`emet help <command>` 等同于 `emet <command> --help`：它描述每个标志、其允许的取值和位置参数，并附有示例。`--help --json` 返回相同的数据。输错命令时会打印一行，最多给出三个相近的建议，并以退出码 `2` 退出：
+
+```text
+✗ unknown command "doctr"
+Try: Did you mean emet doctor? Run `emet help`.
+```
 
 在任意 git 仓库中：
 
@@ -42,9 +49,37 @@ emet preflight  # confirms the repo is dispatch-ready
 
 自动检测包管理器、主干分支、跟踪器类型和 after-spec 模式（参见 [`handoff.afterSpec`](configuration.md#handoff)）。在发现 Prisma 模式（`prisma/schema.prisma` 或 `prisma/schema/` 文件夹）或 Drizzle 迁移文件夹（`drizzle.config.*` 旁的 `drizzle/`）时，它会设置 [`schema.ownedPaths`](configuration.md#schema)，并写入 `emet.config.json` 和 `docs/agents/*.md` 文件。
 
+在交互式终端中，它会询问跟踪器、Linear 团队键和项目（仅限 Linear）、主干分支、检查命令、after-spec 模式，以及仓库是否有共享的模式或迁移文件。每个问题都会说明它是什么、会改变什么，并默认使用检测到的值。写入之前，它会打印摘要并请求确认，然后打印 `Run this again without prompts:` 以及等效的命令。文字性的部分（工作树引导、共享资源、monorepo 布局）会保留为 `TODO(emet):` 标记，供你填写。何时会询问，参见[模式](#modes)。
+
+每个问题都有对应的标志：
+
 - `--tracker linear|github|local`：`--tracker local` 会设置本地跟踪器。
+- `--linear-team <key>` 和 `--linear-project <name>`：仅限 Linear。
+- `--trunk <branch>`
+- `--check-cmd <command>`：自检命令，存储在 [`commands.selfCheck`](configuration.md#commands) 中。
 - `--after-spec release|promote|none`
-- `--force`
+- `--schema-paths <paths>`：以逗号分隔；存储在 [`schema.ownedPaths`](configuration.md#schema) 中。
+- `--yes`：接受检测到的值。
+- `--dry-run`：打印文件和 diff，不写入任何内容。
+- `--no-input`：从不询问；缺少必需的值时以退出码 `2` 失败，并指明所需的标志。
+- `--force`：覆盖生成的文件，但保留 `emet.config.json` 和文档中已有的答案；你已填写的 TODO 不会被重新添加。
+
+`emet preflight` 会把遗留的 `TODO(emet):` 标记指向 `emet config` 和 `emet init`。
+
+### `emet config`
+
+无需手动编辑 JSON 即可编辑 `emet.config.json`。在交互式终端中，`emet config` 会打开一个分区菜单：Tracker、Branches、Landing、Self-check、Schema、Concurrency、Review & save 和 Quit。每个条目显示其当前值和一行说明；选中后会询问该分区的问题，答案已预先填好，每个问题都有说明。“Review & save” 会在方框中打印 `emet.config.json` 的 diff 并请求确认。在此之前不会写入任何内容，并且只有 `emet.config.json` 会改变。
+
+这些子命令无需终端即可使用：
+
+- `emet config get <key>`：打印当前值。
+- `emet config set <key>=<value> ...`：根据[配置目录](../../GLOSSARY.md)和配置加载器验证每个值，然后写入文件。错误的值（例如 `tracker.kind=nope`）会以退出码 `2` 退出，在 stderr 上列出允许的取值，并且不写入任何内容。
+- `emet config explain [<key>|<section>]`：不带参数时列出每个分区及其键；带键时打印该键是什么、其允许的取值、默认值、一个示例以及它会改变什么。
+- `--dry-run`：打印 diff，不写入任何内容。
+- `--json`：在 stdout 上输出一个信封。
+- `--yes`、`--no-input`：参见[模式](#modes)。
+
+编辑器处理的键列在[配置参考](configuration.md#keys-the-editor-handles)中。
 
 ### `emet doctor`
 
@@ -130,9 +165,11 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 ### `emet self update`
 
-`emet self update [latest|X.Y.Z]` 下载发布版本，验证 `SHA256SUMS`（存在 `gh` 时还验证证明）并将其暂存。只有在没有持有任何工作者槽位时，才会切换符号链接和已安装文件；否则它保持待处理状态，直到下一次会话启动。失败不会改动当前版本，并会记录在日志中。上一个版本会保留以便回滚，更早的版本会被清理。对插件安装它不做任何事。
+`emet self update [latest|X.Y.Z]` 下载发布版本，验证 `SHA256SUMS`（存在 `gh` 时还验证证明）并将其暂存。只有在没有持有任何工作者槽位时，才会切换符号链接和已安装文件；当有槽位阻止切换时，命令会打印 `Not applied yet: slot <n> is held by <ticket> (<repo>)`，更新会在槽位释放后的下一次会话启动时应用。
 
-- `--auto [off|on]`：`SessionStart` 钩子运行的命令。它每天最多运行一次，在后台分离运行，离线时保持静默；`off` 或 `on` 用于切换开关。`EMET_AUTO_UPDATE=0` 同样会将其禁用。
+当某个版本已被暂存时，再次运行该命令会直接应用它，无需重新下载，并且 `emet doctor` 会将待处理的更新指向此命令。失败不会改动当前版本，并会记录在日志中。上一个版本会保留以便回滚，更早的版本会被清理。对插件安装它不做任何事。
+
+- `--auto [off|on]`：`SessionStart` 钩子运行的命令，作为分离的后台子进程。它每天最多检查一次，并暂存发布版本，或在没有持有任何槽位时直接应用。每个结果都会作为 `self.update` 事件记录到日志中，带有 `origin: "auto"`，结果为 `offline`、`failed`、`staged` 或 `updated`。检查时间只在检查完成后才记录，因此离线或失败的检查会在下一次会话启动时重试。`off` 或 `on` 用于切换开关。`EMET_AUTO_UPDATE=0` 同样会将其禁用。
 
 ### `emet uninstall`
 
@@ -530,16 +567,43 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 
 每个命令都接受这些标志；各命令自己的标志可用 `emet <command> --help` 查看。
 
-| 标志         | 作用                                                                                                   |
-| ------------ | ------------------------------------------------------------------------------------------------------ |
-| `--json`     | 在 stdout 上输出一个信封 `{ok, data, error: {code, message, fix}}`，`--help` 和 `--version` 也是如此。 |
-| `--no-color` | 禁用 ANSI 颜色。颜色还遵循 `NO_COLOR`、`FORCE_COLOR`、`TERM=dumb` 以及输出是否为 TTY。                 |
-| `--verbose`  | 输出意外错误的堆栈。不加此标志时，顶层 catch 只输出一行错误。                                          |
-| `--help`     | 输出该命令的用法。                                                                                     |
+| 标志         | 作用                                                                                                                           |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--json`     | 在 stdout 上输出一个信封 `{ok, data, error: {code, reason, message, fix, next}}`，`--help` 和 `--version` 也是如此。从不询问。 |
+| `--yes`      | 不经询问就接受每个检测到的值或默认值。从不询问。                                                                               |
+| `--no-input` | 从不询问；缺少必需的值时以退出码 `2` 失败，并指明所需的标志。优先于 `--yes`。                                                  |
+| `--no-color` | 禁用 ANSI 颜色。颜色还遵循 `NO_COLOR`、`FORCE_COLOR`、`TERM=dumb` 以及每个流是否为 TTY。                                       |
+| `--verbose`  | 输出意外错误的堆栈。不加此标志时，错误不带堆栈跟踪。                                                                           |
+| `--help`     | 输出该命令的用法。                                                                                                             |
 
-`emet --version` 输出版本；`emet --version --json` 输出 `{"ok": true, "data": {"version": ...}, "error": null}`。在 `--json` 下，失败的命令以其通常的退出码退出，并输出 `ok: false`，错误 `code` 为 `findings`、`usage`、`internal`、`slice-timeout`、`expired`、`bad-range` 或 `exit-<n>` 之一；命令在 stdout 上输出的内容即为信封的 `data`。
+`emet --version` 输出版本；`emet --version --json` 输出 `{"ok": true, "data": {"version": ...}, "error": null}`。在 `--json` 下，失败的命令以其通常的退出码退出，并输出 `ok: false`。其错误带有稳定的 `reason`、真实的 `message` 以及 `next`，后者是由 `{command, argv}` 条目组成的列表，说明该运行什么。命令在 stdout 上输出的内容即为信封的 `data`。
 
-在 TTY 上，当已知有更新的版本时，`emet` 会在 stderr 上输出一行通知。它每天最多检查一次，缓存结果，从不等待网络，并且在 `--json` 下或没有 TTY 时保持静默。
+### 模式
+
+由一个决定——模式——告诉每个命令是否可以询问、输出哪种格式、是否使用颜色，以及如何处理同意。没有任何命令会自行检查终端。第一条适用的规则生效：
+
+1. 命令行上有 `--yes`、`--no-input` 或 `--json`：非交互式。
+2. 设置了 `CI`：非交互式。
+3. 通过 `CLAUDECODE`、`CODEX_SANDBOX`、`CODEX_THREAD_ID`、`CODEX_CI` 或 `AI_AGENT` 检测到智能体：非交互式。
+4. stdin 或 stderr 不是 TTY：非交互式。
+5. 否则：交互式。
+
+在非交互式模式下绝不会出现提示，并且每个问题都有对应的标志，因此脚本或智能体都可以回答。`ACCESSIBLE=1` 会把重绘式提示替换为带编号的逐行提示。stdin 关闭视为取消。Ctrl+C 或 Escape 会取消、不写入任何内容、恢复终端并以退出码 `130` 退出。
+
+### 错误
+
+错误最多打印八行，不带堆栈跟踪：`✗ <what failed>`、原因，然后是带有应运行内容的 `Try:`。用法错误以退出码 `2` 退出，包括给出值标志却没有值的情况（`--tracker`）。传入 `--verbose` 可查看堆栈。
+
+```text
+✗ emet init: --tracker must be one of linear|github|local, got "nope"
+Try: Run `emet init --help` for the accepted flags.
+```
+
+### 横幅、颜色和通知
+
+在交互式终端上，横幅打印在 stderr 上，绝不会出现在错误之前，也绝不会与 `--json` 一起出现。`emet --help | cat` 不打印横幅，也不含 ANSI 代码。状态行使用同一组符号：`✓ ✗ ! ↑ ◇ ◆`。
+
+当已知有更新的发布版本时，`emet` 会在命令自身的输出之后，在 stderr 上打印一行通知。它只对交互式终端中的人显示，在智能体下、`CI` 中或使用 `--json` 时不会显示，每天最多一次。它提示运行 `emet self update`，指出已暂存的更新以及阻止应用的槽位，并且在插件安装上保持静默。`EMET_NO_UPDATE_NOTIFIER=1` 可将其关闭。检查会缓存结果，从不等待网络。
 
 ## 环境变量
 
@@ -554,6 +618,8 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 | `EMET_MEM_RESERVE_GIB`        | 必须保持空闲的内存余量（GiB）；可用内存低于该值时，获取槽位会被拒绝。默认为 8。它也参与 `auto` 工作者上限的计算。                                                       |
 | `EMET_MEM_PER_WORKER_GIB`     | 当 `maxLiveWorkers` 为 `auto` 时，假定每个工作者占用的内存（GiB）。默认为 2。如果每个工作者的技术栈更重，例如每个工作树都运行由浏览器驱动的端到端测试套件，请调高该值。 |
 | `EMET_CPU_OVERSUBSCRIBE`      | `auto` 工作者上限所用的 CPU 倍数。默认为 1。                                                                                                                            |
+| `EMET_NO_UPDATE_NOTIFIER`     | `EMET_NO_UPDATE_NOTIFIER=1` 会关闭每天一次的、提示存在更新发布版本的通知。                                                                                              |
+| `ACCESSIBLE`                  | `ACCESSIBLE=1` 会把交互式提示替换为带编号的逐行提示，不重绘。                                                                                                           |
 | `EMET_AUTO_UPDATE`            | `EMET_AUTO_UPDATE=0` 会禁用 `emet self update --auto`：它不进行任何网络调用并以退出码 0 退出。与 `emet self update --auto off` 相同。                                   |
 | `EMET_AGENT_HOST`             | 设为 `codex` 时，`emet guard` 读取 Codex 的 hook 输入。由 Codex 的 hook 设置；在 Claude Code 上请保持未设置。                                                           |
 

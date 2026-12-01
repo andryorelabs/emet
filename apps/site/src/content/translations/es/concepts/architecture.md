@@ -2,7 +2,7 @@
 title: Arquitectura
 description: Un mapa del código de emet/src y cómo lo dirigen los prompts de /emet.
 seoTitle: Arquitectura de emet
-sourceHash: ac65f41cf78af13e
+sourceHash: 5259dac7793365cc
 ---
 
 Un mapa del código de `emet/src` y cómo lo dirigen los prompts de `/emet`. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md); las decisiones detrás de esta forma viven en [docs/adr](../adr/README.md). Para los problemas, consulta la [solución de problemas](../troubleshooting.md).
@@ -39,9 +39,14 @@ Cada módulo tiene un `*.test.ts` a su lado. `tools/architecture-map.test.ts` fa
 
 **Configuración, instalación y auditoría**
 
-- `init.ts` escribe la configuración y el esqueleto de documentos; `config.ts` lee `emet.config.json` (el `forge.config.json` heredado todavía se lee); `names.ts` resuelve un nombre a su grafía actual o heredada.
+- `help.ts` genera la ayuda raíz agrupada, la ayuda de cada comando y las sugerencias ante errores tipográficos a partir del registro de comandos.
+- `init.ts` escribe la configuración y el esqueleto de documentos, e `init-wizard.ts` hace sus preguntas en un terminal interactivo; `config.ts` lee `emet.config.json` (el `forge.config.json` heredado todavía se lee); `names.ts` resuelve un nombre a su grafía actual o heredada.
 - `doctor.ts` es el barrido de flota; `preflight.ts` comprueba la higiene del despacho; `dependencies.ts` y `skills.ts` (el contrato con mattpocock-skills) comprueban lo que necesita una ejecución; `map.ts` escribe el resumen del código; `plugin-detect.ts` informa de qué plugins están instalados.
 - `setup.ts` instala los extras opcionales, `setupledger.ts` registra cada cambio para poder deshacerlo y `settingsapply.ts` contiene los ajustes recomendados de Claude Code.
+- `mode.ts` resuelve el Mode (interactivo, formato, color y consentimiento) a partir de los flags, el entorno y el terminal, de modo que ningún comando comprueba el terminal por su cuenta.
+- `prompt.ts` es el adaptador de Prompt: modos clack, accessible y none sobre `@clack/prompts` (ADR-0051).
+- `config-catalog.ts` es el Config catalog: cada clave de configuración editable con su explicación, valores permitidos, valor por defecto y ejemplo.
+- `config-edit.ts` es el núcleo de edición puro detrás de `emet config`: aplica un parche, lo valida, renderiza el diff y escribe `emet.config.json`. `config-cmd.ts` es el comando: el menú de secciones, `get`, `set` y `explain`.
 - `self.ts`, `self-install.ts`, `self-source.ts`, `self-types.ts`, `self-update.ts`, `self-host-claude.ts` y `self-host-codex.ts` implementan `emet self`: instalación, instalaciones desde el código fuente, actualizaciones y los archivos de cada host. `hooks-merge.ts` fusiona los hooks de emet en los ajustes del host, `uninstall.ts` deshace una instalación a partir del registro, `migrate.ts` migra los nombres heredados, `update-notice.ts` y `whats-new.ts` informan a la persona de las nuevas versiones, y `embedded-tree.generated.ts` contiene los archivos incrustados en el binario compilado.
 - `assets.ts` lee esos archivos incrustados.
 
