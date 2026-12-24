@@ -1,6 +1,8 @@
 /**
  * `emet self-check` runs every entry of `commands.selfCheck` once, waits for each,
- * keeps their whole output in one log and prints only what failed.
+ * keeps their whole output in one log and prints only what failed. Inside a
+ * worker worktree it skips the commands that run E2E, which the guard cannot see
+ * behind this command.
  *
  *   emet self-check [--json]
  *
@@ -14,6 +16,7 @@ import { resolveRepoRoot } from "./config";
 import { snapshotEnv } from "./env";
 import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
+import { checkWorkerE2e } from "./guard-destructive";
 import { CONFIG_FILE, resolveConfigPath, resolveRunDir } from "./names";
 import { errorMessage, isObject } from "./narrow";
 
@@ -32,6 +35,7 @@ interface Setup {
   readonly root: string;
   readonly shell: string;
   readonly commands: readonly string[];
+  readonly skipped: readonly string[];
 }
 
 function usageError(message: string, fix: string): EmetError {
@@ -70,7 +74,10 @@ async function prepare(): Promise<Setup> {
   const commands = readCommands(root);
   const shell = Bun.which("sh", { PATH: snapshotEnv().PATH ?? "" });
   if (shell === null) throw usageError("no `sh` on PATH", "Add a POSIX shell to PATH.");
-  return { root, shell, commands };
+  const skipped = commands.filter(
+    (command) => checkWorkerE2e(command, process.cwd()).decision === "deny",
+  );
+  return { root, shell, skipped, commands: commands.filter((entry) => !skipped.includes(entry)) };
 }
 
 /** The last lines of what one command appended to the log, starting at byte `start`. */
@@ -114,11 +121,26 @@ async function runCommands(setup: Setup, logPath: string): Promise<Failure[]> {
   return failures;
 }
 
-function printReport(logPath: string, failures: readonly Failure[], json: boolean): void {
+function printReport(
+  logPath: string,
+  failures: readonly Failure[],
+  skipped: readonly string[],
+  json: boolean,
+): void {
   const passed = failures.length === 0;
   if (json) {
-    console.log(JSON.stringify({ passed, log: logPath, failures }));
+    console.log(
+      JSON.stringify({
+        passed,
+        log: logPath,
+        failures,
+        ...(skipped.length === 0 ? {} : { skipped }),
+      }),
+    );
     return;
+  }
+  for (const command of skipped) {
+    console.log(`skipped, E2E runs at wave integration: ${command}`);
   }
   for (const failure of failures) {
     console.log(`exit ${failure.exitCode}: ${failure.command}\n${failure.output}\n`);
@@ -133,7 +155,7 @@ export async function run(argv: string[]): Promise<number> {
     mkdirSync(runDirectory, { recursive: true });
     const logPath = path.join(runDirectory, LOG_FILE);
     const failures = await runCommands(setup, logPath);
-    printReport(logPath, failures, argv.includes("--json"));
+    printReport(logPath, failures, setup.skipped, argv.includes("--json"));
     return failures.length === 0 ? exitCodes.success : exitCodes.findings;
   } catch (error: unknown) {
     return reportCaught(error, exitCodes.internal);

@@ -335,7 +335,8 @@ function isWorkerWorktree(directory: string | undefined): boolean {
   return isAgentWorktreeFor("claude", directory) || isAgentWorktreeFor("codex", directory);
 }
 
-function checkWorkerE2e(command: string, cwd: string | undefined): DestructiveVerdict {
+/** Denies a command that runs E2E when `cwd` is a worker worktree. */
+export function checkWorkerE2e(command: string, cwd: string | undefined): DestructiveVerdict {
   if (!isWorkerWorktree(cwd)) return ALLOW;
   const found = scanCommand(command.replaceAll(COMMIT_MESSAGES, "git commit"), matchE2e);
   if (found === null) return ALLOW;
