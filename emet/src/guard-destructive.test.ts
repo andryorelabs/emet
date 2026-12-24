@@ -302,3 +302,104 @@ describe("review regressions", () => {
     expect(bash('echo "rm -rf x" | sh')).toBe("deny");
   });
 });
+
+const bashIn = (cwd: string | undefined, command: string) =>
+  checkDestructiveCommand({
+    tool_name: "Bash",
+    ...(cwd === undefined ? {} : { cwd }),
+    tool_input: { command },
+  });
+
+const WORKER_CWDS = [
+  "/repo/.claude/worktrees/agent-abc123",
+  "/repo/.emet/worktrees/agent-abc123/apps/site",
+];
+const E2E_DENIED = [
+  "bun run test:e2e:worker",
+  "bun run test:e2e",
+  "bun test:e2e",
+  "bun run e2e",
+  "bun --cwd apps/site run test:e2e",
+  "bun run --filter @emet/site test:e2e",
+  "npm --prefix apps/site run e2e-smoke",
+  "pnpm --filter site test:e2e",
+  "yarn workspace site e2e",
+  "turbo run lint test:e2e",
+  "playwright test",
+  "bunx playwright test --project=chromium",
+  "npx playwright@1.55.0 test",
+  "pnpm exec playwright test",
+  "./node_modules/.bin/playwright test",
+  "cd apps/site && CI=1 timeout 600 bunx playwright test",
+  "(cd apps/site; bun run test:e2e)",
+  `bash -lc "cd apps/site && bun run test:e2e"`,
+  'echo "bun run test:e2e" | sh',
+  "echo $(bun run test:e2e)",
+  "sh <<EOF\nbunx playwright test\nEOF",
+];
+const E2E_ALLOWED = [
+  "bun run test",
+  "bun run check",
+  "bun test e2e",
+  "bun test ./src/e2e.test.ts",
+  "bunx playwright install chromium",
+  "bun add -d @playwright/test",
+  "ls apps/site/e2e",
+  'rg "playwright test" apps',
+  'git -C . commit -m "fix: deny playwright test and bun run test:e2e"',
+  'pkill -f "playwright test"',
+  "bash -c 'bun run test'",
+  "cat > notes.md <<'EOF'\nbun run test:e2e\nEOF",
+];
+
+describe("E2E in worker worktrees", () => {
+  for (const command of E2E_DENIED) {
+    test(`denies ${JSON.stringify(command)}`, () => {
+      for (const cwd of WORKER_CWDS) expect(bashIn(cwd, command).decision).toBe("deny");
+    });
+  }
+  for (const command of E2E_ALLOWED) {
+    test(`allows ${JSON.stringify(command)}`, () => {
+      expect(bashIn(WORKER_CWDS[0], command).decision).toBe("allow");
+    });
+  }
+  test("says the coordinator runs E2E at wave integration", () => {
+    const verdict = bashIn(WORKER_CWDS[0], "bun run test:e2e:worker");
+    expect(verdict.decision === "deny" ? verdict.reason : "").toBe(
+      "emet guard: `test:e2e:worker` runs E2E, which is denied inside a worker worktree. " +
+        "The coordinator runs E2E once per wave, at wave integration; report it as pending instead.",
+    );
+  });
+  test("allows E2E outside a worker worktree", () => {
+    expect(bashIn("/repo", "bun run test:e2e").decision).toBe("allow");
+    expect(bashIn("/repo/.claude/worktrees/emet-1-w1", "playwright test").decision).toBe("allow");
+    expect(bashIn(undefined, "playwright test").decision).toBe("allow");
+  });
+});
+
+describe("E2E matcher regressions", () => {
+  const worker = "/repo/.claude/worktrees/agent-abc123";
+  test.each([
+    "bun run test:e2e>/tmp/o",
+    "npx playwright test>/tmp/x",
+    "bun run test:e2e</dev/null",
+    "bun run >/tmp/o test:e2e",
+    "playwright 2>/tmp/err test",
+    `bash -c "bun run e2e>/tmp/o"`,
+    'git commit -m "x" && bun run test:e2e',
+    'git commit -m "x\n$(bun run test:e2e)"',
+  ])("denies %j", (command) => {
+    expect(bashIn(worker, command).decision).toBe("deny");
+  });
+  test.each([
+    'git commit -m "docs: note\n\nRun bun run test:e2e at integration"',
+    "git add . && git commit -am 'subject' -m 'body\nbunx playwright test\n'",
+  ])("allows %j", (command) => {
+    expect(bashIn(worker, command).decision).toBe("allow");
+  });
+  test("matches long separator-heavy script names without backtracking", () => {
+    const started = performance.now();
+    expect(bashIn(worker, `bun run ${"a-".repeat(26)}x`).decision).toBe("allow");
+    expect(performance.now() - started).toBeLessThan(100);
+  }, 2000);
+});
