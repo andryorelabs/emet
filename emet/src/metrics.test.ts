@@ -343,6 +343,14 @@ function writeLines(filePath: string, entries: readonly string[]): void {
   writeFileSync(filePath, entries.join("\n"));
 }
 
+function build(ticketId: string): Record<string, string> {
+  return { agentType: "emet-worker", description: `${ticketId} x` };
+}
+
+function note(minute: number): string {
+  return JSON.stringify({ type: "system", subtype: "away_summary", timestamp: at(minute) });
+}
+
 describe("wall time by cause", () => {
   let root: string;
   let lines: string[];
@@ -562,5 +570,109 @@ describe("wall time by cause", () => {
     seedEvent("emet7w2100000", "CLA-2", quick);
     await run(["--run", "emet7w2100000", "--root", root, "--json"]);
     expect(json()).toHaveProperty("worker.0.byCause", { implementing: 2 * MINUTE });
+  });
+
+  function seedSharedSession(): void {
+    seedSpec();
+    const review = { agentType: "emet-reviewer", description: "Review" };
+    const first = seedAgent("s6", "a1", build("CLA-1"), [prompt(2, "task"), say(10, "end_turn")]);
+    const second = seedAgent("s6", "b1", build("CLA-2"), [prompt(22, "task"), say(50, "end_turn")]);
+    seedEvent("emet7w1100000", "CLA-1", first);
+    seedEvent("emet7w2100000", "CLA-2", second);
+    seedAgent("s6", "ra", review, [prompt(12, "review"), say(15, "end_turn")]);
+    seedAgent("s6", "rb", review, [prompt(52, "review"), say(54, "end_turn")]);
+    writeLines(path.join(root, "projects", "s6.jsonl"), [
+      prompt(0, "/emet:run", "human"),
+      call(1, "a", "Bash", { command: "emet dispatch --run emet7w1100000" }),
+      result(1, "a"),
+      call(20, "b", "Bash", { command: "emet dispatch --run emet7w2100000" }),
+      result(20, "b"),
+      say(55, "end_turn"),
+    ]);
+  }
+
+  test("gives each run of a shared session only its own window and reviews", async () => {
+    seedSharedSession();
+    await run(["--spec", "7", "--root", root, "--json"]);
+    expect(json()).toHaveProperty("wave.1.wallMs", 20 * MINUTE);
+    expect(json()).toHaveProperty("wave.1.byCause.review", 3 * MINUTE);
+    expect(json()).toHaveProperty("wave.2.wallMs", 35 * MINUTE);
+    expect(json()).toHaveProperty("wave.2.byCause.review", 2 * MINUTE);
+    expect(json()).toHaveProperty("spec.wallMs", 55 * MINUTE);
+  });
+
+  test("clips a shared session when only one of its runs is asked for", async () => {
+    seedSharedSession();
+    await run(["--run", "emet7w2100000", "--root", root, "--json"]);
+    expect(json()).toHaveProperty("spec.wallMs", 35 * MINUTE);
+    expect(json()).toHaveProperty("spec.byCause.review", 2 * MINUTE);
+  });
+
+  test("keeps a ticket's retry in the run that dispatched it", async () => {
+    seedSharedSession();
+    const retry = seedAgent("s6", "a2", { agentType: "emet-worker", description: "CLA-1 x" }, [
+      prompt(30, "retry"),
+      say(40, "end_turn"),
+    ]);
+    seedEvent("emet7w2100000", "CLA-1", retry);
+    await run(["--spec", "7", "--root", root, "--json"]);
+    expect(json()).toHaveProperty("wave.1.wallMs", 20 * MINUTE);
+    expect(json()).toHaveProperty("wave.2.wallMs", 35 * MINUTE);
+  });
+
+  async function causesOfCommand(command: string): Promise<unknown> {
+    seedSpec();
+    const worker = seedAgent("s7", "k1", { agentType: "emet-worker", description: "CLA-2 x" }, [
+      prompt(0, "task"),
+      call(0, "c", "Bash", { command }),
+      result(3, "c"),
+    ]);
+    seedEvent("emet7w2100000", "CLA-2", worker);
+    await run(["--run", "emet7w2100000", "--root", root, "--json"]);
+    return json();
+  }
+
+  test.each([
+    "rg 'emet ask' emet/src",
+    "python3 -I - <<'EOF'\nprint('emet ask')\nemet ci --wait\nEOF",
+    'git commit -m "docs: explain\nemet ci --wait; gh run watch"',
+    "echo 'run bun run test:e2e' # emet ask",
+  ])("counts a mention of a wait command as implementing: %s", async (command) => {
+    expect(await causesOfCommand(command)).toHaveProperty("worker.0.byCause", {
+      implementing: 3 * MINUTE,
+    });
+  });
+
+  test.each([
+    ["ciWait", "bun run e2e"],
+    ["ciWait", "cd apps/site && timeout 590 bun run --cwd . test:e2e > log 2>&1"],
+    ["ciWait", "bunx playwright test"],
+    ["ciWait", "out=$(emet ci --pr 3 --wait)"],
+    ["ciWait", "bash -c 'gh pr checks 3 --watch'"],
+    ["claimWait", "FOO=1 bun emet/bin/emet.ts claims --wait"],
+    ["humanWait", "cat <<EOF > q.md\nbody\nEOF\nemet ask --wait"],
+  ])("counts an invoked wait command as %s: %s", async (cause, command) => {
+    expect(await causesOfCommand(command)).toHaveProperty("worker.0.byCause", {
+      [cause]: 3 * MINUTE,
+    });
+  });
+
+  test("measures wall time on the records that causes are split from", async () => {
+    seedSpec();
+    const worker = seedAgent("s8", "n1", { agentType: "emet-worker", description: "CLA-2 x" }, [
+      note(0),
+      prompt(1, "task"),
+      say(3),
+      call(4, "lost", "Bash", { command: "sleep 1" }),
+      say(6),
+      note(9),
+    ]);
+    seedEvent("emet7w2100000", "CLA-2", worker);
+    await run(["--run", "emet7w2100000", "--root", root, "--json"]);
+    expect(json()).toHaveProperty("worker.0.wallMs", 5 * MINUTE);
+    expect(json()).toHaveProperty("worker.0.byCause", {
+      implementing: 3 * MINUTE,
+      idle: 2 * MINUTE,
+    });
   });
 });
