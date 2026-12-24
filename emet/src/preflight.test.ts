@@ -37,6 +37,8 @@ import {
   worktreeAttentionMessage,
   worktreeDirectoryLabel,
   preflightOkSummary,
+  waitForPostDispatch,
+  type PostDispatchFailure,
 } from "./preflight";
 import { present } from "./present";
 import type { ContentVerdict, WorktreeEntry, WorktreeOwner } from "./worktrees";
@@ -1339,5 +1341,43 @@ describe("leftover TODO advice", () => {
     const source = readFileSync(path.join(import.meta.dir, "preflight.ts"), "utf8");
     expect(source).toContain('fill these in with "emet config" or "emet init" before dispatching');
     expect(source).not.toContain("emet init --force");
+  });
+});
+
+function fakeClock() {
+  let time = 0;
+  return {
+    deadlineMs: 180_000,
+    intervalMs: 3000,
+    now: () => time,
+    sleep: (ms: number) => {
+      time += ms;
+      return Promise.resolve();
+    },
+  };
+}
+
+function auditReturning(kind: PostDispatchFailure["kind"]) {
+  const calls = { count: 0 };
+  const audit = () => {
+    calls.count += 1;
+    return Promise.resolve({ failures: [{ kind, message: kind }], okMessage: "ok" });
+  };
+  return { calls, audit };
+}
+
+describe("waitForPostDispatch (S12)", () => {
+  test("gives up after the deadline and returns the last failures", async () => {
+    const clock = fakeClock();
+    const { audit } = auditReturning("missing-worktrees");
+    const result = await waitForPostDispatch(audit, clock);
+    expect(result.failures.map((failure) => failure.kind)).toEqual(["missing-worktrees"]);
+    expect(clock.now()).toBe(180_000);
+  });
+
+  test("returns at once on a finding bootstrap cannot clear", async () => {
+    const { calls, audit } = auditReturning("duplicate-ticket-worktree");
+    await waitForPostDispatch(audit, fakeClock());
+    expect(calls.count).toBe(1);
   });
 });
