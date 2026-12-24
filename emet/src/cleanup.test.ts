@@ -28,6 +28,7 @@ import {
   shouldMarkRunClosed,
 } from "./cleanup";
 import { DEFAULT_FORGE_CONFIG, type ForgeConfig } from "./config";
+import { readJournalSegments } from "./journal";
 import { resolveLandedVerdict } from "./landed";
 import { readPhase } from "./phase";
 import {
@@ -503,6 +504,29 @@ describe("recordCleanupEvent", () => {
     }
   });
 
+  test("splits a long deletion list so no event loses its data", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "emet-cleanup-journal-"));
+    try {
+      const paths = Array.from({ length: 40 }, (_, index) => `/repo/${"d".repeat(80)}/${index}`);
+      const branches = Array.from({ length: 40 }, (_, index) => `branch-${index}`);
+      const deleted = { paths, branches, archives: [] };
+      recordCleanupEvent(
+        "/repo",
+        "run-a",
+        { reclaimed: 40, kept: 0, failures: 0, deleted },
+        { directory },
+      );
+      const { events } = readJournalSegments({ directory });
+      expect(events.length).toBeGreaterThan(1);
+      expect(events.some((event) => event.truncated)).toBe(false);
+      expect(events.flatMap((event) => event.data.paths ?? [])).toEqual(paths);
+      expect(events.flatMap((event) => event.data.branches ?? [])).toEqual(branches);
+      expect(events.filter((event) => "reclaimed" in event.data)).toHaveLength(1);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test("omits runId when the sweep is not run-scoped and survives an unwritable directory", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "emet-cleanup-journal-"));
     try {
@@ -641,6 +665,7 @@ describe("reclaim against a real repository", () => {
       agentBranches: await listBranches("worktree-agent-*"),
       workerBranches: await listBranches("cla-*"),
       liveDirectoryNames: await listLiveWorktreeDirectoryNames(),
+      liveSession: () => Promise.resolve(null),
       readTrackerState: () => Promise.resolve("done" as const),
     };
   }
