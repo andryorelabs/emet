@@ -230,6 +230,20 @@ function makeBareRemote(name: string): string {
   return bare;
 }
 
+const INTEGRATE_WAVE_ONE = ["integrate", "--spec", "7", "--wave", "1", "--tickets", "X-1"];
+
+async function withHolder(body: (holder: string) => Promise<void>): Promise<void> {
+  const parent = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-specbranch-holder-")));
+  const holder = path.join(parent, "wt");
+  git(repo, "worktree", "add", "-q", holder, "spec/7");
+  try {
+    await body(holder);
+  } finally {
+    git(repo, "worktree", "remove", "--force", holder);
+    rmSync(parent, { recursive: true, force: true });
+  }
+}
+
 describe("remote and checkout handling", () => {
   test("pr mode forks spec/<id> from the remote trunk, not a stale local one", async () => {
     const bare = makeBareRemote("trunk");
@@ -280,31 +294,71 @@ describe("remote and checkout handling", () => {
     }
   });
 
-  test("a spec branch checked out in a linked worktree is refused", async () => {
+  test("integrate works when a clean linked worktree holds spec/<id>", async () => {
     await runCapturing(["ensure", "--spec", "7"]);
     makeWaveBranch("7", 1, "w1.txt");
-    const linked = path.join(os.tmpdir(), `emet-specbranch-linked-${process.pid}`);
-    git(repo, "worktree", "add", "-q", linked, "spec/7");
-    try {
+    await withHolder(async (holder) => {
+      const result = await runCapturing(INTEGRATE_WAVE_ONE);
+      expect(result.code).toBe(0);
+      expect(git(holder, "rev-parse", "HEAD")).toBe(git(repo, "rev-parse", "spec/7"));
+      expect(git(holder, "status", "--porcelain")).toBe("");
+      expect(existsSync(path.join(holder, "w1.txt"))).toBe(true);
+      expect(existsSync(path.join(repo, "w1.txt"))).toBe(false);
+    });
+  });
+
+  test("integrate refuses a dirty linked holder and leaves the branch alone", async () => {
+    await runCapturing(["ensure", "--spec", "7"]);
+    makeWaveBranch("7", 1, "w1.txt");
+    await withHolder(async (holder) => {
+      writeFileSync(path.join(holder, "README.md"), "dirty\n");
       const before = git(repo, "rev-parse", "spec/7");
-      const integrate = await runCapturing([
-        "integrate",
-        "--spec",
-        "7",
-        "--wave",
-        "1",
-        "--tickets",
-        "X-1",
-      ]);
-      expect(integrate.code).not.toBe(0);
-      expect(integrate.err).toContain("checked out");
+      const result = await runCapturing(INTEGRATE_WAVE_ONE);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("not clean");
+      expect(result.err).toContain(holder);
       expect(git(repo, "rev-parse", "spec/7")).toBe(before);
-      const ensure = await runCapturing(["ensure", "--spec", "8"]);
-      expect(ensure.code).not.toBe(0);
-      expect(ensure.err).toContain("spec 7");
-    } finally {
-      git(repo, "worktree", "remove", "--force", linked);
-    }
+    });
+  });
+
+  test.each([
+    ["untracked", ""],
+    ["ignored", "w1.txt\n"],
+  ])("integrate never overwrites an %s file in the holder", async (_kind, exclude) => {
+    await runCapturing(["ensure", "--spec", "7"]);
+    makeWaveBranch("7", 1, "w1.txt");
+    writeFileSync(path.join(repo, ".git", "info", "exclude"), exclude);
+    await withHolder(async (holder) => {
+      writeFileSync(path.join(holder, "w1.txt"), "mine\n");
+      const before = git(repo, "rev-parse", "spec/7");
+      const result = await runCapturing(INTEGRATE_WAVE_ONE);
+      expect(result.code).toBe(1);
+      expect(readFileSync(path.join(holder, "w1.txt"), "utf8")).toBe("mine\n");
+      expect(git(repo, "rev-parse", "spec/7")).toBe(before);
+    });
+  });
+
+  test("ensure is not blocked by another spec held in another worktree", async () => {
+    await runCapturing(["ensure", "--spec", "7"]);
+    await withHolder(async (holder) => {
+      expect((await runCapturing(["ensure", "--spec", "8"])).code).toBe(0);
+      process.chdir(holder);
+      const fromHolder = await runCapturing(["ensure", "--spec", "9"]);
+      process.chdir(repo);
+      expect(fromHolder.code).toBe(1);
+      expect(fromHolder.err).toContain("spec 7");
+    });
+  });
+
+  test("a failed push says the merge is local and how to rerun", async () => {
+    writeConfig("origin", "merge");
+    git(repo, "remote", "add", "origin", path.join(os.tmpdir(), "emet-specbranch-no-remote"));
+    await runCapturing(["ensure", "--spec", "7"]);
+    makeWaveBranch("7", 1, "w1.txt");
+    const result = await runCapturing(INTEGRATE_WAVE_ONE);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("the merge is local");
+    expect(result.err).toContain("emet spec-branch integrate --spec 7 --wave 1 --tickets X-1");
   });
 });
 

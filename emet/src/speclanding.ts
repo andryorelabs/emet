@@ -18,6 +18,7 @@ import { exitCodes } from "./exit-codes";
 import { appendEvent } from "./journal";
 import { errorMessage } from "./narrow";
 import {
+  moveSpecBranch,
   readSpecBranchState,
   specBranchName,
   type SpecBranchContext,
@@ -47,16 +48,6 @@ async function requireGit(cwd: string, ...args: string[]): Promise<string> {
     throw new SpecLandingRefusedError(`git ${args.join(" ")} failed: ${result.stderr}`);
   }
   return result.stdout;
-}
-
-async function checkedOutHolder(root: string, branch: string): Promise<string | undefined> {
-  const listing = await requireGit(root, "worktree", "list", "--porcelain");
-  let directory = "";
-  for (const line of listing.split("\n")) {
-    if (line.startsWith("worktree ")) directory = line.slice("worktree ".length);
-    else if (line === `branch refs/heads/${branch}`) return directory;
-  }
-  return undefined;
 }
 
 async function requireState(context: SpecBranchContext): Promise<SpecBranchState> {
@@ -94,18 +85,6 @@ async function mergeTrunkIntoSpecBranch(context: SpecBranchContext): Promise<str
   const state = await requireState(context);
   const contained = await git(root, "merge-base", "--is-ancestor", trunk, branch);
   if (contained.exitCode === 0) return state.tip;
-  const holder = await checkedOutHolder(root, branch);
-  if (holder !== undefined && path.resolve(holder) !== path.resolve(root)) {
-    throw new SpecLandingRefusedError(
-      `${branch} is checked out in ${holder}; run from that checkout's main worktree or switch it away first`,
-    );
-  }
-  if (holder !== undefined) {
-    const dirty = await requireGit(root, "status", "--porcelain", "--untracked-files=no");
-    if (dirty.length > 0) {
-      throw new SpecLandingRefusedError(`${branch} is checked out and not clean`);
-    }
-  }
   const trial = await trialMerge(root, state.tip, trunk);
   if (trial.conflicts.length > 0) {
     const listed = trial.conflicts.map((conflict) => `  ${conflict}`).join("\n");
@@ -124,8 +103,8 @@ async function mergeTrunkIntoSpecBranch(context: SpecBranchContext): Promise<str
     "-m",
     `chore: 🔀 sync ${trunk} into ${branch}`,
   );
-  await requireGit(root, "update-ref", `refs/heads/${branch}`, commit, state.tip);
-  if (holder !== undefined) await requireGit(root, "reset", "--hard", "-q", commit);
+  const refusal = await moveSpecBranch(root, branch, state.tip, commit);
+  if (refusal !== undefined) throw new SpecLandingRefusedError(refusal);
   return commit;
 }
 
@@ -229,11 +208,15 @@ async function landByPullRequest(
   state: SpecBranchState,
   title: string,
   body: string,
+  partial: boolean,
 ): Promise<{ pullRequest: string }> {
   const { root, config } = context;
   const pushed = await git(root, "push", config.repo.remote, `${state.branch}:${state.branch}`);
   if (pushed.exitCode !== 0) {
-    throw new SpecLandingRefusedError(`pushing ${state.branch} failed: ${pushed.stderr}`);
+    const rerun = `emet spec-branch land --spec ${context.spec}${partial ? " --partial" : ""}`;
+    throw new SpecLandingRefusedError(
+      `pushing ${state.branch} failed: ${pushed.stderr}\nthe merge is local in ${state.branch}; rerun \`${rerun}\` to push and land it`,
+    );
   }
   const existing = await runGh(
     root,
@@ -336,7 +319,7 @@ export async function runLand(argv: string[], context: SpecBranchContext): Promi
             title,
             body,
           )
-        : await landByPullRequest(context, state, title, body);
+        : await landByPullRequest(context, state, title, body, partial);
     appendEvent({
       kind: "spec.land",
       repo: context.root,

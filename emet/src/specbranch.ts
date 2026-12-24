@@ -228,20 +228,19 @@ async function checkedOutBranches(root: string): Promise<Map<string, string>> {
   return branches;
 }
 
-async function refuseForeignCheckout(root: string, spec: string): Promise<void> {
-  for (const [checkedOut, directory] of await checkedOutBranches(root)) {
-    const other = /^spec\/(.+?)(?:-w\d+)?$/.exec(checkedOut)?.[1];
-    if (other !== undefined && other !== spec) {
-      throw new SpecBranchRefusedError(
-        `spec ${other} is checked out in ${directory} (${checkedOut}); finish or abandon it before ensuring spec ${spec}`,
-      );
-    }
+async function refuseForeignCheckout(spec: string): Promise<void> {
+  const head = await git(process.cwd(), "symbolic-ref", "--short", "-q", "HEAD");
+  const other = /^spec\/(.+?)(?:-w\d+)?$/.exec(head.stdout)?.[1];
+  if (other !== undefined && other !== spec) {
+    throw new SpecBranchRefusedError(
+      `spec ${other} is checked out here (${head.stdout}); switch this checkout away before ensuring spec ${spec}`,
+    );
   }
 }
 
 async function ensure(context: SpecBranchContext): Promise<number> {
   const { root, spec, trunk } = context;
-  await refuseForeignCheckout(root, spec);
+  await refuseForeignCheckout(spec);
   const branch = specBranchName(spec);
   const trunkCheck = await git(root, "rev-parse", "--verify", "--quiet", `${trunk}^{commit}`);
   if (trunkCheck.exitCode !== 0) {
@@ -261,6 +260,31 @@ interface IntegrateOptions {
   tickets: string[];
 }
 
+/**
+ * Moves `branch` from `tip` to its descendant `commit`. A worktree holding the
+ * branch is fast-forwarded in place, so it must be clean, and a file git does
+ * not track is never overwritten. Returns why the branch was left alone.
+ */
+export async function moveSpecBranch(
+  root: string,
+  branch: string,
+  tip: string,
+  commit: string,
+): Promise<string | undefined> {
+  const holder = (await checkedOutBranches(root)).get(branch);
+  if (holder === undefined) {
+    const updated = await git(root, "update-ref", `refs/heads/${branch}`, commit, tip);
+    return updated.exitCode === 0 ? undefined : `git update-ref failed: ${updated.stderr}`;
+  }
+  const changes = await git(holder, "status", "--porcelain", "--untracked-files=no");
+  if (changes.exitCode !== 0) return `git status failed in ${holder}: ${changes.stderr}`;
+  if (changes.stdout.length > 0) return `${branch} is checked out in ${holder} and not clean`;
+  const forwarded = await git(holder, "merge", "--ff-only", "--no-overwrite-ignore", "-q", commit);
+  return forwarded.exitCode === 0
+    ? undefined
+    : `could not fast-forward ${branch} in ${holder}: ${forwarded.stderr}`;
+}
+
 async function advanceSpecBranch(
   root: string,
   branch: string,
@@ -268,19 +292,6 @@ async function advanceSpecBranch(
   merged: string,
   message: string[],
 ): Promise<string> {
-  const holder = (await checkedOutBranches(root)).get(branch);
-  if (holder !== undefined && path.resolve(holder) !== path.resolve(root)) {
-    throw new SpecBranchRefusedError(
-      `${branch} is checked out in ${holder}; run integrate from that checkout's main worktree or switch it away first`,
-    );
-  }
-  const checkedOut = holder !== undefined;
-  if (checkedOut) {
-    const dirty = await requireGit(root, "status", "--porcelain", "--untracked-files=no");
-    if (dirty.length > 0) {
-      throw new SpecBranchRefusedError(`${branch} is checked out and not clean`);
-    }
-  }
   const tree = await git(root, "merge-tree", "--write-tree", tip, merged);
   if (tree.exitCode !== 0) {
     throw new SpecBranchRefusedError(`merge conflict between ${merged} and ${branch}`);
@@ -297,12 +308,16 @@ async function advanceSpecBranch(
     merged,
     ...messageArguments,
   );
-  await requireGit(root, "update-ref", `refs/heads/${branch}`, commit, tip);
-  if (checkedOut) await requireGit(root, "reset", "--hard", "-q", commit);
+  const refusal = await moveSpecBranch(root, branch, tip, commit);
+  if (refusal !== undefined) throw new SpecBranchRefusedError(refusal);
   return commit;
 }
 
-async function pushSpecBranch(context: SpecBranchContext, branch: string): Promise<void> {
+async function pushSpecBranch(
+  context: SpecBranchContext,
+  branch: string,
+  options: IntegrateOptions,
+): Promise<void> {
   if (!context.config.landing.pushSpecBranch) return;
   const remoteName = context.config.repo.remote;
   const remote = await git(context.root, "remote", "get-url", remoteName);
@@ -312,7 +327,10 @@ async function pushSpecBranch(context: SpecBranchContext, branch: string): Promi
   }
   const pushed = await git(context.root, "push", remoteName, `${branch}:${branch}`);
   if (pushed.exitCode !== 0) {
-    throw new SpecBranchRefusedError(`pushing ${branch} failed: ${pushed.stderr}`);
+    const rerun = `emet spec-branch integrate --spec ${context.spec} --wave ${options.wave} --tickets ${options.tickets.join(",")}`;
+    throw new SpecBranchRefusedError(
+      `pushing ${branch} failed: ${pushed.stderr}\nthe merge is local in ${branch}; rerun \`${rerun}\` to push it`,
+    );
   }
 }
 
@@ -324,7 +342,7 @@ async function integrate(context: SpecBranchContext, options: IntegrateOptions):
     throw new SpecBranchRefusedError(`${branch} does not exist; run \`emet spec-branch ensure\``);
   }
   if (state.waves.some((entry) => entry.wave === options.wave)) {
-    await pushSpecBranch(context, branch);
+    await pushSpecBranch(context, branch, options);
     console.log(JSON.stringify(state));
     return exitCodes.success;
   }
@@ -352,7 +370,7 @@ async function integrate(context: SpecBranchContext, options: IntegrateOptions):
     origin: "auto",
     data: { spec, wave: options.wave, tickets: options.tickets, tip: commit },
   });
-  await pushSpecBranch(context, branch);
+  await pushSpecBranch(context, branch, options);
   console.log(JSON.stringify(next));
   return exitCodes.success;
 }
