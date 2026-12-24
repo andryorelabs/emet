@@ -1,12 +1,25 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { claudeHost } from "./agenthost";
+import { claudeHost, resolveAgentHost } from "./agenthost";
 import { DEFAULT_FORGE_CONFIG, type ForgeConfig } from "./config";
 import {
+  createLiveSessionCheck,
+  emptyDeletionLog,
   findMergedPullRequest,
+  mergedSweepScope,
   parseLocalBranches,
   parseMergedPullRequest,
   planMergedBranch,
@@ -111,7 +124,13 @@ describe("planMergedBranch", () => {
     branch: "test/x",
     lockedReason: null,
   };
-  const base = { branch: "test/x", pullRequest: 5, isAgentWorktree: true, isDirty: false };
+  const base = {
+    branch: "test/x",
+    pullRequest: 5,
+    isAgentWorktree: true,
+    isDirty: false,
+    liveSession: null,
+  };
 
   test("deletes a branch nothing has checked out", () => {
     expect(planMergedBranch({ ...base, entry: undefined })).toEqual({
@@ -152,6 +171,65 @@ describe("planMergedBranch", () => {
   });
 });
 
+function listing(stdout: string, exitCode = 0) {
+  return () => Promise.resolve({ exitCode, stdout, stderr: "" });
+}
+
+describe("createLiveSessionCheck", () => {
+  test("names a directory that is, or contains, a session's working directory", async () => {
+    const check = createLiveSessionCheck(
+      claudeHost,
+      listing(JSON.stringify([{ cwd: "/w/a" }, { cwd: "/w/b/deep/er" }])),
+    );
+    expect(await check("/w/a")).toBe("working directory of a live session");
+    expect(await check("/w/b")).toBe("working directory of a live session");
+    expect(await check("/w/a-sibling")).toBeNull();
+    expect(await check("/w/a/nested")).toBeNull();
+  });
+
+  test("keeps the caller's own working directory", async () => {
+    const check = createLiveSessionCheck(claudeHost, listing("[]"));
+    expect(await check(process.cwd())).toBe("working directory of a live session");
+  });
+
+  test("an unreadable list keeps every directory", async () => {
+    const unreadable = "live sessions could not be read";
+    for (const runner of [
+      listing("[]", 1),
+      listing("not json"),
+      listing("{}"),
+      listing('[{"name":"no cwd"}]'),
+      () => Promise.reject(new Error("no claude")),
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: one runner at a time
+      expect(await createLiveSessionCheck(claudeHost, runner)("/w/a")).toBe(unreadable);
+    }
+  });
+
+  test("a Codex session recorded in the worktree is live, with no claude needed", async () => {
+    const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "mergedpr-codex-")));
+    try {
+      const check = createLiveSessionCheck(resolveAgentHost("codex"), listing("", 127));
+      expect(await check(directory)).toBeNull();
+      const sessions = path.join(directory, ".emet", "runs", "s1", "sessions");
+      mkdirSync(sessions, { recursive: true });
+      writeFileSync(path.join(sessions, "s1.json"), "{}");
+      writeFileSync(
+        path.join(sessions, "s1.state.json"),
+        JSON.stringify({
+          pid: process.pid,
+          threadId: "t",
+          jsonlPath: path.join(sessions, "s1.jsonl"),
+          cwd: directory,
+        }),
+      );
+      expect(await check(directory)).toBe("working directory of a live session");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 /** A lookup that knows the merged pull requests by branch name and head commit. */
 function mergedPullRequests(known: Record<string, { number: number; sha: string }>) {
   return (branch: string, tipSha: string): Promise<number | null> => {
@@ -159,6 +237,8 @@ function mergedPullRequests(known: Record<string, { number: number; sha: string 
     return Promise.resolve(match?.sha === tipSha ? match.number : null);
   };
 }
+
+const noLiveSession = (): Promise<string | null> => Promise.resolve(null);
 
 describe("merged branch sweep against a real repository", () => {
   const originalDirectory = process.cwd();
@@ -232,6 +312,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: mergedPullRequests({ "test/raise-coverage": { number: 457, sha } }),
     });
@@ -253,6 +334,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: mergedPullRequests({ "fix/extra-local-commit": { number: 1, sha } }),
     });
@@ -266,6 +348,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: () => Promise.resolve(null),
     });
@@ -284,6 +367,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config: { ...config, landing: { ...DEFAULT_FORGE_CONFIG.landing, mode: "merge" } },
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: () => Promise.resolve(null),
     });
@@ -304,6 +388,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: () => Promise.resolve(null),
     });
@@ -326,6 +411,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: () => Promise.resolve(null),
     });
@@ -339,6 +425,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: true,
       findMergedPullRequest: () => Promise.resolve(null),
     });
@@ -357,6 +444,7 @@ describe("merged branch sweep against a real repository", () => {
     await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: (branch) => {
         asked.push(branch);
@@ -382,6 +470,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: mergedPullRequests({ "test/integration": { number: 3, sha } }),
     });
@@ -407,6 +496,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: mergedPullRequests({
         "test/dirty": { number: 1, sha: dirtySha },
@@ -425,6 +515,114 @@ describe("merged branch sweep against a real repository", () => {
     git("worktree", "unlock", locked);
   });
 
+  async function sweepOneWorktree(liveSession: () => Promise<string | null>) {
+    const sha = commitOn("test/integration", "a.txt");
+    const directory = path.join(repo, ".claude", "worktrees", "coordinator");
+    git("worktree", "add", "-q", directory, "test/integration");
+    writeFileSync(path.join(repo, ".git", "info", "exclude"), ".emet/\n");
+    mkdirSync(path.join(directory, ".emet"));
+    writeFileSync(path.join(directory, ".emet", "review.json"), "ledger");
+    const deletions = emptyDeletionLog();
+    const result = await sweepMergedBranches({
+      config,
+      host: claudeHost,
+      dryRun: false,
+      liveSession,
+      deletions,
+      findMergedPullRequest: mergedPullRequests({ "test/integration": { number: 3, sha } }),
+    });
+    return { directory, result, deletions };
+  }
+
+  test("keeps and reports a merged clean worktree a live session works in", async () => {
+    const { directory, result, deletions } = await sweepOneWorktree(() =>
+      Promise.resolve("working directory of a live session"),
+    );
+
+    expect(existsSync(path.join(directory, ".emet", "review.json"))).toBe(true);
+    expect(branchNames()).toEqual(["develop", "test/integration"]);
+    const line = `test/integration (PR #3 merged) — ${directory}: working directory of a live session`;
+    expect(result.kept).toEqual([line]);
+    expect(printed()).toContain(line);
+    expect(deletions).toEqual({ paths: [], branches: [], archives: [] });
+  });
+
+  test("archives .emet before removing a worktree and logs every deletion", async () => {
+    const { directory, deletions } = await sweepOneWorktree(noLiveSession);
+
+    expect(existsSync(directory)).toBe(false);
+    expect(deletions.paths).toEqual([directory]);
+    expect(deletions.branches).toEqual(["test/integration"]);
+    const archiveRoot = path.join(repo, ".git", ".emet", "archive");
+    const [name = ""] = readdirSync(archiveRoot);
+    expect(name).toStartWith("coordinator-");
+    expect(deletions.archives).toEqual([path.join(archiveRoot, name)]);
+    expect(readFileSync(path.join(archiveRoot, name, ".emet", "review.json"), "utf8")).toBe(
+      "ledger",
+    );
+  });
+
+  test("keeps the worktree when its records cannot be archived", async () => {
+    mkdirSync(path.join(repo, ".git", ".emet"));
+    writeFileSync(path.join(repo, ".git", ".emet", "archive"), "in the way");
+
+    const { directory, result, deletions } = await sweepOneWorktree(noLiveSession);
+
+    expect(existsSync(path.join(directory, ".emet", "review.json"))).toBe(true);
+    expect(branchNames()).toContain("test/integration");
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain("could not archive");
+    expect(deletions.paths).toEqual([]);
+  });
+
+  test("a run scope deletes only that run's and its spec's merged branches", async () => {
+    const otherSpecSha = commitOn("spec/20", "a.txt");
+    const ownSpecSha = commitOn("spec/10", "b.txt");
+    const ownWaveSha = commitOn("spec/10-w2", "c.txt");
+    const ownIntegrationSha = commitOn("test/own", "d.txt");
+    const unattributedSha = commitOn("fix/unattributed", "e.txt");
+    const similarSha = commitOn("spec/100", "f.txt");
+    git("branch", "worktree-notes");
+    const other = path.join(repo, ".claude", "worktrees", "emet20w1101010-integration");
+    const own = path.join(repo, ".claude", "worktrees", "emet10w1101010-integration");
+    git("worktree", "add", "-q", other, "spec/20");
+    git("worktree", "add", "-q", own, "test/own");
+    const lookup = mergedPullRequests({
+      "spec/20": { number: 1, sha: otherSpecSha },
+      "spec/10": { number: 2, sha: ownSpecSha },
+      "spec/10-w2": { number: 3, sha: ownWaveSha },
+      "test/own": { number: 4, sha: ownIntegrationSha },
+      "fix/unattributed": { number: 5, sha: unattributedSha },
+      "spec/100": { number: 6, sha: similarSha },
+    });
+
+    await sweepMergedBranches({
+      config,
+      host: claudeHost,
+      liveSession: noLiveSession,
+      dryRun: false,
+      scope: mergedSweepScope("emet10w2202020"),
+      findMergedPullRequest: lookup,
+    });
+
+    expect(branchNames()).toEqual([
+      "develop",
+      "fix/unattributed",
+      "spec/100",
+      "spec/20",
+      "worktree-notes",
+    ]);
+    expect(existsSync(other)).toBe(true);
+    expect(existsSync(own)).toBe(false);
+  });
+
+  test("a run id that names no spec scopes the sweep to that id alone", () => {
+    expect(mergedSweepScope("session_abc")).toEqual({ runId: "session_abc", spec: null });
+    expect(mergedSweepScope("emet10w2202020")).toEqual({ runId: "emet10w2202020", spec: "10" });
+    expect(mergedSweepScope("emetAO-12w1202020").spec).toBe("AO-12");
+    expect(mergedSweepScope("spec10").spec).toBe("10");
+  });
+
   test("reports a branch it cannot delete as a failure and sets the exit code", async () => {
     const sha = commitOn("chore/stuck", "a.txt");
     git("branch", "worktree-stuck");
@@ -434,6 +632,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: mergedPullRequests({ "chore/stuck": { number: 9, sha } }),
     });
@@ -454,6 +653,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: true,
       findMergedPullRequest: mergedPullRequests({ "worktree-docs": { number: 5, sha } }),
     });
@@ -467,6 +667,7 @@ describe("merged branch sweep against a real repository", () => {
     const result = await sweepMergedBranches({
       config,
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: true,
       findMergedPullRequest: mergedPullRequests({ "chore/release": { number: 8, sha } }),
     });
@@ -480,6 +681,7 @@ describe("merged branch sweep against a real repository", () => {
     const plans = await planMergedBranchSweep({
       config: { ...config, landing: { ...DEFAULT_FORGE_CONFIG.landing, mode: "merge" } },
       host: claudeHost,
+      liveSession: noLiveSession,
       dryRun: false,
       findMergedPullRequest: () => Promise.resolve(1),
     });

@@ -17,9 +17,9 @@ const done = (name: string, conclusion: string, runId = 1, startedAt = "2026-01-
   detailsUrl: `https://github.com/o/r/actions/runs/${runId}/job/9`,
 });
 
-function harness(responses: string[]) {
+function harness(responses: string[], startMs = 0) {
   const calls: string[][] = [];
-  let clock = 0;
+  let clock = startMs;
   let index = 0;
   return {
     calls,
@@ -140,6 +140,123 @@ describe("waitForChecks", () => {
       flakeReruns: 0,
     });
     expect(calls.some((call) => call[0] === "run")).toBe(false);
+  });
+
+  test("a cancelled run superseded by a later success of the same check passes", async () => {
+    const { deps } = harness([
+      rollup([
+        done("title", "SUCCESS", 2, "2026-01-01T00:00:05Z"),
+        done("title", "CANCELLED", 1, "2026-01-01T00:00:00Z"),
+      ]),
+    ]);
+    expect(await waitForChecks(baseOptions, deps)).toMatchObject({
+      state: "pass",
+      failedChecks: [],
+    });
+  });
+});
+
+const OPENED = "2026-01-01T12:00:00Z";
+const opened = (checks: object[]) =>
+  JSON.stringify({ createdAt: OPENED, statusCheckRollup: checks });
+
+describe("waitForChecks for checks of the pull request itself", () => {
+  const older = done("test", "SUCCESS", 1, "2026-01-01T11:00:00Z");
+  const own = (name: string) => done(name, "SUCCESS", 2, "2026-01-01T12:00:04Z");
+  const options = {
+    ...baseOptions,
+    timeoutMs: 30 * 60_000,
+    pollMs: 15_000,
+    notBefore: OPENED,
+  };
+  const sinceOpened = (responses: string[]) => harness(responses, Date.parse(OPENED));
+
+  test("older green checks do not pass while the pull request's own check is still to come", async () => {
+    const { deps, calls } = sinceOpened([
+      rollup([older]),
+      rollup([older, { name: "e2e", status: "IN_PROGRESS", startedAt: "2026-01-01T12:00:04Z" }]),
+      rollup([older, own("e2e")]),
+    ]);
+    expect(await waitForChecks(options, deps)).toMatchObject({ state: "pass", noChecks: false });
+    expect(calls).toHaveLength(4);
+  });
+
+  test("an own check that fails after older green ones is a failure", async () => {
+    const { deps } = sinceOpened([
+      rollup([older]),
+      rollup([older, done("e2e", "FAILURE", 2, "2026-01-01T12:00:04Z")]),
+    ]);
+    expect(await waitForChecks(options, deps)).toMatchObject({
+      state: "fail",
+      failedChecks: ["e2e"],
+    });
+  });
+
+  test("a check registered after the first own check passed is waited for", async () => {
+    const { deps } = sinceOpened([
+      rollup([own("lint")]),
+      rollup([own("lint"), { name: "e2e", status: "QUEUED" }]),
+      rollup([own("lint"), done("e2e", "FAILURE", 2, "2026-01-01T12:01:00Z")]),
+    ]);
+    expect(await waitForChecks(options, deps)).toMatchObject({ state: "fail" });
+  });
+
+  test.each([
+    ["push checks only", [older], false],
+    ["no checks", [], true],
+  ])("%s pass once the grace period is over", async (_label, checks, noChecks) => {
+    const { deps, calls } = sinceOpened([rollup(checks)]);
+    expect(await waitForChecks(options, deps)).toMatchObject({ state: "pass", noChecks });
+    expect(calls).toHaveLength(9);
+  });
+
+  test("a dependent job registered after the last running check ended is waited for", async () => {
+    const { deps } = sinceOpened([
+      rollup([{ ...own("build"), status: "IN_PROGRESS", conclusion: "" }]),
+      rollup([own("build")]),
+      rollup([own("build"), done("deploy", "FAILURE", 2, "2026-01-01T12:01:00Z")]),
+    ]);
+    expect(await waitForChecks(options, deps)).toMatchObject({ state: "fail" });
+  });
+
+  test("an empty first rollup does not hide checks registered later", async () => {
+    const { deps } = sinceOpened([
+      rollup([]),
+      rollup([done("e2e", "FAILURE", 2, "2026-01-01T12:00:04Z")]),
+    ]);
+    expect(await waitForChecks(options, deps)).toMatchObject({ state: "fail" });
+  });
+
+  test("times out when only older checks are there and time runs out first", async () => {
+    const { deps } = sinceOpened([rollup([older])]);
+    expect(await waitForChecks({ ...options, timeoutMs: 30_000 }, deps)).toMatchObject({
+      state: "timeout",
+    });
+  });
+
+  test("without notBefore the creation time of the pull request is used", async () => {
+    const { deps } = sinceOpened([
+      opened([older]),
+      opened([older, done("e2e", "FAILURE", 2, "2026-01-01T12:00:04Z")]),
+    ]);
+    const { notBefore: _unused, ...withoutNotBefore } = options;
+    expect(await waitForChecks(withoutNotBefore, deps)).toMatchObject({ state: "fail" });
+  });
+
+  test("a notBefore within the second a check started still counts that check", async () => {
+    const { deps, calls } = sinceOpened([rollup([own("lint")])]);
+    await waitForChecks({ ...options, notBefore: "2026-01-01T12:00:04.900Z" }, deps);
+    expect(calls).toHaveLength(2);
+  });
+
+  test("rejects a notBefore that is not a date", async () => {
+    const { deps, calls } = sinceOpened([rollup([older])]);
+    const message = await waitForChecks({ ...options, notBefore: "soon" }, deps).then(
+      () => "",
+      (error: unknown) => (error instanceof Error ? error.message : ""),
+    );
+    expect(message).toContain("notBefore");
+    expect(calls).toHaveLength(0);
   });
 });
 

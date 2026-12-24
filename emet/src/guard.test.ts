@@ -299,6 +299,11 @@ describe("stop hooks", () => {
       subagentDeps(2, ["notes: x\n"]),
     );
     expect(withoutState.decision).toBe("block");
+    const emptyState = await checkSubagentStop(
+      { cwd: worktreeCwd },
+      subagentDeps(2, ["## State\n\n## Done\nx\n"]),
+    );
+    expect(emptyState.decision).toBe("block");
     const noNote = await checkSubagentStop({ cwd: worktreeCwd }, subagentDeps(2, []));
     expect(noNote.decision).toBe("block");
   });
@@ -309,6 +314,11 @@ describe("stop hooks", () => {
       subagentDeps(1, [noteWithState]),
     );
     expect(complete.decision).toBe("allow");
+    const heading = await checkSubagentStop(
+      { cwd: worktreeCwd },
+      subagentDeps(1, ["## State\r\n\r\ndone\r\n"]),
+    );
+    expect(heading.decision).toBe("allow");
     const outside = await checkSubagentStop({ cwd: "/home/u/repo" }, subagentDeps(0, []));
     expect(outside.decision).toBe("allow");
   });
