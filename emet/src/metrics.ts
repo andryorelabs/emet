@@ -207,20 +207,104 @@ interface Interval {
 /** A silent stretch outside any tool call longer than this is idle, not model time. */
 const IDLE_GAP_MS = 5 * 60_000;
 
-const WAIT_COMMANDS: readonly (readonly [RegExp, Cause])[] = [
-  [/\bemet\s+ask\b/, "humanWait"],
-  [
-    /\bemet\s+(?:ci|deploy-check)\b|\bgh\s+(?:pr\s+checks|run\s+watch)\b|\btest:e2e\b|\bplaywright\s+test\b/,
-    "ciWait",
-  ],
-  [/\bemet\s+(?:claims|preflight|slots)\b[^\n;&|]*--wait\b/, "claimWait"],
-];
+/** Quoted and escaped runs, heredoc openers, comments, separators, then plain words. */
+const SHELL_TOKEN =
+  /(?<heredoc><<-?[ \t]*(["']?)(?<terminator>[A-Za-z_]\w*)\2)|(?<comment>(?<![^\s;&|()])#[^\n]*)|(?<separator>[;&|()`\n])|(?<redirect>\d*[<>]+&?)|(?<word>(?:\$(?!\()|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|()`<>$])+)/g;
+
+/** The words of each command `command` runs. Heredoc bodies and comments are not commands. */
+function shellCommands(command: string): string[][] {
+  const commands: string[][] = [[]];
+  const terminators: string[] = [];
+  const token = new RegExp(SHELL_TOKEN);
+  let redirected = false;
+  for (let match = token.exec(command); match !== null; match = token.exec(command)) {
+    const { terminator, separator, redirect, word } = match.groups ?? {};
+    if (terminator !== undefined) terminators.push(terminator);
+    if (redirect !== undefined) redirected = true;
+    if (word !== undefined) {
+      if (!redirected) commands.at(-1)?.push(word.replaceAll(/["']/g, ""));
+      redirected = false;
+    }
+    if (separator === undefined) continue;
+    commands.push([]);
+    if (separator !== "\n") continue;
+    for (const end of terminators.splice(0)) {
+      const closing = new RegExp(`^[ \\t]*${end}[ \\t]*$`, "gm");
+      closing.lastIndex = token.lastIndex;
+      token.lastIndex = closing.exec(command) === null ? command.length : closing.lastIndex;
+    }
+  }
+  return commands.filter((words) => words.length > 0);
+}
+
+/** Words that precede the invoked command: assignments, flags, durations, wrappers and keywords. */
+const PREFIX_WORD =
+  /^(?:\w+=.*|-.*|\d+[smhd]?|\$|!|\{|do|then|else|if|elif|while|until|env|timeout|nice|nohup|command|exec|time|setsid|stdbuf|ionice|xargs)$/;
+const PACKAGE_RUNNERS = new Set(["bun", "npm", "pnpm", "yarn", "turbo"]);
+const E2E_SCRIPT = /^(?:[a-zA-Z0-9]*[:_-])*e2e(?:[:_-][\w:-]*)?$/;
+const OPTIONS_WITH_VALUE = new Set(["-C", "-F", "-w", "--cwd", "--dir", "--filter", "--prefix"]);
+
+function positionalWords(words: readonly string[]): string[] {
+  return words.filter(
+    (word, index) => !word.startsWith("-") && !OPTIONS_WITH_VALUE.has(words[index - 1] ?? ""),
+  );
+}
+
+function waitCauseOfEmet(args: readonly string[]): Cause | null {
+  const [subcommand = ""] = args;
+  if (subcommand === "ask") return "humanWait";
+  if (subcommand === "ci" || subcommand === "deploy-check") return "ciWait";
+  return ["claims", "preflight", "slots"].includes(subcommand) && args.includes("--wait")
+    ? "claimWait"
+    : null;
+}
+
+function isE2e(base: string, args: readonly string[]): boolean {
+  const positionals = positionalWords(args);
+  if (base === "playwright") return positionals[0] === "test";
+  if (base === "bunx" || base === "npx") {
+    return positionals[0] === "playwright" && positionals[1] === "test";
+  }
+  if (!PACKAGE_RUNNERS.has(base)) return false;
+  const scripts = positionals.filter((word) => word !== "run" && word !== "run-script");
+  if (scripts[0] === "playwright") return scripts[1] === "test";
+  return scripts
+    .slice(0, base === "turbo" ? scripts.length : 1)
+    .some((name) => E2E_SCRIPT.test(name));
+}
+
+function waitCauseOfWords(words: readonly string[]): Cause | null {
+  const start = words.findIndex((word) => !PREFIX_WORD.test(word));
+  if (start === -1) return null;
+  const base = path.basename(words[start] ?? "");
+  const args = words.slice(start + 1);
+  if (base === "emet") return waitCauseOfEmet(args);
+  if (base === "bun" && path.basename(args[0] ?? "") === "emet.ts") {
+    return waitCauseOfEmet(args.slice(1));
+  }
+  if (base === "gh") {
+    const action = `${args[0] ?? ""} ${args[1] ?? ""}`;
+    return action === "pr checks" || action === "run watch" ? "ciWait" : null;
+  }
+  if (base === "bash" || base === "sh") {
+    const flag = args.findIndex((word) => /^-[a-z]*c$/.test(word));
+    return flag === -1 ? null : waitCauseOfCommand(args[flag + 1] ?? "");
+  }
+  return isE2e(base, args) ? "ciWait" : null;
+}
+
+function waitCauseOfCommand(command: string): Cause | null {
+  for (const words of shellCommands(command)) {
+    const cause = waitCauseOfWords(words);
+    if (cause !== null) return cause;
+  }
+  return null;
+}
 
 function waitCauseOfTool(name: unknown, input: unknown): Cause | null {
   if (name === "AskUserQuestion") return "humanWait";
   if (!isObject(input) || typeof input.command !== "string") return null;
-  const { command } = input;
-  return WAIT_COMMANDS.find(([pattern]) => pattern.test(command))?.[1] ?? null;
+  return waitCauseOfCommand(input.command);
 }
 
 interface TranscriptRecord {
@@ -252,6 +336,11 @@ function parseRecord(line: string): TranscriptRecord | null {
     isMeta: event.isMeta === true,
     content: message.content,
   };
+}
+
+/** A record of the conversation itself; wall time and causes are both measured on these. */
+function isTurn(record: TranscriptRecord): boolean {
+  return record.type === "assistant" || record.type === "user";
 }
 
 function blocksOf(record: TranscriptRecord, type: string): Record<string, unknown>[] {
@@ -291,7 +380,7 @@ function transcriptIntervals(text: string, active: Cause, resumedIsFix: boolean)
 
   for (const line of text.split("\n")) {
     const record = parseRecord(line);
-    if (record === null || (record.type !== "assistant" && record.type !== "user")) continue;
+    if (record === null || !isTurn(record)) continue;
     const ended = previous?.stopReason === "end_turn";
     if (previous !== null && pending.size === 0) {
       const isHuman = record.origin === "human";
@@ -346,11 +435,10 @@ function mergeTimelines(timelines: readonly Timeline[]): Timeline {
 }
 
 /** Each instant of the covered time counts once, for the highest-precedence cause. */
-function splitByCause(intervals: readonly Interval[]): ByCause | undefined {
+function splitByCause({ start: first, end: last, intervals }: Timeline): ByCause | undefined {
   if (intervals.length === 0) return undefined;
-  const bounds = [...new Set(intervals.flatMap((one) => [one.start, one.end]))].toSorted(
-    (a, b) => a - b,
-  );
+  const edges = [first, last, ...intervals.flatMap((one) => [one.start, one.end])];
+  const bounds = [...new Set(edges)].toSorted((a, b) => a - b);
   const totals: ByCause = {};
   for (const [index, end] of bounds.entries()) {
     const start = bounds[index - 1];
@@ -366,7 +454,7 @@ function splitByCause(intervals: readonly Interval[]): ByCause | undefined {
 
 function timing(timelines: readonly Timeline[]): { wallMs: number; byCause?: ByCause } {
   const merged = mergeTimelines(timelines);
-  const byCause = splitByCause(merged.intervals);
+  const byCause = splitByCause(merged);
   return { wallMs: merged.end - merged.start, ...(byCause === undefined ? {} : { byCause }) };
 }
 
@@ -584,13 +672,20 @@ function sessionAgents(directory: string): AgentTranscript[] {
   });
 }
 
-function timelineOf(text: string, intervals: (text: string) => Interval[]): Timeline | null {
-  const stamps = text.split("\n").flatMap((line) => parseRecord(line)?.at ?? []);
+function timelineOf(
+  text: string,
+  hasCauses: boolean,
+  intervals: (text: string) => Interval[],
+): Timeline | null {
+  const stamps = text.split("\n").flatMap((line) => {
+    const record = parseRecord(line);
+    return record !== null && (!hasCauses || isTurn(record)) ? [record.at] : [];
+  });
   if (stamps.length === 0) return null;
   return {
     start: stamps.reduce((a, b) => Math.min(a, b)),
     end: stamps.reduce((a, b) => Math.max(a, b)),
-    intervals: intervals(text),
+    intervals: hasCauses ? intervals(text) : [],
   };
 }
 
@@ -639,27 +734,133 @@ function waveOfRun(runId: string): number | null {
   return digits === undefined ? null : Number(digits);
 }
 
+/** The part of a coordinator session that belongs to one run. */
+interface Window {
+  readonly from: number;
+  readonly to: number;
+}
+
+const WHOLE_SESSION: Window = { from: -Infinity, to: Infinity };
+
+function clip(timeline: Timeline, { from, to }: Window): Timeline | null {
+  const start = Math.max(timeline.start, from);
+  const end = Math.min(timeline.end, to);
+  if (end <= start) return null;
+  const intervals = timeline.intervals.flatMap((one) => {
+    const part = { ...one, start: Math.max(one.start, start), end: Math.min(one.end, end) };
+    return part.end > part.start ? [part] : [];
+  });
+  return { start, end, intervals };
+}
+
+/** When each tool call that names `runId` was made. */
+function mentionsOf(text: string, runId: string): number[] {
+  return text.split("\n").flatMap((line) => {
+    const record = line.includes(runId) ? parseRecord(line) : null;
+    const named =
+      record !== null &&
+      blocksOf(record, "tool_use").some((block) => JSON.stringify(block.input).includes(runId));
+    return named ? [record.at] : [];
+  });
+}
+
+interface RunSpan {
+  readonly runId: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** When the workers of each run that reported from this session directory ran. */
+function runsOfSession(
+  directory: string,
+  runsDirectories: readonly string[],
+  commonDirectory: string,
+): RunSpan[] {
+  const runIds = new Set(
+    runsDirectories.flatMap((runs) => (existsSync(runs) ? readdirSync(runs) : [])),
+  );
+  const spans = [...runIds].flatMap((runId) => {
+    const stamps = runsDirectories.flatMap((runs) => {
+      const events = path.join(runs, runId, "events");
+      if (!existsSync(events)) return [];
+      return readdirSync(events).flatMap((name) => {
+        if (!name.endsWith(".json")) return [];
+        const ticket = name.slice(0, -".json".length);
+        const event = readCompletionEvent(commonDirectory, runId, ticket);
+        const file = locateTranscript(event?.agentTranscriptPath);
+        if (file === null || path.dirname(file) !== directory) return [];
+        const span = timelineOf(readFileSync(file, "utf8"), true, () => []);
+        return span === null ? [] : [span.start, span.end];
+      });
+    });
+    return stamps.length === 0
+      ? []
+      : [{ runId, start: Math.min(...stamps), end: Math.max(...stamps) }];
+  });
+  return spans.toSorted((a, b) => a.start - b.start);
+}
+
+/**
+ * A session that ran several runs is cut where the next run begins: its first
+ * tool call naming that run after the previous workers ended, else when its
+ * first worker started.
+ */
+function windowOfRun(runId: string, runs: readonly RunSpan[], coordinator: string): Window {
+  const index = runs.findIndex((one) => one.runId === runId);
+  if (index === -1) return WHOLE_SESSION;
+  const boundary = (at: number): number => {
+    const next = runs[at];
+    const previous = runs[at - 1];
+    if (next === undefined) return Infinity;
+    if (previous === undefined) return -Infinity;
+    const named = mentionsOf(coordinator, next.runId).find(
+      (stamp) => stamp >= previous.end && stamp <= next.start,
+    );
+    return named ?? next.start;
+  };
+  return { from: boundary(index), to: boundary(index + 1) };
+}
+
+function startsWithin(file: string, { from, to }: Window): boolean {
+  const span = timelineOf(readFileSync(file, "utf8"), false, () => []);
+  return span !== null && span.start >= from && span.start < to;
+}
+
 interface SessionTimelines {
   readonly coordinator: Timeline | null;
   readonly reviews: readonly Timeline[];
+  readonly window: Window;
+  readonly isTranscriptMissing: boolean;
 }
 
-/** The coordinator and reviewer transcripts of the session that dispatched a worker. */
-function readSession(subagents: string, hasCauses: boolean): SessionTimelines {
-  const read = (file: string, active: Cause): Timeline | null =>
-    timelineOf(readFileSync(file, "utf8"), (text) =>
-      hasCauses ? transcriptIntervals(text, active, false) : [],
-    );
+interface SessionInput {
+  readonly subagents: string;
+  readonly runId: string;
+  readonly runs: readonly RunSpan[];
+  readonly hasCauses: boolean;
+}
+
+/** The coordinator and reviewer transcripts of one run in the session that dispatched it. */
+function readSession({ subagents, runId, runs, hasCauses }: SessionInput): SessionTimelines {
+  const read = (text: string, active: Cause): Timeline | null =>
+    timelineOf(text, hasCauses, (source) => transcriptIntervals(source, active, false));
+  const file = `${path.dirname(subagents)}.jsonl`;
+  const text =
+    path.basename(subagents) === "subagents" && existsSync(file)
+      ? readFileSync(file, "utf8")
+      : null;
+  const window = windowOfRun(runId, runs, text ?? "");
   const reviews = sessionAgents(subagents)
     .filter((agent) => agent.agentType.endsWith("emet-reviewer"))
-    .flatMap((agent) => read(agent.file, "review") ?? []);
-  const file = `${path.dirname(subagents)}.jsonl`;
-  const found =
-    path.basename(subagents) === "subagents" && existsSync(file)
-      ? read(file, "implementing")
-      : null;
-  const coordinator = found && { ...found, intervals: markFixWindow(found.intervals, reviews) };
-  return { coordinator, reviews };
+    .flatMap((agent) => read(readFileSync(agent.file, "utf8"), "review") ?? [])
+    .filter((review) => review.start >= window.from && review.start < window.to);
+  const whole = text === null ? null : read(text, "implementing");
+  const clipped = whole && clip(whole, window);
+  const coordinator = clipped && {
+    ...clipped,
+    intervals: markFixWindow(clipped.intervals, reviews),
+  };
+  return { coordinator, reviews, window, isTranscriptMissing: text === null };
 }
 
 interface Scope {
@@ -728,9 +929,8 @@ function collect(input: CollectInput): Collected {
   const { scope, plan, runsDirectories, commonDirectory, format } = input;
   const hasCauses = format === "claude-jsonl";
   const runIds = scope.kind === "spec" ? waveRunIds(scope.id, runsDirectories) : [scope.id];
-  const transcripts = new Map<string, Set<string>>();
+  const transcripts = new Map<string, Map<string, number>>();
   const waveTimelines = new Map<number, Timeline[]>();
-  const waves = new Map<string, number>();
   const unavailable: string[] = [];
   const addTimelines = (wave: number, timelines: readonly Timeline[]): void => {
     waveTimelines.set(wave, [...(waveTimelines.get(wave) ?? []), ...timelines]);
@@ -746,18 +946,30 @@ function collect(input: CollectInput): Collected {
       const directory = path.dirname(file);
       const wave = waveOfRun(runId) ?? entry.wave;
       sessions.set(directory, wave);
-      if (!waves.has(entry.id)) waves.set(entry.id, wave);
+      const window = windowOfRun(
+        runId,
+        runsOfSession(directory, runsDirectories, commonDirectory),
+        "",
+      );
       const retries = sessionAgents(directory).filter(
         (agent) =>
-          agent.agentType.endsWith("emet-worker") && agent.description.split(/\s/)[0] === entry.id,
+          agent.agentType.endsWith("emet-worker") &&
+          agent.description.split(/\s/)[0] === entry.id &&
+          startsWithin(agent.file, window),
       );
-      const files = transcripts.get(entry.id) ?? new Set<string>();
-      for (const found of [file, ...retries.map((agent) => agent.file)]) files.add(found);
+      const files = transcripts.get(entry.id) ?? new Map<string, number>();
+      for (const found of [file, ...retries.map((agent) => agent.file)]) files.set(found, wave);
       transcripts.set(entry.id, files);
     }
     for (const [directory, wave] of sessions) {
-      const { coordinator, reviews } = readSession(directory, hasCauses);
-      if (coordinator === null) unavailable.push(`coordinator transcript of ${runId}`);
+      const runs = runsOfSession(directory, runsDirectories, commonDirectory);
+      const { coordinator, reviews, isTranscriptMissing } = readSession({
+        subagents: directory,
+        runId,
+        runs,
+        hasCauses,
+      });
+      if (isTranscriptMissing) unavailable.push(`coordinator transcript of ${runId}`);
       addTimelines(wave, [...(coordinator === null ? [] : [coordinator]), ...reviews]);
     }
   }
@@ -768,13 +980,13 @@ function collect(input: CollectInput): Collected {
     scope.kind === "spec" ? plan : entriesOfRun(present(runIds[0]), plan, runsDirectories);
   for (const entry of planned) {
     const attempts = [...(transcripts.get(entry.id) ?? [])]
-      .flatMap((file) => {
+      .flatMap(([file, wave]) => {
         const text = readFileSync(file, "utf8");
-        const span = timelineOf(text, () => []);
-        return span === null ? [] : [{ text, span }];
+        const span = timelineOf(text, hasCauses, () => []);
+        return span === null ? [] : [{ text, span, wave }];
       })
       .toSorted((a, b) => a.span.start - b.span.start);
-    const own = attempts.map(({ text, span }, index) => {
+    const own = attempts.map(({ text, span, wave }, index) => {
       const active = index === 0 ? "implementing" : "fixRounds";
       return {
         timeline: {
@@ -782,6 +994,7 @@ function collect(input: CollectInput): Collected {
           intervals: hasCauses ? transcriptIntervals(text, active, true) : [],
         },
         metrics: parseTranscriptMetrics(text, format),
+        wave,
       };
     });
     if (own.length === 0) {
@@ -790,15 +1003,14 @@ function collect(input: CollectInput): Collected {
     }
     const parsed = own.map((one) => one.metrics);
     const timelines = own.map((one) => one.timeline);
-    const wave = waves.get(entry.id) ?? entry.wave;
-    addTimelines(wave, timelines);
+    for (const one of own) addTimelines(one.wave, [one.timeline]);
     tickets.push({
       ...sumGroup(parsed),
       ...timing(timelines),
       peakContext: Math.max(...parsed.map((one) => one.peakContext)),
       models: [...new Set(parsed.flatMap((one) => one.models))].toSorted(),
       ticket: entry.id,
-      wave,
+      wave: present(own[0]).wave,
       estimatedPeakTokens: entry.estimatedPeakTokens,
     });
   }
