@@ -144,7 +144,8 @@ type ModuleName =
   | "uninstall"
   | "self"
   | "whatsnew"
-  | "config";
+  | "config"
+  | "selfcheck";
 
 type ModuleRun = CommandSpec["run"];
 
@@ -242,6 +243,8 @@ async function loadRun(name: ModuleName): Promise<ModuleRun> {
       return (await import("./config-cmd")).run;
     case "whatsnew":
       return (await import("./whats-new")).run;
+    case "selfcheck":
+      return (await import("./selfcheck")).run;
   }
   throw new Error(`unknown command module "${String(name)}"`);
 }
@@ -711,6 +714,15 @@ export const COMMANDS: readonly CommandSpec[] = [
     ],
     examples: ["emet gate CLA-1 --run <id>"],
     run: runModule("gate"),
+  },
+  {
+    name: "self-check",
+    summary: "run commands.selfCheck once and print only the failures",
+    group: "work",
+    hidden: true,
+    flags: [bool("--json", "print the result as JSON")],
+    examples: ["emet self-check", "emet self-check --json"],
+    run: runModule("selfcheck"),
   },
   {
     name: "validate",
