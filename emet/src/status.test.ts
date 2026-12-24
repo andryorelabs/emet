@@ -131,6 +131,94 @@ describe("env-fault checks", () => {
   });
 });
 
+const titleCheck = (startedAt: string, conclusion: string, extra: object = {}) => ({
+  name: "Validate PR title",
+  workflowName: "PR",
+  status: "COMPLETED",
+  startedAt,
+  conclusion,
+  ...extra,
+});
+const at = (seconds: string) => `2026-01-01T00:00:${seconds}Z`;
+const runUrl = (id: number) => ({
+  detailsUrl: `https://github.com/o/r/actions/runs/${id}/job/1`,
+});
+
+describe("superseded checks", () => {
+  const options = { nowMs: 0, queuedStaleMs: 1 };
+  const stateOfRollup = (checks: object[]) =>
+    classifyChecks(parseCheckRollup(JSON.stringify({ statusCheckRollup: checks })), options);
+
+  test("a cancelled run is superseded by a later run of the same check, in any order", () => {
+    const cancelled = titleCheck(at("01"), "CANCELLED");
+    const success = titleCheck(at("05"), "SUCCESS");
+    expect(stateOfRollup([cancelled, success])).toBe("passing");
+    expect(stateOfRollup([success, cancelled])).toBe("passing");
+    expect(stateOfRollup([cancelled, { ...success, status: "IN_PROGRESS", conclusion: "" }])).toBe(
+      "pending",
+    );
+    expect(stateOfRollup([cancelled, titleCheck(at("05"), "FAILURE")])).toBe("failing");
+  });
+
+  test("a cancelled run that is the latest one still fails", () => {
+    expect(
+      stateOfRollup([titleCheck(at("01"), "SUCCESS"), titleCheck(at("05"), "CANCELLED")]),
+    ).toBe("failing");
+    expect(stateOfRollup([titleCheck(at("01"), "CANCELLED")])).toBe("failing");
+  });
+
+  test("the run id breaks a tie on the start time", () => {
+    expect(
+      stateOfRollup([
+        titleCheck(at("01"), "CANCELLED", runUrl(9)),
+        titleCheck(at("01"), "SUCCESS", runUrl(10)),
+      ]),
+    ).toBe("passing");
+    expect(
+      stateOfRollup([titleCheck(at("01"), "CANCELLED"), titleCheck(at("01"), "SUCCESS")]),
+    ).toBe("failing");
+  });
+
+  test("a finished failure is superseded only by a run started after it ended", () => {
+    const failure = titleCheck(at("01"), "FAILURE", { completedAt: at("20") });
+    expect(stateOfRollup([failure, titleCheck(at("30"), "SUCCESS")])).toBe("passing");
+    expect(stateOfRollup([failure, titleCheck(at("02"), "SUCCESS")])).toBe("failing");
+    expect(
+      stateOfRollup([{ ...failure, ...runUrl(9) }, titleCheck(at("01"), "SUCCESS", runUrl(10))]),
+    ).toBe("failing");
+  });
+
+  test("an unfinished run is never superseded", () => {
+    const running = { ...titleCheck(at("01"), ""), status: "IN_PROGRESS" };
+    expect(stateOfRollup([running, titleCheck(at("02"), "SUCCESS")])).toBe("pending");
+  });
+
+  test("checks of another workflow, unnamed or without a start time are kept apart", () => {
+    const cancelled = titleCheck(at("01"), "CANCELLED");
+    const success = titleCheck(at("05"), "SUCCESS");
+    expect(stateOfRollup([cancelled, { ...success, workflowName: "Other" }])).toBe("failing");
+    expect(
+      stateOfRollup([
+        { ...cancelled, name: undefined },
+        { ...success, name: undefined },
+      ]),
+    ).toBe("failing");
+    expect(stateOfRollup([{ ...cancelled, startedAt: undefined }, success])).toBe("failing");
+  });
+
+  test("parsePullRequests ignores a superseded cancelled run", () => {
+    const json = JSON.stringify([
+      {
+        number: 7,
+        state: "OPEN",
+        headRefName: "a",
+        statusCheckRollup: [titleCheck(at("01"), "CANCELLED"), titleCheck(at("05"), "SUCCESS")],
+      },
+    ]);
+    expect(parsePullRequests(json).get("a")?.checks).toBe("passing");
+  });
+});
+
 describe("wave states", () => {
   test("working: a worker has no PR yet", () => {
     expect(
@@ -162,6 +250,53 @@ describe("wave states", () => {
 
   test("needs-decision: dead run without a PR", () => {
     expect(stateOf(wave([worker()], "dead"))).toBe("needs-decision");
+  });
+});
+
+describe("landed waves", () => {
+  const merged: PullRequestStatus = { ...greenPullRequest, state: "merged" };
+
+  test("a landed wave leaves the report idle whatever its run verdict", () => {
+    for (const verdict of ["dead", "idle", "live"] as const) {
+      const report = buildStatusReport(
+        [{ ...wave([worker({ stalled: true })], verdict), landed: true }],
+        "20",
+      );
+      expect(report.state).toBe("idle");
+      expect(report.waves[0]).toMatchObject({
+        landed: true,
+        state: "ready",
+        workers: [{ state: "ready", reason: "landed" }],
+      });
+      expect(briefLines(report)).toHaveLength(2);
+    }
+  });
+
+  test("a landed wave does not hide one that still needs a decision", () => {
+    const open = { ...wave([worker()], "dead"), runId: "emet20w3042651" };
+    const landed = { ...wave([worker()], "dead"), landed: true };
+    expect(buildStatusReport([landed, open], "20").state).toBe("needs-decision");
+    const ready = { ...wave([worker({ pullRequest: greenPullRequest })]), runId: open.runId };
+    expect(briefLines(buildStatusReport([landed, ready], "20")).join("\n")).toContain(
+      "wave 3 ready to land",
+    );
+  });
+
+  test("a dead run whose workers all have a merged pull request is landed", () => {
+    const both = [
+      worker({ pullRequest: merged }),
+      worker({ ticket: "CLA-2", pullRequest: merged }),
+    ];
+    expect(buildStatusReport([wave(both, "dead")], null).state).toBe("idle");
+    expect(buildStatusReport([wave(both, "live")], null).state).toBe("ready");
+    expect(
+      buildStatusReport([wave([...both, worker({ ticket: "CLA-3" })], "dead")], null).state,
+    ).toBe("needs-decision");
+  });
+
+  test("a branch merely contained in local trunk is not proof of a landing", () => {
+    const contained = worker({ pullRequest: { ...merged, number: 0 } });
+    expect(buildStatusReport([wave([contained], "dead")], null).state).toBe("ready");
   });
 });
 
@@ -644,6 +779,11 @@ function integratedSpecBranch(repo: string): string {
   return tip;
 }
 
+const mergedSpecPullRequest = (headSha: string) =>
+  parsePullRequests(
+    JSON.stringify([{ number: 9, state: "MERGED", headRefName: "spec/5", headRefOid: headSha }]),
+  );
+
 describe("run", () => {
   const RUN_ID = "emet523w7172506";
   const ownedEntry = (directory: string, ticket: string, branch: string) => ({
@@ -1044,6 +1184,69 @@ describe("run", () => {
     expect(stdout.length).toBeLessThanOrEqual(3);
     expect(stdout[0]).toContain("idle");
     expect(stdout.join("\n")).not.toContain("{");
+  });
+
+  const specEntry = (ticket: string, waveNumber = 1) => ({
+    directory: path.join(scratch, "wt", `agent-${ticket}`),
+    branch: `cla-${ticket}-x`,
+    lockedReason: `emet run=emet5w${waveNumber}172506 ticket=${ticket} anchor=1 at=2026-01-01T00:00:00Z`,
+  });
+
+  function withEntries(
+    entries: ReturnType<typeof specEntry>[],
+    pullRequests = new Map<string, PullRequestStatus>(),
+  ): Partial<StatusDeps> {
+    return deps({
+      ...missingTranscripts(),
+      listWorktreeEntries: () => Promise.resolve(entries),
+      fetchPullRequests: () => Promise.resolve(pullRequests),
+    });
+  }
+
+  describe("a landed wave of a dead run", () => {
+    test("is clean once the spec branch is merged into trunk", async () => {
+      makeRepo({ version: 1, landing: { unit: "spec", mode: "merge" } });
+      integratedSpecBranch(repo);
+      await run(["--spec", "5"], withEntries([specEntry("a"), specEntry("b")]));
+      expect(parsedReport()).toMatchObject({ state: "needs-decision" });
+      gitAt(repo, "merge", "-q", "--no-ff", "-m", "land", "spec/5");
+      stdout = [];
+      await run(["--spec", "5"], withEntries([specEntry("a"), specEntry("b")]));
+      expect(parsedReport()).toMatchObject({ state: "idle", waves: [{ landed: true }] });
+    });
+
+    test("is clean when the spec pull request was squash-merged with the wave in it", async () => {
+      makeRepo({ version: 1, landing: { unit: "spec" } });
+      const tip = integratedSpecBranch(repo);
+      await run(["--spec", "5"], withEntries([specEntry("a")], mergedSpecPullRequest(tip)));
+      expect(parsedReport()).toMatchObject({ state: "idle", waves: [{ landed: true }] });
+    });
+
+    test.each([
+      ["a wave integrated after the merged pull request", "a", 1, "spec/5~1"],
+      ["a wave that was never integrated", "a", 2, "spec/5"],
+      ["a ticket left out of the integration", "z", 1, "spec/5"],
+    ])("still needs a decision for %s", async (_label, ticket, waveNumber, head) => {
+      makeRepo({ version: 1, landing: { unit: "spec" } });
+      integratedSpecBranch(repo);
+      const pullRequests = mergedSpecPullRequest(gitAt(repo, "rev-parse", head));
+      await run(["--spec", "5"], withEntries([specEntry(ticket, waveNumber)], pullRequests));
+      expect(parsedReport()).toMatchObject({ state: "needs-decision" });
+    });
+
+    test("still needs a decision when the spec branch does not exist", async () => {
+      makeRepo({ version: 1, landing: { unit: "spec" } });
+      await run(["--spec", "5"], withEntries([specEntry("a")]));
+      expect(parsedReport()).toMatchObject({ state: "needs-decision" });
+    });
+  });
+
+  test("the newest pull request of a reused branch wins", () => {
+    const json = JSON.stringify([
+      { number: 9, state: "OPEN", headRefName: "spec/5" },
+      { number: 3, state: "MERGED", headRefName: "spec/5" },
+    ]);
+    expect(parsePullRequests(json).get("spec/5")?.number).toBe(9);
   });
 
   describe("pull requests through gh", () => {

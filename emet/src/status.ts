@@ -41,7 +41,7 @@ import { present } from "./present";
 import { describeCurrentRun, type CurrentRun } from "./runcurrent";
 import { classifyRun, resolveRunsDirectories, type RunVerdict } from "./runs";
 import { listOccupiedSlots } from "./slots";
-import { readSpecBranchState } from "./specbranch";
+import { readSpecBranchState, specBranchName, specTrunkReference } from "./specbranch";
 import { findStalledTranscripts, readLastStepFor } from "./usage";
 import {
   classifyByContent,
@@ -61,6 +61,8 @@ export interface PullRequestStatus {
   readonly checks: ChecksState;
   readonly mergeable: boolean | null;
   readonly changesRequested: boolean;
+  /** Merged pull requests only: the head commit that was merged. */
+  readonly headSha?: string;
 }
 
 export interface WorkerSignal {
@@ -84,6 +86,8 @@ export interface WaveInput {
   readonly runId: string;
   readonly runVerdict: RunVerdict;
   readonly workers: readonly WorkerSignal[];
+  /** True when the wave is integrated in its spec branch and that content is landed. */
+  readonly landed?: boolean;
 }
 
 type WorkerReport = WorkerSignal & {
@@ -97,6 +101,8 @@ interface WaveReport {
   readonly wave: number | null;
   readonly runVerdict: RunVerdict;
   readonly state: WaveState;
+  /** Present on a landed wave, which no longer counts for the overall state. */
+  readonly landed?: true;
   readonly workers: readonly WorkerReport[];
 }
 
@@ -141,11 +147,13 @@ JSON shape:
       "runId": string, "spec": string | null, "wave": number | null,
       "runVerdict": "live" | "idle" | "dead",
       "state": "working" | "checking" | "ready" | "needs-decision",
+      "landed"?: true,
       "workers": [{
         "ticket": string, "branch": string | null,
         "pullRequest": null | { "number", "state": "open"|"merged"|"closed",
           "checks": "passing"|"failing"|"pending"|"none"|"env-fault",
-          "mergeable": boolean | null, "changesRequested": boolean },
+          "mergeable": boolean | null, "changesRequested": boolean,
+          "headSha"?: string },
         "stalled": boolean, "state": <wave state>, "reason": string,
         "liveness"?: "live"|"done"|"exited"|"stalled", "threadId"?: string | null
       }]
@@ -153,7 +161,8 @@ JSON shape:
   }
 
 Overall state is the most urgent wave state: needs-decision > ready >
-checking > working. No active run reports "idle". Run ids shaped
+checking > working. A landed wave does not count, whatever its run verdict.
+No active run reports "idle". Run ids shaped
 emet<spec>w<wave><HHMMSS> (or the legacy forge prefix) carry their spec and wave for --spec filtering.`;
 
 const STATE_PRIORITY: readonly WaveState[] = ["needs-decision", "ready", "checking", "working"];
@@ -201,7 +210,31 @@ function classifyWorker(
   return { state: "working", reason: "no PR yet" };
 }
 
+/**
+ * Whether every worker of a dead run has a merged pull request. Number 0 marks a
+ * branch merely contained in local trunk, which an empty branch also is.
+ */
+function isMergedDeadRun(wave: WaveInput): boolean {
+  return (
+    wave.runVerdict === "dead" &&
+    wave.workers.length > 0 &&
+    wave.workers.every(
+      ({ pullRequest }) => pullRequest?.state === "merged" && pullRequest.number > 0,
+    )
+  );
+}
+
 function classifyWave(wave: WaveInput): WaveReport {
+  if (wave.landed === true || isMergedDeadRun(wave)) {
+    return {
+      runId: wave.runId,
+      ...parseRunIdentity(wave.runId),
+      runVerdict: wave.runVerdict,
+      state: "ready",
+      landed: true,
+      workers: wave.workers.map((worker) => ({ ...worker, state: "ready", reason: "landed" })),
+    };
+  }
   const workers: WorkerReport[] = wave.workers.map((worker) => ({
     ...worker,
     ...classifyWorker(worker, wave.runVerdict),
@@ -231,8 +264,9 @@ export function buildStatusReport(
     .map(classifyWave)
     .filter((report) => spec === null || report.spec === spec)
     .toSorted((a, b) => a.runId.localeCompare(b.runId));
+  const openReports = reports.filter((report) => report.landed !== true);
   const waveState: OverallState =
-    STATE_PRIORITY.find((candidate) => reports.some((report) => report.state === candidate)) ??
+    STATE_PRIORITY.find((candidate) => openReports.some((report) => report.state === candidate)) ??
     "idle";
   const state: OverallState = sessions.some((session) => session.blocked)
     ? "needs-decision"
@@ -290,7 +324,7 @@ function waitingLine(report: StatusReport): string | null {
 }
 
 function waveWaitingLine(report: StatusReport): string | null {
-  const waiting = report.waves.find((wave) => wave.state === report.state);
+  const waiting = report.waves.find((wave) => wave.landed !== true && wave.state === report.state);
   if (report.state !== "needs-decision" && report.state !== "ready") return null;
   if (!waiting) return null;
   const label = waiting.wave === null ? waiting.runId : `wave ${waiting.wave}`;
@@ -340,6 +374,7 @@ interface RawPullRequest {
   number: number;
   state: string;
   headRefName: string;
+  headRefOid?: string;
   body?: string | null;
   mergeable?: string;
   reviewDecision?: string | null;
@@ -357,11 +392,14 @@ export interface RawCheck {
   name?: string;
   detailsUrl?: string;
   startedAt?: string;
+  completedAt?: string;
+  workflowName?: string;
 }
 
 function toRawCheck(raw: unknown): RawCheck {
   if (!isObject(raw)) return {};
-  const { conclusion, status, state, name, context, detailsUrl, targetUrl, startedAt } = raw;
+  const { conclusion, status, state, name, context, detailsUrl, targetUrl } = raw;
+  const { startedAt, completedAt, workflowName } = raw;
   const label = typeof name === "string" ? name : context;
   const url = typeof detailsUrl === "string" ? detailsUrl : targetUrl;
   return {
@@ -371,15 +409,53 @@ function toRawCheck(raw: unknown): RawCheck {
     ...(typeof label === "string" ? { name: label } : {}),
     ...(typeof url === "string" ? { detailsUrl: url } : {}),
     ...(typeof startedAt === "string" ? { startedAt } : {}),
+    ...(typeof completedAt === "string" ? { completedAt } : {}),
+    ...(typeof workflowName === "string" ? { workflowName } : {}),
   };
 }
 
-/** Parses the `statusCheckRollup` of `gh pr view --json statusCheckRollup` output. */
+const ACTIONS_RUN_PATTERN = /\/actions\/runs\/(\d+)/;
+
+function actionsRunId(check: RawCheck): number {
+  return Number(ACTIONS_RUN_PATTERN.exec(check.detailsUrl ?? "")?.[1]);
+}
+
+/**
+ * Whether `later` is a newer run of the check `earlier` belongs to. An
+ * unfinished run is never superseded, and a run that ended on its own merits
+ * only by one started after it ended: the rollup does not name the event, so
+ * two overlapping runs can be the `push` and the `pull_request` one. A cancelled
+ * run overlaps with the run that replaced it, so its start time decides, then
+ * the run id.
+ */
+function isSupersededBy(earlier: RawCheck, later: RawCheck): boolean {
+  if (earlier.name === undefined || earlier.name !== later.name) return false;
+  if (earlier.workflowName !== later.workflowName || isUnfinished(earlier)) return false;
+  const laterStartMs = Date.parse(later.startedAt ?? "");
+  const startMs = Date.parse(earlier.startedAt ?? "");
+  if (conclusionOf(earlier) === "CANCELLED") {
+    return laterStartMs === startMs
+      ? actionsRunId(later) > actionsRunId(earlier)
+      : laterStartMs > startMs;
+  }
+  const endMs = Date.parse(earlier.completedAt ?? "");
+  return laterStartMs > startMs && !(laterStartMs < endMs);
+}
+
+function toLatestChecks(rawChecks: readonly unknown[]): RawCheck[] {
+  const checks = rawChecks.map(toRawCheck);
+  return checks.filter((check) => !checks.some((other) => isSupersededBy(check, other)));
+}
+
+/**
+ * Parses the `statusCheckRollup` of `gh pr view --json statusCheckRollup`
+ * output, keeping only the latest run of each check.
+ */
 export function parseCheckRollup(json: string): RawCheck[] {
   const parsed: unknown = JSON.parse(json);
   if (!isObject(parsed)) return [];
   const { statusCheckRollup } = parsed;
-  return Array.isArray(statusCheckRollup) ? statusCheckRollup.map(toRawCheck) : [];
+  return Array.isArray(statusCheckRollup) ? toLatestChecks(statusCheckRollup) : [];
 }
 
 function conclusionOf(check: RawCheck): string {
@@ -427,6 +503,7 @@ export function classifyChecks(
 function toRawPullRequest(raw: unknown): RawPullRequest | null {
   if (!isObject(raw)) return null;
   const { number, state, headRefName, body, mergeable, reviewDecision, statusCheckRollup } = raw;
+  const { headRefOid } = raw;
   if (typeof number !== "number" || typeof state !== "string" || typeof headRefName !== "string") {
     return null;
   }
@@ -437,13 +514,18 @@ function toRawPullRequest(raw: unknown): RawPullRequest | null {
     number,
     state,
     headRefName,
+    ...(typeof headRefOid === "string" ? { headRefOid } : {}),
     ...(typeof body === "string" || body === null ? { body } : {}),
     ...(typeof mergeable === "string" ? { mergeable } : {}),
     ...(typeof reviewDecision === "string" || reviewDecision === null ? { reviewDecision } : {}),
-    ...(checks === undefined ? {} : { statusCheckRollup: checks.map(toRawCheck) }),
+    ...(checks === undefined ? {} : { statusCheckRollup: toLatestChecks(checks) }),
   };
 }
 
+/**
+ * Indexes `gh pr list` output by head branch and by closed issue. `gh` lists the
+ * newest pull request first, so that one wins for a reused branch.
+ */
 export function parsePullRequests(json: string): Map<string, PullRequestStatus> {
   const result = new Map<string, PullRequestStatus>();
   const parsed: unknown = JSON.parse(json);
@@ -461,8 +543,11 @@ export function parsePullRequests(json: string): Map<string, PullRequestStatus> 
       mergeable:
         item.mergeable === "CONFLICTING" ? false : item.mergeable === "MERGEABLE" ? true : null,
       changesRequested: item.reviewDecision === "CHANGES_REQUESTED",
+      ...(item.state === "MERGED" && item.headRefOid !== undefined
+        ? { headSha: item.headRefOid }
+        : {}),
     };
-    result.set(item.headRefName, status);
+    if (!result.has(item.headRefName)) result.set(item.headRefName, status);
     for (const issueNumber of closingIssueNumbers(item.body ?? "")) {
       const key = `#${issueNumber}`;
       if (!result.has(key)) result.set(key, status);
@@ -630,9 +715,87 @@ export async function localLandedBranches(
   return landed;
 }
 
+async function isAncestor(repoRoot: string, commit: string, reference: string): Promise<boolean> {
+  const result = await Bun.$`git -C ${repoRoot} merge-base --is-ancestor ${commit} ${reference}`
+    .nothrow()
+    .quiet();
+  return result.exitCode === 0;
+}
+
+const WAVE_TRAILERS =
+  "%H%x1f%(trailers:key=Emet-Wave,valueonly,separator=%x2c)%x1f%(trailers:key=Emet-Tickets,valueonly,separator=%x2c)";
+
+/**
+ * The integration commits on the first-parent line of a spec branch. Trunk is
+ * not excluded, so they are still found after the branch is merged into it.
+ */
+async function readIntegrationCommits(
+  repoRoot: string,
+  branch: string,
+): Promise<{ sha: string; wave: number; tickets: string[] }[]> {
+  const log =
+    await Bun.$`git -C ${repoRoot} log --first-parent --grep=${"^Emet-Wave: "} --format=${WAVE_TRAILERS} refs/heads/${branch}`
+      .nothrow()
+      .quiet();
+  if (log.exitCode !== 0) return [];
+  return log.stdout
+    .toString()
+    .split("\n")
+    .flatMap((line) => {
+      const [sha = "", wave = "", tickets = ""] = line.split("\u001F");
+      if (!/^\d+$/.test(wave)) return [];
+      return [{ sha, wave: Number(wave), tickets: tickets.split(",").map((item) => item.trim()) }];
+    });
+}
+
+/**
+ * Whether a wave is integrated in `spec/<id>` with all its tickets and that
+ * integration is landed: contained in trunk, or in the head of the merged spec
+ * pull request, which also proves a squash. Missing evidence reads as not landed.
+ */
+async function isLandedWave(
+  repoRoot: string,
+  config: ForgeConfig,
+  wave: WaveInput,
+  pullRequests: ReadonlyMap<string, PullRequestStatus>,
+): Promise<boolean> {
+  const identity = parseRunIdentity(wave.runId);
+  if (identity.spec === null) return false;
+  const branch = specBranchName(identity.spec);
+  const remoteTrunk = specTrunkReference(config);
+  const trunk = (await isAncestor(repoRoot, remoteTrunk, remoteTrunk))
+    ? remoteTrunk
+    : config.repo.trunk;
+  const headSha = pullRequests.get(branch)?.headSha;
+  const commits = await readIntegrationCommits(repoRoot, branch);
+  const integration = commits.find(
+    (commit) =>
+      commit.wave === identity.wave &&
+      wave.workers.every((worker) => commit.tickets.includes(worker.ticket)),
+  );
+  if (integration === undefined) return false;
+  if (await isAncestor(repoRoot, integration.sha, trunk)) return true;
+  return headSha !== undefined && (await isAncestor(repoRoot, integration.sha, headSha));
+}
+
+async function markLandedWaves(
+  repoRoot: string,
+  config: ForgeConfig,
+  waves: readonly WaveInput[],
+  pullRequests: ReadonlyMap<string, PullRequestStatus>,
+): Promise<WaveInput[]> {
+  if (config.landing.unit !== "spec") return [...waves];
+  return Promise.all(
+    waves.map(async (wave) => ({
+      ...wave,
+      landed: await isLandedWave(repoRoot, config, wave, pullRequests),
+    })),
+  );
+}
+
 async function fetchPullRequests(): Promise<Map<string, PullRequestStatus>> {
   const output =
-    await Bun.$`gh pr list --state all --limit 100 --json number,state,headRefName,body,mergeable,reviewDecision,statusCheckRollup`
+    await Bun.$`gh pr list --state all --limit 100 --json number,state,headRefName,headRefOid,body,mergeable,reviewDecision,statusCheckRollup`
       .nothrow()
       .quiet();
   if (output.exitCode !== 0) return new Map();
@@ -761,15 +924,16 @@ export async function run(argv: string[], overrides: Partial<StatusDeps> = {}): 
       );
       if (stalled.length > 0) stalledDirectories.add(entry.directory);
     }
+    const waves = groupWorkers(
+      entries,
+      reservations,
+      pullRequests,
+      stalledDirectories,
+      runVerdicts,
+      codexWorkers,
+    );
     const baseReport = buildStatusReport(
-      groupWorkers(
-        entries,
-        reservations,
-        pullRequests,
-        stalledDirectories,
-        runVerdicts,
-        codexWorkers,
-      ),
+      await markLandedWaves(repoRoot, config, waves, pullRequests),
       spec,
       await readSessions(deps, repoRoot),
     );
