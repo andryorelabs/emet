@@ -6,7 +6,12 @@ import {
   resolveRepoRoot,
   type ForgeConfig,
 } from "./config";
-import { openEngramClient, type EngramClient, type EngramUnavailable } from "./engram-client";
+import {
+  openEngramClient,
+  type EngramClient,
+  type EngramSaveOutcome,
+  type EngramUnavailable,
+} from "./engram-client";
 import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { errorMessage } from "./narrow";
@@ -22,7 +27,7 @@ const MAX_BULLETS = 5;
 const MAX_BULLET_CHARS = 300;
 const EXISTING_NOTE_SEARCH_LIMIT = 20;
 const OUTCOMES = ["landed", "chained", "hold", "stop", "blocked"] as const;
-const KEY_PATTERN = /^(?:spec-[A-Za-z0-9]+|quick-[A-Za-z0-9._-]+)$/;
+const KEY_PATTERN = /^(?:spec-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*|quick-[A-Za-z0-9._-]+)$/;
 const RUN_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const USAGE = [
   "usage: emet memory search --json <query> [--limit <n>]",
@@ -278,7 +283,7 @@ async function runSave(
   request: SaveRequest,
   repo: string,
   date: string,
-): Promise<string> {
+): Promise<EngramSaveOutcome & { topicKey?: string }> {
   const topicKey = `emet/${repo}/lessons/${request.key}`;
   const title = `emet lessons: ${repo} ${request.key}`;
   const match = await findNote(client, [title, topicKey, request.key], topicKey);
@@ -288,8 +293,8 @@ async function runSave(
     ...request.bullets.map((bullet) => `- ${bullet}`),
   ].join("\n");
   const content = mergeNote(existing, section, `# ${title}`);
-  await client.save({ title, content, type: "learning", topicKey });
-  return topicKey;
+  const outcome = await client.save({ title, content, type: "learning", topicKey });
+  return outcome.saved ? { saved: true, topicKey } : outcome;
 }
 
 type Subcommand =
@@ -335,13 +340,13 @@ async function execute(
       );
       print({ available: true, results });
     } else {
-      const topicKey = await runSave(
+      const outcome = await runSave(
         opened,
         command.request,
         repo,
         deps.now().toISOString().slice(0, 10),
       );
-      print({ available: true, saved: true, topicKey });
+      print({ available: true, ...outcome });
     }
   } catch (error: unknown) {
     print({ available: true, ...failureShape, reason: errorMessage(error) });

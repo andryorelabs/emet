@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 
 import {
@@ -99,6 +99,14 @@ const OBSERVATION = {
     "#7 [learning] emet lessons: emet spec-12\n- first\nSession: inside content\n- second\nSession: abc\nProject: emet\nScope: project\nTopic: emet/emet/lessons/spec-12\nCreated: now",
 };
 
+function toolCalls(fake: FakeEngram): { name: unknown; arguments: Record<string, unknown> }[] {
+  return fake.requests.flatMap((request) => {
+    const { method, params } = request;
+    if (method !== "tools/call" || !isObject(params) || !isObject(params.arguments)) return [];
+    return [{ name: params.name, arguments: params.arguments }];
+  });
+}
+
 describe("openEngramClient", () => {
   test("spawns engram mcp in the repo root and parses compact search results", async () => {
     const fake = fakeEngram((_message, reply) => {
@@ -174,24 +182,69 @@ describe("openEngramClient", () => {
     client.close();
   });
 
-  test("save sends topic_key and type without a project", async () => {
-    const fake = fakeEngram((_message, reply) => {
-      reply(toolResult({ result: "saved" }));
+  const note = { title: "t", content: "c", type: "learning", topicKey: "k" } as const;
+  const noteArguments = {
+    title: "t",
+    content: "c",
+    type: "learning",
+    topic_key: "k",
+    capture_prompt: false,
+  };
+
+  async function saveThrough(failing: Record<string, string>) {
+    const fake = fakeEngram((message, reply) => {
+      const name = isObject(message.params) ? String(message.params.name) : "";
+      const failure = failing[name];
+      reply(toolResult({ message: failure ?? "ok", result: "ok" }, failure !== undefined));
     });
     const client = expectClient(await openEngramClient("/repo", { spawn: fake.spawn }));
-    await client.save({ title: "t", content: "c", type: "learning", topicKey: "k" });
-    const call = fake.requests.find((request) => request.method === "tools/call");
-    expect(call?.params).toEqual({
-      name: "mem_save",
-      arguments: {
-        title: "t",
-        content: "c",
-        type: "learning",
-        topic_key: "k",
-        capture_prompt: false,
-      },
-    });
+    const outcome = await client.save(note);
     client.close();
+    return { outcome, calls: toolCalls(fake) };
+  }
+
+  test("save registers its own session, saves under it and ends it", async () => {
+    const { outcome, calls } = await saveThrough({});
+    const sessionId = calls[0]?.arguments.id;
+    expect(outcome).toEqual({ saved: true });
+    expect(sessionId).toMatch(/^emet-[0-9a-f-]{36}$/);
+    expect(calls).toEqual([
+      { name: "mem_session_start", arguments: { id: sessionId, directory: "/repo" } },
+      { name: "mem_save", arguments: { ...noteArguments, session_id: sessionId } },
+      { name: "mem_session_end", arguments: { id: sessionId } },
+    ]);
+  });
+
+  test("a refused save reports the reason and still ends the session", async () => {
+    const { outcome, calls } = await saveThrough({ mem_save: "multiple active sessions" });
+    expect(outcome).toEqual({ saved: false, reason: "multiple active sessions" });
+    expect(calls.at(-1)?.name).toBe("mem_session_end");
+  });
+
+  test("without session registration the save is sent without a session id", async () => {
+    const { outcome, calls } = await saveThrough({ mem_session_start: "unknown tool" });
+    expect(outcome).toEqual({ saved: true });
+    expect(calls.map((call) => call.name)).toEqual(["mem_session_start", "mem_save"]);
+    expect(calls[1]?.arguments).toEqual(noteArguments);
+  });
+
+  test("a session that cannot be ended does not undo the save", async () => {
+    const warn = spyOn(console, "error").mockImplementation(() => undefined);
+    const { outcome } = await saveThrough({ mem_session_end: "locked" });
+    expect(outcome).toEqual({ saved: true });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("locked"));
+    warn.mockRestore();
+  });
+
+  test("a session start that times out reports the timeout", async () => {
+    const fake = fakeEngram(() => undefined);
+    const client = expectClient(
+      await openEngramClient("/repo", { spawn: fake.spawn, timeoutMs: 20 }),
+    );
+    expect(await client.save(note)).toEqual({
+      saved: false,
+      reason: "engram did not answer within 20 ms",
+    });
   });
 
   test("an isError tool result rejects with the engram message", async () => {
