@@ -2,8 +2,30 @@
 title: 新機能
 description: emet のリリースノート。各バージョンでの変更点をまとめています。
 seoTitle: "emet の新機能: リリースノート"
-sourceHash: 610e4318cc16e6f1
+sourceHash: cfa8527b2676d6dd
 ---
+
+## 0.26.0
+
+2026-12-24
+
+### 追加
+
+- `emet self-check` は `commands.selfCheck` を一度実行して完了を待ち、失敗とログのパスだけを出力します。
+- `emet metrics` は worker、wave、spec ごとの所要時間を原因別に報告し、`emet insights --audit` は失敗、未マージの昇格、手動起動、待機を一覧します。
+- `emet claims --extend` と `--wait`、`emet preflight --post-dispatch --wait`、run または spec 単位の `emet review --rulings`。
+- `emet doctor` は swap がない場合、大きな tmpfs、カーネルの OOM kill を警告します。
+
+### 変更
+
+- E2E は wave の統合時にのみ実行されます。worker の worktree 内では guard が拒否します。
+- `landing.unit: spec` では、統合を延期した最終でないクリーンな wave が次の wave へ連鎖します。
+
+### 修正
+
+- `emet cleanup` は自分の run の範囲にとどまり、稼働中セッションのある worktree を残し、`.emet/` の記録をアーカイブします。
+- `promote` と `spec-branch land` はプルリクエスト自身のチェックを待ち、`promote` は開いているプルリクエストを再利用します。
+- worker は handoff テンプレートを受け取り、`memory save`、エスケープした glob、`approve`、`validate`、別の worktree が保持する spec ブランチがドキュメントどおりに動作します。
 
 ## 0.25.0
 

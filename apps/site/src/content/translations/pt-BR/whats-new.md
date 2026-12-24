@@ -2,8 +2,30 @@
 title: Novidades
 description: Notas de versão do emet: o que mudou em cada versão.
 seoTitle: Novidades do emet: notas de versão
-sourceHash: 610e4318cc16e6f1
+sourceHash: cfa8527b2676d6dd
 ---
+
+## 0.26.0
+
+2026-12-24
+
+### Adicionado
+
+- `emet self-check` executa `commands.selfCheck` uma vez, aguarda e imprime apenas as falhas e o caminho do log.
+- `emet metrics` informa o tempo por worker, onda e spec, separado por causa, e `emet insights --audit` lista falhas, promoções não mescladas, inícios manuais e esperas.
+- `emet claims --extend` e `--wait`, `emet preflight --post-dispatch --wait` e `emet review --rulings` por run ou spec.
+- `emet doctor` avisa sobre falta de swap, tmpfs grande e processos encerrados por falta de memória.
+
+### Alterado
+
+- O E2E roda apenas na integração da onda: o guard o nega dentro dos worktrees de workers.
+- Com `landing.unit: spec`, uma onda limpa que não é a última e tem integração adiada encadeia a próxima.
+
+### Corrigido
+
+- `emet cleanup` fica dentro do seu run, mantém worktrees com sessão ativa e arquiva os registros `.emet/`.
+- `promote` e `spec-branch land` aguardam as verificações do próprio pull request, e `promote` reutiliza um pull request aberto.
+- Os workers recebem o modelo de handoff, e `memory save`, globs escapados, `approve`, `validate` e branches de spec ocupados por outro worktree funcionam como documentado.
 
 ## 0.25.0
 
