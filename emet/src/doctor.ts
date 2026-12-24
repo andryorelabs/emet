@@ -1713,13 +1713,31 @@ async function main(targets: readonly string[]): Promise<void> {
     `\n${cleanCount}/${gitRepoCount} repos clean (${reports.length - gitRepoCount} skipped, not a git repo).`,
   );
 
-  const exitClean =
-    cleanCount === gitRepoCount &&
-    cliFlagFindings.length === 0 &&
-    globalPluginCheck.status !== "unsatisfied" &&
-    globalForgeAgentsCheck.status !== "unsatisfied" &&
-    skillsChecks.every((check) => check.status !== "unsatisfied");
+  const exitClean = isExitClean({
+    allReposClean: cleanCount === gitRepoCount,
+    cliFlagFindings,
+    checks: [globalPluginCheck, globalForgeAgentsCheck, ...skillsChecks],
+  });
   process.exitCode = exitClean ? 0 : 1;
+}
+
+/**
+ * Decides doctor's exit status: clean only when every repo is, no CLI flag is
+ * missing and no dependency check is unsatisfied.
+ *
+ * @param input The verdicts gathered by the run.
+ * @returns Whether doctor exits 0.
+ */
+export function isExitClean(input: {
+  readonly allReposClean: boolean;
+  readonly cliFlagFindings: readonly string[];
+  readonly checks: readonly { readonly status: string }[];
+}): boolean {
+  return (
+    input.allReposClean &&
+    input.cliFlagFindings.length === 0 &&
+    input.checks.every((check) => check.status !== "unsatisfied")
+  );
 }
 
 export async function run(argv: string[]): Promise<void> {

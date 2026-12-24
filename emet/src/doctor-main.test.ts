@@ -12,7 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { checkSelfCheckCommand, createEnvironmentProbes, run } from "./doctor";
+import { checkSelfCheckCommand, createEnvironmentProbes, isExitClean, run } from "./doctor";
 import { computeAutoMaxLiveWorkers, readHostResources } from "./resources";
 import * as skills from "./skills";
 
@@ -481,5 +481,21 @@ describe("createEnvironmentProbes", () => {
       JSON.stringify({ worktree: { baseRef: "head" } }),
     );
     expect(await probes.worktreeBaseRef(repo)).toBe("head");
+  });
+});
+
+describe("isExitClean", () => {
+  const passing = { allReposClean: true, cliFlagFindings: [], checks: [{ status: "satisfied" }] };
+
+  test("is clean when nothing failed", () => {
+    expect(isExitClean(passing)).toBe(true);
+  });
+
+  test.each([
+    ["a repo with findings", { ...passing, allReposClean: false }],
+    ["a missing CLI flag", { ...passing, cliFlagFindings: ["gh"] }],
+    ["an unsatisfied check", { ...passing, checks: [{ status: "unsatisfied" }] }],
+  ])("is not clean with %s", (_label, input) => {
+    expect(isExitClean(input)).toBe(false);
   });
 });
