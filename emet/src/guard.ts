@@ -14,6 +14,7 @@ import {
   normalizeHookInput,
 } from "./guard-codex";
 import { checkDestructiveCommand, checkEditSurface } from "./guard-destructive";
+import { readNoteState } from "./handoff";
 import { resolveRunDir } from "./names";
 import {
   BINARY,
@@ -377,7 +378,7 @@ const DEFAULT_SUBAGENT_STOP_DEPENDENCIES: SubagentStopDependencies = {
 
 /**
  * Blocks a worktree worker's first stop when it has no new commit or its
- * handoff note carries no `state:` line. `stop_hook_active` means the harness
+ * handoff note carries no `state` section. `stop_hook_active` means the harness
  * is already continuing because of a previous block, so that stop is allowed.
  * A closing question or running background tasks never excuse a worker: that
  * allowance belongs to the main-session Stop hook only.
@@ -394,7 +395,7 @@ export async function checkSubagentStop(
   if (commits === 0) problems.push("the worktree has no new commit");
 
   const notes = dependencies.readHandoffNotes(input.cwd);
-  if (!notes.some((note) => /^state:\s*\S/m.test(note))) {
+  if (!notes.some((note) => readNoteState(note) !== undefined)) {
     problems.push(`the handoff note (${RUN_DIR}/handoff-<ticket>.md) has no "state:" line`);
   }
   if (problems.length === 0) return STOP_ALLOW;

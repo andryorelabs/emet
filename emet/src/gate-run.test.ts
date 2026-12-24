@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -69,6 +70,14 @@ async function runGate(argv: string[]): Promise<Captured> {
     process.exitCode = 0;
   }
   return captured;
+}
+
+function dispatchRun(runId: string, atSeconds: number): void {
+  const runs = path.join(root, ".emet", "runs", runId);
+  const record = path.join(runs, "dispatch", "CLA-1.json");
+  writeJson(record, {});
+  utimesSync(record, atSeconds, atSeconds);
+  writeJson(path.join(runs, "verify", "CLA-1.json"), { ok: true });
 }
 
 describe("gate run() journal", () => {
@@ -186,6 +195,48 @@ describe("gate run()", () => {
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ decision: "merge" });
   });
 
+  test("the newest open run is inferred among several", async () => {
+    dispatchRun("old", 1000);
+    dispatchRun("new", 2000);
+    dispatchRun("newest-closed", 3000);
+    writeJson(path.join(root, ".emet", "runs", "newest-closed", "closed.json"), {});
+    await runGate(["CLA-1", "--ci", "pass"]);
+    expect(readJournalSegments().events[0]?.runId).toBe("new");
+  });
+
+  test("several closed runs and none open ask for --run", async () => {
+    for (const runId of ["a", "b"]) {
+      dispatchRun(runId, 1000);
+      writeJson(path.join(root, ".emet", "runs", runId, "closed.json"), {});
+    }
+    const result = await runGate(["CLA-1"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.errors[0]).toContain("cannot infer run for CLA-1");
+  });
+
+  test("landing per spec answers chain with --integration none", async () => {
+    writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
+    const args = ["CLA-1", "--run", "r1", "--ci", "pass", "--integration", "none"];
+    const perSpec = await runGate([...args, "--waves-remaining", "1"]);
+    expect(JSON.parse(perSpec.logs[0] ?? "")).toMatchObject({ decision: "chain" });
+    writeJson(path.join(root, "emet.config.json"), { landing: { unit: "wave" } });
+    const perWave = await runGate([...args, "--waves-remaining", "1"]);
+    expect(JSON.parse(perWave.logs[0] ?? "")).toMatchObject({ decision: "merge" });
+  });
+
+  test("the final landing holds without the full suite result, except in a quick run", async () => {
+    writeJson(path.join(root, "emet.config.json"), {
+      commands: { fullSuite: { run: "bun run test" } },
+    });
+    writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
+    const args = ["CLA-1", "--run", "r1", "--ci", "pass"];
+    const perSpec = await runGate(args);
+    expect(JSON.parse(perSpec.logs[0] ?? "")).toMatchObject({ decision: "hold" });
+    writeJson(path.join(runDirectory, "approval.json"), { mode: "quick" });
+    const quick = await runGate(args);
+    expect(JSON.parse(quick.logs[0] ?? "")).toMatchObject({ decision: "merge" });
+  });
+
   test("an unsafe run id is rejected", async () => {
     const result = await runGate(["CLA-1", "--run", "../evil"]);
     expect(result.exitCode).toBe(2);
@@ -217,6 +268,18 @@ describe("gate run()", () => {
       decision: "hold",
       reasons: [expect.stringContaining("1 open")],
     });
+  });
+
+  test("an open blocker in the shared ledger beats a clean copy in the checkout", async () => {
+    Bun.spawnSync(["git", "init", "-q", root]);
+    writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
+    writeJson(path.join(root, ".emet", "review", "CLA-1.json"), { rounds: 1, findings: [] });
+    writeJson(path.join(root, ".git", ".emet", "review", "CLA-1.json"), {
+      rounds: 1,
+      findings: [{ status: "open", severity: "blocker" }],
+    });
+    const result = await runGate(["CLA-1", "--run", "r1", "--ci", "pass"]);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ decision: "hold" });
   });
 
   test("a ledger without a findings array counts as no findings", async () => {

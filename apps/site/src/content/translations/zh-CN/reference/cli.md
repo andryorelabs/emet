@@ -2,7 +2,7 @@
 title: CLI 参考
 description: 每个 emet 子命令、关卡与记录表、退出码和环境变量。
 seoTitle: emet CLI 参考
-sourceHash: 4be7d1bb9fd9aad5
+sourceHash: 27148dde969daecd
 ---
 
 每个 `emet` 子命令、关卡与记录表、退出码和环境变量。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。返回 [README](../../README.md)。每个命令都可以用 `--help` 打印其用法。
@@ -89,6 +89,7 @@ emet preflight  # confirms the repo is dispatch-ready
 - `<path> ...`：要审计的仓库。
 
 对于配置了 [`verify.browser`](configuration.md#verify) 的仓库，它还会报告一项可选的 `agent-browser` 检查结果：缺少该二进制文件为 `indeterminate`（带安装补救办法的 `optional:` 行），二进制文件存在时，`agent-browser doctor` 失败会显示为警告。两者都绝不算错误，也不会改变退出码。没有 `verify.browser` 的仓库不显示任何内容。
+`Host (warning only)` 块会警告导致 worker 被杀掉的状况：没有 swap、某个 tmpfs 可增长到 RAM 的 40% 或更多（`/dev/shm` 除外），以及开机以来内核的 OOM kill。它从不改变退出码，在无法读取 `/proc` 的地方不输出任何内容。
 
 #### 批量检查
 
@@ -214,7 +215,10 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 确认仓库已具备派发条件。
 
 - `--run <id>`
-- `--post-dispatch`
+- `--post-dispatch`：在一个波次分派之后立即审计工作树。
+- `--wait`：与 `--post-dispatch` 一起使用，每 3 秒轮询一次，最多 180 秒，直到各 worker 锁定其工作树并检出其工单分支。任何启动过程无法修复的问题会立即结束等待。
+
+被其他运行锁定的 detached 工作树只会发出警告。在 `landing.unit: spec` 下，之前波次放在 `spec/<id>` 顶端的 `GLOSSARY.md` 和 `docs/adr/` 记录在任何检出中都能通过。
 
 ### `emet skill-path`
 
@@ -228,8 +232,10 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 ### `emet claims`
 
-为某次运行预留一个工单：`emet claims --reserve <ticket> --run <id> --anchor <pid>`。
+为某次运行预留一个工单：`emet claims --reserve <ticket> --run <id> --anchor <pid> [--surfaces <glob,...>]`。当其范围与另一个运行的认领重叠时，预留会被拒绝。
 
+- `--extend <ticket> --surfaces <glob,...>`：一步把这些 glob 添加到认领、分派记录和 worker 的 `.emet/surface.json`。使用 `--run <id>` 时，认领必须属于该运行，除非给出 `--force`。
+- `--wait`：与 `--reserve` 或 `--extend` 一起使用，持续重试直到阻塞的认领被释放，9 分钟后以 `124` 退出。
 - `--release <ticket>`：释放一个认领。
 - `--list`：列出认领。
 - `--prune [--dry-run]`：清理过期的认领。
@@ -238,7 +244,7 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 从 `~/.local/state/emet/slots` 中的主机级池获取一个工作者槽位：`emet slots --acquire --run <id> --anchor <pid> --ticket <ticket>`。
 
-- `--release --run <id>`：释放该运行的槽位。
+- `--release --run <id>`：释放该运行的槽位。它会拒绝 `--acquire`、`--release-index`、`--list`、`--force` 以及没有值的 `--ticket`。
 - `--release-index <index>`：释放一个槽位。
 - `--list`：列出槽位。
 
@@ -246,12 +252,16 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 `emet cleanup [--run <id> | --all] [--dry-run] [--force]`。不带参数时，回收其工作已落地的已关闭或已终止的运行。合并之后，`emet cleanup --run <runId>` 会释放该波次的分支、工单认领和工作者槽位。
 
-- `--run <id>`：清理这次运行。
+- `--run <id>`：只清理此运行及其 spec 的分支和工作树。
 - `--all`：对整个仓库的分支清扫。
 - `--dry-run`
 - `--force`
 
-在所有模式下，它还会删除其 PR 已在分支顶端提交处合并的每个本地分支，以及持有该分支的干净且未锁定的代理工作树。
+在所有模式下，它还会删除其 PR 已在分支顶端提交处合并的每个本地分支，以及持有该分支的干净且未锁定的代理工作树。在 `--run` 下，只涉及该运行或其 spec 的分支。
+
+任何模式都不会删除作为活动会话工作目录的工作树：它会被保留并报告。在 Claude Code 上，当会话列表无法读取时，保留所有工作树。
+
+删除工作树之前，会把它的 `.emet/` 复制到 git 公共目录下的 `.emet/archive/`，复制失败时保留该工作树。`cleanup` 日志事件会列出每个删除的路径和分支。
 
 ### `emet lock-reason`
 
@@ -261,9 +271,11 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 `emet launch <spec-id> --wave <n>`：在 Claude Code 上，以 `claude --bg` 会话启动一个波次，并按 `handoff.launcher` 打开它的 Orca 标签页（Codex 参见 [Codex 宿主](#codex-宿主)）。它会完成整个启动流程（重复会话检查、`claude --bg`、标签页），并打印 `{ name, id, attach, orcaTab: { opened, reason } }`。每当你想手动在另一个会话中运行某个波次时，请使用它，而不是直接使用 `claude --bg`。
 
+当 Orca 报告其桌面窗口为 `blocked` 时，仍会尝试 `orca terminal create`。若失败，会话留在后台且不给出提示。
+
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` 用收到的关卡标志运行 `emet gate`，仅当决定为 `chain` 时才启动下一个波次。
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` 用收到的关卡标志运行 `emet gate`，仅当决定为 `chain` 时才启动下一个波次。`--wave` 是要启动的波次编号，而不是已结束的波次。
 
 启动前它会检查就绪情况（主机内存余量、仓库和 `/tmp` 的可用磁盘与 inode、`orca` CLI），之后确认子会话已列出。任何其他决定、阻塞性的就绪问题（`low-memory`、`low-disk`、`low-inodes`、`orca-unavailable`）或同一规格和波次已有会话时，会连同原因以退出码 1 结束，且不启动任何内容。
 
@@ -271,8 +283,10 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 `emet status [--spec <id>] [--brief]` 以 JSON 加一行摘要的形式给出每个波次的 Working / Checking / Ready / Needs-decision 状态。`emet status --help` 说明了该 JSON。
 
-- `--spec <id>`
+- `--spec <id>`：在 `landing.unit: spec` 下会添加 `specBranch`；不存在的 spec 分支以 `exists: false` 报告，退出码为 0。
 - `--brief`：改为最多输出三行：整体状态、等待人处理的事项（如有）以及下一步操作。
+
+已集成并落地的波次标记为 `landed: true`，即使其运行已死亡，也不计入总体状态。
 
 该 JSON 还带有 `sessions: [{sessionId, state, blocked, since, runId}]`：此仓库中每个由 emet 持有的会话在最近 24 小时内的最新关注状态，不含 `ended` 会话。当 `state` 为 `needs-decision` 时 `blocked` 为 true，`since` 是该状态的时间。任何被阻塞的会话都会让整体 `state` 变为 `needs-decision`，即使没有活动的波次；摘要行会说明有多少会话被阻塞，`--brief` 会在“等待人工”那一行列出它们。
 
@@ -286,6 +300,8 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 - `emet memory search --json <query> [--limit <n>]`：搜索以往运行留下的经验教训。它以 `match_mode: "any"` 搜索（`--limit` 默认为 5，最大 20），只保留主题键以 `emet/<repo>/lessons/` 开头的笔记，并输出 `{available: true, results: [{id, topicKey, title, content}]}`，其中 `content` 截断为 2000 个字符。`<repo>` 是 `git remote get-url <repo.remote>` 的最后一段路径（去掉 `.git`），否则为主工作树的目录名。
 - `emet memory save --json --key <spec-<id>|quick-<runId>> --run <runId> --outcome <landed|chained|hold|stop|blocked>`：从 stdin 读取 1 到 5 条经验要点（以 `- ` 开头的行，每条最多 300 个字符），把它们作为 `## <runId> — <outcome> (<date>)` 小节追加到主题键为 `emet/<repo>/lessons/<key>` 的笔记中，或新建该笔记。超过 20000 个字符的笔记会丢弃最旧的小节。它输出 `{available: true, saved: true, topicKey}`。
+
+spec id 可以包含连字符（`spec-AO-123`）。每次保存都会注册自己的 Engram 会话，因此在仓库中有多个活动会话时也能工作。
 
 两个子命令都通过在仓库根目录启动 `engram mcp --tools=agent` 与 Engram 通信；不需要 Engram 插件。它们从不向 Engram 传递 `project`。
 
@@ -304,6 +320,9 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 - `--all`
 - `--json`
 - `--mark-baseline`：追加一个基线；之后的报告只涵盖基线之后的事件，除非指定 `--all`。
+- `--audit`：增加失败的命令、pull request 仍未合并的提升、手动启动的波次以及等待。
+
+每个 `emet` 命令都会追加一个 `command.end` 事件，包含命令、退出码、错误码、耗时、运行和 spec。以 0 退出的 `guard` 调用不记录。
 
 ### `emet usage`
 
@@ -315,17 +334,27 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 ### `emet handoff`
 
-`emet handoff --check <path> [--expect-skills a,b] | --render <path>` 校验或渲染工作者的 `.emet/handoff-<ticket>.md` 笔记。
+`emet handoff --check [path] [--expect-skills a,b] | --render <path>` 校验或渲染工作者的 `.emet/handoff-<ticket>.md` 笔记。
 
-- `--check <path>`：校验该笔记。当 `missing` 列表不为空时，通过的检查会打印 `missing skills: …`。
+- `--check [path]`：校验笔记；未给路径时使用唯一的 `.emet/handoff-*.md`。检查失败时打印待填写的模板。当 `missing` 列表不为空时，通过的检查会打印 `missing skills: …`。
 - `--expect-skills a,b`（仅用于 check）：对每个既不在 `loaded` 也不在 `missing` 列表中的指定技能，让检查失败。
 - `--render <path>`：渲染该笔记。
+
+一个节以 `key:` 行或 `## Key` 标题开头，`state` 只读取其第一行。
 
 笔记可以带有一个 `skills:` 部分，写作 `skills: none` 或 `skills: loaded: a, b; missing: c`。只有当 `state` 为 `done` 时才必须有它，任何其他值都会让检查失败。
 
 ### `emet metrics`
 
-`emet metrics [--run <id>]` 根据会话记录，按工单、按波次和按运行报告 token、与 API 等价的成本和耗时。它还会把每个工单估算的上下文预算与每个工作者的实际用量做比较。其摘要附在运行最终报告的末尾。
+`emet metrics --run <id> | --spec <id> [--json]` 从会话记录中读取并按 worker、波次以及整个运行或 spec 报告 token、API 等价成本和耗时。它还会把每个工单估算的上下文预算与各 worker 实际使用量进行比较。其摘要放在运行最终报告的末尾。
+
+- `--run <id>`：一个运行。
+- `--spec <id>`：一个 spec 的所有波次运行。
+- `--json`：输出 `spec`（所请求运行或 spec 的总计）、`wave`、`worker`、`missing` 和 `unavailable`。
+
+耗时按原因拆分为 `byCause`：实现、评审、修复轮次、等待 CI 和 E2E、等待认领或槽位、等待人以及空闲。该拆分需要 Claude Code 的会话记录。没有数据支撑的数字会被省略，绝不显示为零。
+
+没有会话记录的工单列在 `missing` 中。当没有 `tickets.json` 或完全没有会话记录时，命令以 `1` 退出。
 
 ### `emet ask`
 
@@ -357,7 +386,7 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 - `--no-promote`：跳过该步骤。
 - `--hold`：写入标记文件 `<run dir>/runs/<id>/no-promote` 并打印 `{"held":true}`。该文件存在期间，`emet promote --spec <id>` 以退出码 0 退出并给出 `skipped` 说明，且不打开任何 pull request，因此 `--no-promote` 在一个规格的多个会话之间始终有效。
 
-在 `promote` 模式下，它会打开一个标题为 `chore: 🔖 promote develop` 的 `develop` 到 `main` 的 pull request，用 `emet ci --pr <n> --wait` 等待，并且仅当状态为 `pass` 时以合并提交将其合并。然后，仅当 `main` 带有 `develop` 所缺少的内容时（`develop...main` 比较至少列出一个已更改文件；仅有合并提交不算），它会打开一个 `main` 到 `develop` 的同步 pull request，以同样的方式等待其检查，并且仅当状态为 `pass` 时通过 [`pr.mergeMethod`](configuration.md#pr) 将其合并。当 `main` 只带有合并提交时，不会打开同步 pull request，`syncReason` 会说明原因。状态为 `fail`、`timeout` 或 `env-fault`，或合并被拒绝的同步 pull request 会保持打开，且绝不会改变 promote 的结果。
+在 `promote` 模式下，它会打开一个标题为 `chore: 🔖 promote develop` 的 `develop` 到 `main` 的 pull request，或复用已经打开的那个。它最多等待其检查 120 分钟，对每个失败的检查重跑一次，并且仅当状态为 `pass` 时以合并提交将其合并。然后，仅当 `main` 带有 `develop` 所缺少的内容时（`develop...main` 比较至少列出一个已更改文件；仅有合并提交不算），它会打开一个 `main` 到 `develop` 的同步 pull request，以同样的方式等待其检查，并且仅当状态为 `pass` 时通过 [`pr.mergeMethod`](configuration.md#pr) 将其合并。当 `main` 只带有合并提交时，不会打开同步 pull request，`syncReason` 会说明原因。状态为 `fail`、`timeout` 或 `env-fault`，或合并被拒绝的同步 pull request 会保持打开，且绝不会改变 promote 的结果。
 
 它会向日志追加一条 `promote` 事件，包含 pull request 编号、`merged`、`syncPrNumber`、`syncMerged`、`syncReason`、`rule` 和 `reason`。`afterSpec` 可以是一个规则列表；此时模式由提升 `develop` 会带上的路径来选择（参见 [`handoff.afterSpec`](configuration.md#handoff)），并且 `git fetch` 或 `git diff` 失败会让命令在打开任何 pull request 之前以退出码 1 退出。
 
@@ -368,6 +397,8 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 - `syncPrNumber`：没有打开同步 pull request 时为 `null`。
 - `syncMerged` 和 `syncReason`：一句说明为何同步 pull request 保持打开的话，否则为 `null`。
 - `deployCheck: { run, reason }`：说明协调者是否应运行 `emet deploy-check`。
+- `failedChecks`：提升 pull request 中失败的检查。
+- `error`：抛出异常而中止提升或同步的原因。它与 `failedChecks` 一起记录在 `promote` 日志事件中。
 
 在 `release` 模式下，它不合并任何内容，把发布 pull request 留给人处理。当 `afterSpec` 为 `none`、使用 `--no-promote`、规格被暂缓，或规格的最后一个波次被留作打开或被标记时，它以退出码 0 退出并给出 `skipped` 说明。在最后一个波次顺利完成之后它仍会运行，以便结果带有 `deployCheck` 的决定（在主干为 `main` 时，无论哪种模式都会运行部署检查）。CI 不是 `pass` 时不会合并任何内容，并以退出码 1 退出。
 
@@ -402,12 +433,14 @@ JSON 还带有两项决定：
 
 `emet spec-branch ensure|integrate|status|sync|land|abandon --spec <id>` 管理 `landing.unit: spec` 的规格分支 `spec/<id>`（参见 [`landing`](configuration.md#landing)）。它们都输出 JSON。
 
-- `ensure`：从主干创建该分支（幂等），写入 `.emet/specs/<id>/branch.json`，并在另一个规格的分支已被检出时拒绝执行。
+- `ensure`：从主干创建分支（幂等），写入 `.emet/specs/<id>/branch.json`；当当前检出中检出的是另一个 spec 的分支时拒绝执行。
 - `integrate --wave <n> --branch <integration> --tickets a,b`：用 `--no-ff` 和 `Emet-Wave`、`Emet-Tickets` 两个 trailer 把波次分支合并到 `spec/<id>`，记录该波次，追加 `spec.integrate`，并在 `landing.pushSpecBranch` 为 true 时推送该分支而不打开 PR。
-- `status`：打印 `branch`、`tip`、已集成的波次和工单以及 `behindTrunk`，并在缺少某个波次时根据 trailer 重建 `branch.json`。
+- `status`：打印 `branch`、`tip`、已集成的波次和工单以及 `behindTrunk`；分支不存在时打印 `exists: false`，退出码为 0。缺少某个波次时根据 trailer 重建 `branch.json`。
 - `sync`：把主干合并进该分支，从不变基；发生冲突时中止、列出相关路径并以非零退出码退出。
 - `land [--partial]`：先同步，然后在 `pr` 模式下推送该分支，打开一个每个工单带一行 `Closes` 的 PR，等待其检查，并用 `landing.specMergeMethod` 合并（默认为合并提交，忽略 `pr.mergeMethod`）。在 `merge` 模式下，它用 `--no-ff` 合并到本地主干，且从不推送。它会追加 `spec.land`。
 - `abandon --force`：给 `abandoned/spec-<id>` 打标签，删除该分支，追加 `spec.abandon`，并把本地跟踪器中已集成的工单重置为 `ready-for-agent`；不带 `--force` 时拒绝执行。
+
+当另一个干净的工作树持有 `spec/<id>` 时，`integrate`、`sync` 和 `land` 同样可用：该工作树会被快进。当推送失败时，消息会说明合并在本地以及如何重新运行。
 
 `emet tracker frontier` 把列在 `branch.json` 中的工单计为已关闭的阻塞项，`emet status` 则新增 `specBranch`（`branch`、`tip`、`integratedWaves`）。
 
@@ -421,7 +454,7 @@ JSON 还带有两项决定：
 
 ### `emet map`
 
-`emet map [--refresh]` 把现有代码库的概要（技术栈、结构、约定、测试、热点）写入 `docs/agents/codebase.md`（`map.path`），并标注其构建所依据的提交 SHA。同一个提交总是生成同一个文件。
+`emet map [--refresh]` 把现有代码库的概要（技术栈、结构、约定、测试、热点）写入 `docs/agents/codebase.md`（`map.path`），并标注其构建所依据的提交 SHA。同一个提交总是生成同一个文件。当只有时间戳标记会变化时，不重写该文件。
 
 - `--refresh`
 - `--stale`：一旦 HEAD 越过该标注就以退出码 1 退出，此时 `emet preflight` 会发出警告。
@@ -430,6 +463,8 @@ JSON 还带有两项决定：
 ### `emet guard`
 
 Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形式见 [Codex 宿主](#codex-宿主)）。`emet self install` 会把它接入 `~/.claude/settings.json`。它会阻止少数已知的、会导致无人值守运行失败的触发情形（参见 `emet/src/guard.ts`）。
+
+在 worker 工作树内，它还拒绝 `playwright test` 以及 `bun run test:e2e` 之类的 `e2e` 包脚本。E2E 由协调器在波次集成时每个波次运行一次。
 
 ## 本地跟踪器
 
@@ -443,7 +478,7 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 
 #### `emet tracker close`
 
-设置 `tracker.kind: "github"` 后，`emet tracker close <ticket>... [--pr <n>]` 会用 `gh issue close --reason completed` 关闭每个工单（`CLA-<n>`、`#<n>` 或纯数字），验证其状态，并报告 `closed` 或 `already-closed`。
+设置 `tracker.kind: "github"` 后，`emet tracker close <ticket>... [--pr <n>]` 会用 `gh issue close --reason completed` 关闭每个工单（`CLA-<n>`、`#<n>` 或纯数字），验证其状态，并报告 `closed` 或 `already-closed`。也接受匹配 `ticket.idPattern` 的 id。
 
 - `--pr <n>`：添加评论 “Landed in #<n>”。
 
@@ -461,6 +496,8 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 
 - `--rerun-flakes`：通过 `gh run rerun --failed` 把每个失败的检查重跑一次；重跑后通过的检查属于 Flake。
 - `--timeout-minutes <m>`
+
+每个检查只计最新一次运行，因此被成功运行取代的已取消运行不算失败。`pass` 会一直保留，直到为该 pull request 本身创建的检查全部结束；若没有任何检查注册，则保留 2 分钟。
 
 没有检查的 PR 为 `pass`，并带有 `noChecks: true`。退出码 `0` 表示 pass，`1` 表示 fail 或 env-fault，`3` 表示 timeout。`env-fault` 指检查以 `STARTUP_FAILURE` 结束或排队过久：即 CI 根本没有运行，而不是代码失败。
 
@@ -493,11 +530,17 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 
 ## 关卡与记录
 
-各阶段不会自行判断工单是否完成、是否可以合并，或是否值得重试。它们会调用一个 CLI 命令，该命令读取磁盘上的记录并打印决定。运行记录位于 `.emet/runs/<run-id>/`，评审台账位于 `.emet/review/`，都在主检出目录中，而不在工作者的工作树中。下面的命令按流水线顺序列出。
+各阶段不会自行决定工单是否完成、可否合并或是否值得重试。它们调用读取磁盘记录并打印决定的 CLI 命令。运行记录位于主检出的 `.emet/runs/<run-id>/` 下，而不在 worker 的工作树中。评审台账位于 git 公共目录的 `.emet/review/` 下，因此所有工作树共享它。下面的命令按流水线顺序列出。
 
 ### `emet validate`
 
-批准之前：`emet validate --spec <id> | --file <plan.json>` 运行计划校验。
+在批准之前，`emet validate` 执行计划校验。它接受以下三种输入之一：
+
+- `--file <plan.json>`：spec 正文和工单放在一个文件中。
+- `--file <spec.md> --tickets <tickets.json>`：markdown 的 spec 文件，也适用于 Linear 仓库。
+- `--spec <id> --tickets <tickets.json>`：从跟踪器读取 spec。
+
+它检查：
 
 - 每个 `S#` 都至少被一个工单覆盖，并且有验收场景。
 - 每个工单至少覆盖一个 `S#`。
@@ -510,7 +553,7 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 
 ### `emet approve`
 
-批准：`emet approve --run <id> --spec <file>` 写入带有规格和工单列表哈希的 `approval.json`。如果之后其中任何一个发生变化，派发会被拒绝（`--check`）。
+批准：`emet approve --run <id> --spec <file> [--tickets <file>]` 写入包含 spec 和工单列表哈希的 `approval.json`。两者都是文件路径，`--tickets` 默认是该运行的 `tickets.json`。当 `emet validate` 会拒绝它们时，不写入任何内容。之后任一发生变化，分派都会拒绝（`--check`）。
 
 - `--quick`：还会写入 `"mode": "quick"`，使该次运行的落地单位为 `wave`。不带它时该字段不存在，旧记录仍能通过 `--check`。
 
@@ -520,35 +563,48 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 
 ### `emet results`
 
-工作者完成：`emet results --run <id> --write/--read <ticket>`。工作者写入本地结果文件（`DONE`、`DONE_WITH_CONCERNS`、`BLOCKED` 或 `NEEDS_CONTEXT`，外加一行 `Risk:`）。只有协调者可以写入跟踪器。
+工作者完成：`emet results --run <id> --write/--read <ticket>`。工作者写入本地结果文件（`DONE`、`DONE_WITH_CONCERNS`、`BLOCKED` 或 `NEEDS_CONTEXT`，外加一行 `Risk:`）。只有协调者可以写入跟踪器。当工作树的交接笔记未通过 `handoff --check` 时，`DONE` 或 `DONE_WITH_CONCERNS` 结果会被拒绝。
 
 ### `emet verify`
 
 每个工作者之后：`emet verify <ticket> --run <id>` 检查在派发基线之后存在提交、每个变更的路径都在工单的编辑范围内、交接笔记通过 `handoff --check`，且 `commands.workerScopedSuite` 通过。评审和合并会拒绝没有通过记录的工单。
 
+### `emet self-check`
+
+`emet self-check [--json]` 把 [`commands.selfCheck`](configuration.md#commands) 的每一项运行一次并等待其完成。它只打印失败项及各自的最后几行，以及完整日志 `.emet/self-check.log` 的路径。全部通过时以 `0` 退出，有失败时以 `1` 退出，什么都没运行时以 `2` 退出。
+
 ### `emet review-package`
 
-评审输入：`emet review-package <base> <head> --out <file>` 为评审者打包 diff，评审者以文件路径的形式接收。如果范围为空，或不是 base 的后代，则以退出码 3 退出。
+评审输入：`emet review-package <base> <head> --out <file>` 为评审者打包 diff，评审者以文件路径的形式接收。如果范围为空，或不是 base 的后代，则以退出码 3 退出。已删除的文件只显示其头部，不含内容。
+
+- `--per-ticket`：为提交正文中 `Refs:` 行指明的每个工单写一个包，并为未指明任何工单的提交写一个包。此时 `--out` 是一个目录。
 
 ### `emet review`
 
 评审：`emet review --ticket <t> --findings <file>` 维护问题台账，并强制执行分诊顺序（`intent_gap` → `bad_plan` → `patch` → `defer`）和轮数上限。
 
 - `--base <ref>`：在第一轮把 `<ref>` 解析为 sha 并保存；之后的轮次沿用它，不同的 sha 会以退出码 2 退出并指出已保存的那个。对 diff `<base>..HEAD` 既未新增也未修改的行提出的问题，会以 `preexisting: true` 保存，`emet gate` 不将其计为阻塞项。
+- `--head <ref>`：从 `<ref>` 读取 diff 和覆盖证据，而不是从 `HEAD` 和工作区读取。
+- `--run <id>`、`--spec <id>`：记录时与台账一起保存。
 - `--findings <file>`：问题接受可选的 `s: "S<n>"`（相关的需求）、`userOption: "S<n>"` 以及 `agreement: "both"` 或 `"single"`。`userOption` 问题与 `(user option)` 需求相矛盾：它始终阻塞，即使早已存在；在 `gate.onHold: fix-and-continue` 下会得到 `hold` 且 `next: fix-findings`。非字符串的 `userOption` 以退出码 2 退出。
-- `--coverage <file or -> [--expect S1,S3]`：把 Coverage verdicts 的 JSON 数组 `{s, verdict, test:{file,name}}`（`verdict`：`met`、`partial`、`unmet`）存为台账的 `coverage`，替换之前的内容，且不占用评审轮次。对于 `test` 缺失、文件不存在或不含 `test.name` 的每个 `met`，以及没有 verdict 的每个 `--expect` S#，它会开出一个 `VG-S<n>` 问题（major，`patch`）。`VG-` 问题只有在之后的 `--coverage` 不再产生它，或某个 recheck verdict 将其解决时才会关闭，绝不会因为在某轮 `--findings` 中缺席而关闭。它输出 `{coverage, open}`，只要有任何问题处于打开状态就以退出码 1 退出；它不运行测试。
+- `--coverage <file or -> [--expect S1,S3]`：把 Coverage 裁决 `{s, verdict, test:{file,name}}`（`verdict`：`met`、`partial`、`unmet`）的 JSON 数组存为台账的 `coverage`，替换之前的内容，且不消耗评审轮次。对每个没有证据的 `met`，以及 `--expect` 中每个没有裁决的 S#，开启一个问题 `VG-S<n>`（major，`patch`）。
+
+  证据可以是其文件包含 `test.name` 的 `test`，或者针对任何测试都无法展示的情况给出的、确实存在的 `evidence` 字符串（`path`、`path:line` 或 `path:from-to`）。`test.name` 可以是叶子测试标题，也可以是用其 `describe` 标题限定的标题；带有空字段的 `test` 视为缺失。
+
+  `VG-` 问题只有在之后的 `--coverage` 不再产生它或 recheck 裁决解决它时才会关闭，绝不会因为未出现在某轮 `--findings` 中而关闭。它打印 `{coverage, open}`，只要还有未处理问题就以 1 退出；它不运行测试。
+
 - `--merge <a.json> <b.json>`（不带 `--ticket`）：输出一个合并后的问题数组供 `--findings -` 使用。两个问题在共享 `s`，或共享 `file` 且行号相差不超过 3 时配对，配对后保留第一个文件的 `id`、更高的严重程度以及 `agreement: "both"`。未配对的问题获得 `agreement: "single"`，来自第二个文件的冲突 id 会加前缀 `X-`；`userOption` 问题绝不会被丢弃。
-- `--recheck --verdicts <file>`：结束一轮修复。只评估该轮开始时未处理的问题，问题只能通过裁决变为 `resolved`，且 recheck 计入 `budgets.fixRounds`（用尽时以退出码 1 并指明上限）。
+- `--recheck --verdicts <file>`：结束一轮修复。只评估该轮开始时未处理的问题，问题只能通过裁决变为 `resolved`，且 recheck 计入 `budgets.fixRounds`（用尽时以退出码 1 并指明上限）。只提及已关闭问题的裁决不会改变任何东西。
 - `--escalate`：升级到下一个模型层级。
-- `--rule` 和 `--rulings`：记录并列出用于报告和 PR 正文的“我做出的裁定”。
+- `--rule` 和 `--rulings`：记录并列出用于报告和 PR 正文的“我做出的裁定”。`--rulings` 接受 `--ticket <t>`，或用 `--run <id>`、`--spec <id>` 汇总其各工单的裁定。
 
 ### `emet gate`
 
-合并或串联：`emet gate <ticket> --tier … --ci … --integration …` 以 JSON 打印 `merge`、`hold`、`chain`、`stop` 或 `defer` 及其原因。它会读取 verify 记录、未处理的问题、风险层级、CI、集成套件和预算。`hold` 带有 `next`：`fix-findings`、`rerun-failed-specs`、`rerun-ci` 或 `report-infrastructure`。参见 [`gate`](configuration.md#gate)。
+合并或串联：`emet gate <ticket> --tier … --ci … --integration …` 以 JSON 打印 `merge`、`hold`、`chain`、`stop` 或 `defer` 及其原因。它会读取 verify 记录、未处理的问题、风险层级、CI、集成套件和预算。`hold` 带有 `next`：`fix-findings`、`rerun-failed-specs`、`rerun-ci` 或 `report-infrastructure`。参见 [`gate`](configuration.md#gate)。未给 `--run` 时，它取该工单最近分派且未被 cleanup 关闭的运行。
 
 - `--no-record`：使该决定不写入日志。
 
-一个波次的各分支合并到一起之后，`commands.fullSuite` 会在集成分支上运行一次。运行失败会阻止 PR 和 `autoChain`。关卡以 `--integration` 接收这一结果。关卡所读取的预算，参见 [`budgets`](configuration.md#budgets)。
+一个波次的各分支合并到一起之后，`commands.fullSuite` 会在集成分支上运行一次。运行失败会阻止 PR 和 `autoChain`。关卡以 `--integration` 接收这一结果。关卡所读取的预算，参见 [`budgets`](configuration.md#budgets)。在 `landing.unit: spec` 下，不是最后一个的干净波次可以在 `--integration none` 时给出 `chain`；`fail` 和 `pending` 仍然阻塞。当配置了 `commands.fullSuite` 时，最后一个波次在没有结果时保持 `hold`。
 
 ## 退出码
 

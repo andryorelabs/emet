@@ -462,7 +462,8 @@ describe("review run in process", () => {
       readFileSync(path.join(repo, ".emet", "review", "T-1.json"), "utf8"),
     );
     expect(saved).toMatchObject({ rounds: 1, fixRounds: 1, findings: [{ status: "resolved" }] });
-    writeLedger({ ticket: "T-1", rounds: 1, fixRounds: 2, findings: [], rulings: [] });
+    rmSync(path.join(repo, ".git", ".emet", "review", "T-1.json"));
+    writeLedger({ ticket: "T-1", rounds: 1, fixRounds: 2, findings: [entry], rulings: [] });
     await run(["--ticket", "T-1", "--recheck", "--verdicts", verdicts]);
     expect(process.exitCode).toBe(1);
     expect(errors.join("\n")).toContain("(2/2)");
@@ -591,9 +592,13 @@ describe("coverage verdicts", () => {
     ]);
   });
 
-  test("parseCoverage rejects an empty test file or name", () => {
-    expect(() => parseCoverage(emptyEvidence({ file: "a.ts", name: "" }))).toThrow(/non-empty/);
-    expect(() => parseCoverage(emptyEvidence({ file: "", name: "x" }))).toThrow(/non-empty/);
+  test("parseCoverage treats a test with an empty field as absent", () => {
+    expect(parseCoverage(emptyEvidence({ file: "a.ts", name: "" }))).toEqual([
+      { s: "S1", verdict: "met" },
+    ]);
+    expect(parseCoverage(emptyEvidence({ file: "", name: "x" }))).toEqual([
+      { s: "S1", verdict: "met" },
+    ]);
   });
 
   test("a met with no test opens VG-S1 with an empty file", () => {

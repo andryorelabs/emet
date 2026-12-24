@@ -143,6 +143,33 @@ describe("validate run", () => {
     expect(JSON.parse(result.out[0] ?? "")).toMatchObject({ ok: true });
   });
 
+  test("--file takes a markdown spec when --tickets is given", async () => {
+    const spec = path.join(directory, "spec.md");
+    writeFileSync(spec, SPEC);
+    const tickets = writeTickets([{ id: "A", covers: ["S1"], surfaces: ["src/a.ts"] }]);
+    const result = await invoke(["--file", spec, "--tickets", tickets]);
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out[0] ?? "")).toEqual({ ok: true, findings: [] });
+  });
+
+  test("--tickets accepts a {tickets} wrapper", async () => {
+    const spec = path.join(directory, "spec.md");
+    writeFileSync(spec, SPEC);
+    const tickets = writeTickets({ tickets: [{ id: "A", covers: [] }] });
+    const result = await invoke(["--file", spec, "--tickets", tickets]);
+    expect(result.code).toBe(1);
+    expect(result.err.join("\n")).toContain("A covers no S#");
+  });
+
+  test("a markdown --file without --tickets exits 2 saying what is missing", async () => {
+    const spec = path.join(directory, "spec.md");
+    writeFileSync(spec, SPEC);
+    const result = await invoke(["--file", spec]);
+    expect(result.code).toBe(2);
+    expect(result.err.join("\n")).toContain("a markdown spec needs --tickets");
+  });
+
   test("an unreadable plan file exits 2", async () => {
     const result = await invoke(["--file", path.join(directory, "missing.json")]);
     expect(result.code).toBe(2);

@@ -18,6 +18,12 @@ A repo that still has only `forge.config.json`, `.forge/` or `FORGE_*` variables
 - [Expected locked worktrees, found fewer](#expected-locked-worktrees-found-fewer)
 - [A ticket is claimed by several worktrees or branches](#a-ticket-is-claimed-by-several-worktrees-or-branches)
 - [requiredCommands not on PATH](#requiredcommands-not-on-path)
+- [An E2E command is denied in a worker worktree](#an-e2e-command-is-denied-in-a-worker-worktree)
+- [A DONE result is refused](#a-done-result-is-refused)
+- [Cleanup keeps a merged worktree](#cleanup-keeps-a-merged-worktree)
+- [Pushing the spec branch failed](#pushing-the-spec-branch-failed)
+- [Promotion left its pull request open](#promotion-left-its-pull-request-open)
+- [Doctor warns about the host](#doctor-warns-about-the-host)
 - [Codex host](#codex-host)
 - [Check](#check)
 - [See also](#see-also)
@@ -125,6 +131,7 @@ A repo that still has only `forge.config.json`, `.forge/` or `FORGE_*` variables
 
 1. Run `git worktree list --porcelain` and look at the locked entries.
 2. Run `emet lock-reason` for the expected reason format and re-lock a worker's worktree with it.
+3. When the workers are still bootstrapping, run `emet preflight --run <id> --post-dispatch --wait`.
 
 ## A ticket is claimed by several worktrees or branches
 
@@ -148,6 +155,73 @@ A repo that still has only `forge.config.json`, `.forge/` or `FORGE_*` variables
 
 1. Install the named binaries.
 2. Or remove them from `preflight.requiredCommands` if they are no longer needed.
+
+## An E2E command is denied in a worker worktree
+
+**Symptom:** `emet guard: … runs E2E, which is denied inside a worker worktree`.
+
+**Cause:** The guard denies `playwright test` and `e2e` package scripts in worker worktrees. E2E runs once per wave, at wave integration.
+
+**Fix:**
+
+1. In the worker, report the E2E run as pending.
+2. Let the coordinator run it when it integrates the wave.
+
+## A DONE result is refused
+
+**Symptom:** `emet results: DONE refused, fix the handoff note first`.
+
+**Cause:** The worktree's handoff note fails `handoff --check`.
+
+**Fix:**
+
+1. Run `emet handoff --check`; it lists the problems and prints the template to fill in.
+2. Fix the note, then run `emet results --write` again.
+
+## Cleanup keeps a merged worktree
+
+**Symptom:** `Kept N worktree(s) a session may be working in`, with `working directory of a live session` or `live sessions could not be read`.
+
+**Cause:** `emet cleanup` never removes a worktree that a live session works in, nor any worktree when it cannot read the session list on Claude Code.
+
+**Fix:**
+
+1. End the session, or move it out of the worktree.
+2. When the list cannot be read, check that `claude agents --json` works.
+3. Run `emet cleanup` again.
+
+## Pushing the spec branch failed
+
+**Symptom:** `pushing spec/<id> failed: …`, followed by `the merge is local in spec/<id>`.
+
+**Cause:** The merge into the spec branch succeeded and only the push failed.
+
+**Fix:**
+
+1. Fix what the push reports.
+2. Run the command that the message names.
+
+## Promotion left its pull request open
+
+**Symptom:** `emet promote` exits 1, or `emet insights --audit` lists an unmerged promote.
+
+**Cause:** A check failed or timed out, or a `gh` call threw.
+
+**Fix:**
+
+1. Read `failedChecks` and `error` in the output of `emet promote`.
+2. Fix the cause and run `emet promote --spec <id>` again; it reuses the open pull request.
+
+## Doctor warns about the host
+
+**Symptom:** A `Host (warning only)` block in `emet doctor`: `no swap`, `tmpfs <mount> can grow to …` or `the kernel OOM killer has killed …`.
+
+**Cause:** Each of these gets workers killed for lack of memory.
+
+**Fix:**
+
+1. Add swap, or shrink the named tmpfs; both need root.
+2. After OOM kills, lower [`concurrency.maxLiveWorkers`](reference/configuration.md#concurrency).
 
 ## Codex host
 

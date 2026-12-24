@@ -2,8 +2,30 @@
 title: 新功能
 description: emet 的发布说明：每个版本都有哪些变化。
 seoTitle: "emet 新功能：发布说明"
-sourceHash: 610e4318cc16e6f1
+sourceHash: cfa8527b2676d6dd
 ---
+
+## 0.26.0
+
+2026-12-24
+
+### 新增
+
+- `emet self-check` 运行一次 `commands.selfCheck` 并等待完成，只输出失败项和日志路径。
+- `emet metrics` 按原因报告每个 worker、wave 和 spec 的耗时，`emet insights --audit` 列出失败、未合并的提升、手动启动和等待。
+- 新增 `emet claims --extend` 和 `--wait`、`emet preflight --post-dispatch --wait`，以及按 run 或 spec 查看的 `emet review --rulings`。
+- `emet doctor` 会在没有 swap、tmpfs 过大或内核因内存不足杀进程时发出警告。
+
+### 变更
+
+- E2E 只在 wave 集成时运行：guard 会在 worker worktree 中拒绝它。
+- 在 `landing.unit: spec` 下，延后集成且非最后的干净 wave 会自动衔接下一个。
+
+### 修复
+
+- `emet cleanup` 只处理自己的 run，保留有活动会话的 worktree，并归档其 `.emet/` 记录。
+- `promote` 和 `spec-branch land` 等待 pull request 自身的检查，`promote` 会复用已打开的 pull request。
+- worker 会收到 handoff 模板；`memory save`、转义的 glob、`approve`、`validate` 以及被其他 worktree 占用的 spec 分支均按文档工作。
 
 ## 0.25.0
 

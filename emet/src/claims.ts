@@ -24,11 +24,18 @@ import {
   releaseLock,
   resolveLockDirectory,
 } from "./locks";
-import { LEGACY_PRODUCT, PRODUCT } from "./names";
+import { LEGACY_PRODUCT, LEGACY_RUN_DIR, PRODUCT, RUN_DIR } from "./names";
 import { errnoCode, isObject } from "./narrow";
 import { optionalProperty } from "./optional";
-import { classifyRun, readProcessStartToken, resolveSessionSlug, type RunVerdict } from "./runs";
+import {
+  classifyRun,
+  readProcessStartToken,
+  resolveRunDirSync,
+  resolveSessionSlug,
+  type RunVerdict,
+} from "./runs";
 import { findSurfaceOverlaps } from "./surfaces";
+import { listWorktreeEntries, resolveWorktreeOwner, type WorktreeEntry } from "./worktrees";
 
 /**
  * Per-ticket reservations under `<git-common-dir>/emet/tickets/` — the
@@ -575,6 +582,270 @@ export async function pruneDeadReservations(
   return { releasedTickets, malformedFiles };
 }
 
+/** A JSON file that lists surfaces, with the rest of its content kept for rewriting. */
+interface SurfaceDocument {
+  readonly filePath: string;
+  readonly content: Record<string, unknown>;
+  readonly surfaces: readonly string[];
+}
+
+/**
+ * Reads a dispatch record or a `surface.json` (an object with `surfaces`, or a
+ * bare list). Returns `undefined` when the file is missing and throws when it
+ * cannot be rewritten without losing content.
+ */
+function readSurfaceDocument(filePath: string): SurfaceDocument | undefined {
+  let raw: unknown;
+  try {
+    raw = readJsonFile(filePath);
+  } catch (error) {
+    throw new Error(`emet:claims — cannot read ${filePath}`, { cause: error });
+  }
+  if (raw === undefined) return undefined;
+  const content = Array.isArray(raw) ? { surfaces: raw } : raw;
+  if (isObject(content)) {
+    const surfaces = content.surfaces ?? [];
+    if (Array.isArray(surfaces) && surfaces.every((glob) => typeof glob === "string")) {
+      return { filePath, content, surfaces };
+    }
+  }
+  throw new Error(`emet:claims — ${filePath} holds no list of surfaces to widen`);
+}
+
+function mergeSurfaces(current: readonly string[], added: readonly string[]): string[] {
+  return [...new Set([...current, ...added])];
+}
+
+function writeSurfaceDocument(document: SurfaceDocument, added: readonly string[]): void {
+  writeJsonAtomically(document.filePath, {
+    ...document.content,
+    surfaces: mergeSurfaces(document.surfaces, added),
+  });
+}
+
+function readWorkerSurfaceDocument(directory: string): SurfaceDocument {
+  const filePath = path.join(directory, RUN_DIR, "surface.json");
+  const legacyPath = path.join(directory, LEGACY_RUN_DIR, "surface.json");
+  const current = readSurfaceDocument(filePath) ?? readSurfaceDocument(legacyPath);
+  return { content: {}, surfaces: [], ...current, filePath };
+}
+
+/** The `surface.json` of every worktree locked for this run and ticket. */
+function readWorkerSurfaceDocuments(
+  worktrees: readonly WorktreeEntry[],
+  runId: string,
+  ticket: string,
+): SurfaceDocument[] {
+  return worktrees
+    .filter((entry) => {
+      const owner = resolveWorktreeOwner(entry);
+      return owner?.runId === runId && owner.ticket === ticket && existsSync(entry.directory);
+    })
+    .map((entry) => readWorkerSurfaceDocument(entry.directory));
+}
+
+/** Runs `action` holding `lockPath`; `undefined` when another process holds it. */
+function withReservationLock<T>(lockPath: string, action: () => T): T | undefined {
+  if (!didAcquireReservationLock(lockPath)) return undefined;
+  try {
+    return action();
+  } finally {
+    releaseLock(lockPath);
+  }
+}
+
+export type ExtendClaimResult =
+  | {
+      readonly outcome: "extended";
+      readonly runId: string;
+      readonly surfaces: readonly string[];
+      readonly recordPath?: string;
+      readonly surfacePaths: readonly string[];
+    }
+  | { readonly outcome: "not-reserved" }
+  | { readonly outcome: "owned-by-another"; readonly ownerRunId: string }
+  | { readonly outcome: "busy" }
+  | { readonly outcome: "overlap"; readonly denial: SurfaceDenial };
+
+export interface ExtendClaimOptions {
+  /** The checkout the dispatch record and the worker worktrees are resolved from. */
+  readonly repoRoot: string;
+  /** When set, the claim must belong to this run unless `force`. */
+  readonly runId?: string;
+  readonly force?: boolean;
+  readonly forgeDirectory?: string;
+  readonly classifyRunOptions?: Parameters<typeof classifyRun>[3];
+}
+
+/**
+ * Widens `ticket`'s surfaces in its claim, its dispatch record and the
+ * `surface.json` of its worker worktree. All three are read before any is
+ * written, and added globs that overlap another run's claim change nothing.
+ */
+export async function extendClaim(
+  ticket: string,
+  surfaces: readonly string[],
+  options: ExtendClaimOptions,
+): Promise<ExtendClaimResult> {
+  assertValidTicket(ticket);
+  assertValidSurfaces(surfaces);
+  const forgeDirectory = options.forgeDirectory ?? (await resolveForgeDirectory());
+  const worktrees = await listWorktreeEntries();
+  mkdirSync(ticketsDirectory(forgeDirectory), { recursive: true });
+
+  const extend = (): ExtendClaimResult => {
+    const filePath = reservationFilePath(forgeDirectory, ticket);
+    const claim = readReservationFile(filePath);
+    if (!claim) return { outcome: "not-reserved" };
+    const { runId } = claim;
+    if (options.runId !== undefined && options.runId !== runId && !options.force) {
+      return { outcome: "owned-by-another", ownerRunId: runId };
+    }
+    const current = claim.surfaces ?? [];
+    const denial = findCrossRunSurfaceDenial(
+      runId,
+      ticket,
+      surfaces.filter((glob) => !current.includes(glob)),
+      listReservationFiles(ticketsDirectory(forgeDirectory)),
+      options.classifyRunOptions,
+    );
+    if (denial !== undefined) return { outcome: "overlap", denial };
+
+    const merged = mergeSurfaces(current, surfaces);
+    const record = readSurfaceDocument(
+      path.join(resolveRunDirSync(options.repoRoot, runId), "dispatch", `${ticket}.json`),
+    );
+    const workerSurfaces = readWorkerSurfaceDocuments(worktrees, runId, ticket);
+
+    writeJsonAtomically(filePath, { ...claim, surfaces: merged });
+    if (record) writeSurfaceDocument(record, merged);
+    for (const document of workerSurfaces) {
+      mkdirSync(path.dirname(document.filePath), { recursive: true });
+      writeSurfaceDocument(document, merged);
+    }
+    return {
+      outcome: "extended",
+      runId,
+      surfaces: merged,
+      ...optionalProperty("recordPath", record?.filePath),
+      surfacePaths: workerSurfaces.map((document) => document.filePath),
+    };
+  };
+
+  const result = withReservationLock(reservationLockPath(forgeDirectory, ticket), () =>
+    withReservationLock(surfacesLockPath(forgeDirectory), extend),
+  );
+  return result ?? { outcome: "busy" };
+}
+
+/** How `--wait` polls; only tests override it. */
+export interface WaitTiming {
+  readonly pollMs: number;
+  readonly timeoutMs: number;
+}
+
+/** Below the 10 minute ceiling of a foreground tool call. */
+const DEFAULT_WAIT_TIMING: WaitTiming = { pollMs: 2000, timeoutMs: 9 * 60_000 };
+
+/** Exit status when `--wait` runs out of time, as in `emet dispatch --wait`. */
+const EXIT_WAIT_TIMEOUT = 124;
+
+/**
+ * Calls `attempt` once, or with `timing` until nothing blocks it. Returns the
+ * unblocked result, or `undefined` after reporting the blocker and setting the
+ * exit code.
+ */
+async function attemptUntilUnblocked<T>(
+  attempt: () => Promise<T>,
+  describeBlocker: (result: T) => string | undefined,
+  timing: WaitTiming | undefined,
+): Promise<T | undefined> {
+  const deadline = Date.now() + (timing?.timeoutMs ?? 0);
+  let isAnnounced = false;
+  for (;;) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- polling on purpose
+    const result = await attempt();
+    const blocker = describeBlocker(result);
+    if (blocker === undefined) return result;
+    if (timing === undefined) {
+      console.error(`emet:claims — ${blocker}`);
+      process.exitCode = 1;
+      return undefined;
+    }
+    if (Date.now() >= deadline) {
+      console.error(`emet:claims — timed out waiting: ${blocker}`);
+      process.exitCode = EXIT_WAIT_TIMEOUT;
+      return undefined;
+    }
+    if (!isAnnounced) console.error(`emet:claims — waiting: ${blocker}`);
+    isAnnounced = true;
+    // oxlint-disable-next-line eslint/no-await-in-loop -- polling on purpose
+    await Bun.sleep(timing.pollMs);
+  }
+}
+
+function describeDenial(ticket: string, denial: SurfaceDenial): string {
+  return `${ticket} surface ${denial.globA} overlaps ${denial.globB} of ${denial.otherTicket}, held by run ${denial.otherRun}.`;
+}
+
+async function runReserve(argv: readonly string[], timing: WaitTiming | undefined): Promise<void> {
+  const ticket = requireFlagValue(argv, "--reserve");
+  const runId = requireFlagValue(argv, "--run");
+  const anchorPid = Number(requireFlagValue(argv, "--anchor"));
+  const surfaces = argv.includes("--surfaces")
+    ? parseSurfacesFlag(requireFlagValue(argv, "--surfaces"))
+    : undefined;
+  const result = await attemptUntilUnblocked(
+    () => didReserveTicket(runId, anchorPid, ticket, undefined, undefined, surfaces),
+    (attempted) => {
+      if (attempted === true) return undefined;
+      return attempted === false
+        ? `${ticket} is already reserved by a live or idle run.`
+        : describeDenial(ticket, attempted);
+    },
+    timing,
+  );
+  if (result === true) console.log(`emet:claims — reserved ${ticket} for run ${runId}.`);
+}
+
+async function runExtend(
+  argv: readonly string[],
+  repoRoot: string,
+  timing: WaitTiming | undefined,
+): Promise<void> {
+  const ticket = requireFlagValue(argv, "--extend");
+  const surfaces = parseSurfacesFlag(requireFlagValue(argv, "--surfaces"));
+  const runId = argv.includes("--run") ? requireFlagValue(argv, "--run") : undefined;
+  const result = await attemptUntilUnblocked(
+    () =>
+      extendClaim(ticket, surfaces, {
+        repoRoot,
+        force: argv.includes("--force"),
+        ...optionalProperty("runId", runId),
+      }),
+    (attempted) => {
+      if (attempted.outcome === "busy") return `${ticket} is being reserved by another process.`;
+      return attempted.outcome === "overlap" ? describeDenial(ticket, attempted.denial) : undefined;
+    },
+    timing,
+  );
+  if (result === undefined) return;
+  if (result.outcome === "extended") {
+    const record = result.recordPath ?? "no dispatch record";
+    const workers = result.surfacePaths.join(", ") || "no worker worktree";
+    console.log(
+      `emet:claims — extended ${ticket} to ${result.surfaces.join(", ")} (record: ${record}; surface.json: ${workers}).`,
+    );
+    return;
+  }
+  console.error(
+    result.outcome === "owned-by-another"
+      ? `emet:claims — ${ticket} is reserved by run ${result.ownerRunId}, not ${String(runId)} — pass --force to extend it anyway.`
+      : `emet:claims — ${ticket} is not reserved.`,
+  );
+  process.exitCode = 1;
+}
+
 function readFlagValue(argv: readonly string[], flag: string): string | null {
   const index = argv.indexOf(flag);
   if (index === -1) return null;
@@ -595,33 +866,24 @@ function requireFlagValue(argv: readonly string[], flag: string): string {
  * file-level doc comment for why an inline `bun -e` snippet is not).
  *
  * ```
- * emet claims --reserve PROJ-321 --run <runId> --anchor <pid> [--surfaces <glob>[,<glob>...]]
+ * emet claims --reserve PROJ-321 --run <runId> --anchor <pid> [--surfaces <glob>[,<glob>...]] [--wait]
+ * emet claims --extend PROJ-321 --surfaces <glob>[,<glob>...] [--run <runId> [--force]] [--wait]
  * emet claims --release PROJ-321 --run <runId> [--force]
  * emet claims --list
  * emet claims --prune [--dry-run]
  * ```
  */
-async function main(): Promise<void> {
+async function main(repoRoot: string, waitTiming: WaitTiming): Promise<void> {
   const argv = process.argv.slice(2);
+  const timing = argv.includes("--wait") ? waitTiming : undefined;
 
   if (argv.includes("--reserve")) {
-    const ticket = requireFlagValue(argv, "--reserve");
-    const runId = requireFlagValue(argv, "--run");
-    const anchorPid = Number(requireFlagValue(argv, "--anchor"));
-    const surfaces = argv.includes("--surfaces")
-      ? parseSurfacesFlag(requireFlagValue(argv, "--surfaces"))
-      : undefined;
-    const result = await didReserveTicket(runId, anchorPid, ticket, undefined, undefined, surfaces);
-    if (result === true) {
-      console.log(`emet:claims — reserved ${ticket} for run ${runId}.`);
-      return;
-    }
-    console.error(
-      result === false
-        ? `emet:claims — ${ticket} is already reserved by a live or idle run.`
-        : `emet:claims — ${ticket} surface ${result.globA} overlaps ${result.globB} of ${result.otherTicket}, held by run ${result.otherRun}.`,
-    );
-    process.exitCode = 1;
+    await runReserve(argv, timing);
+    return;
+  }
+
+  if (argv.includes("--extend")) {
+    await runExtend(argv, repoRoot, timing);
     return;
   }
 
@@ -674,7 +936,7 @@ async function main(): Promise<void> {
   }
 
   console.error(
-    "usage: emet claims --reserve <ticket> --run <runId> --anchor <pid> [--surfaces <glob>[,<glob>...]] | --release <ticket> --run <runId> [--force] | --list | --prune [--dry-run]",
+    "usage: emet claims --reserve <ticket> --run <runId> --anchor <pid> [--surfaces <glob>[,<glob>...]] [--wait] | --extend <ticket> --surfaces <glob>[,<glob>...] [--run <runId> [--force]] [--wait] | --release <ticket> --run <runId> [--force] | --list | --prune [--dry-run]",
   );
   process.exitCode = 1;
 }
@@ -686,12 +948,18 @@ async function main(): Promise<void> {
  * delegating — safe because the dispatcher runs exactly one subcommand per
  * process.
  *
+ * `--wait` makes `--reserve` and `--extend` retry until the blocking claim is
+ * released, exiting 124 after `waitTiming.timeoutMs`.
+ *
  * `--list` is read-only (falls back to {@link DEFAULT_FORGE_CONFIG} when a
- * repo has no `emet.config.json` yet); `--reserve`/`--release`/`--prune`
+ * repo has no `emet.config.json` yet); `--reserve`/`--extend`/`--release`/`--prune`
  * mutate the dispatch-mutex registry, so they require a real config — see
  * `config.ts`'s two loader tiers.
  */
-export async function run(argv: string[]): Promise<void> {
+export async function run(
+  argv: string[],
+  waitTiming: WaitTiming = DEFAULT_WAIT_TIMING,
+): Promise<void> {
   process.argv = [...process.argv.slice(0, 2), ...argv];
   try {
     const repoRoot = await resolveRepoRoot();
@@ -702,7 +970,7 @@ export async function run(argv: string[]): Promise<void> {
       ? (await loadForgeConfigWithDefaults(repoRoot)).config
       : await requireForgeConfig(repoRoot);
     configureTicketPattern(config.ticket.idPattern);
-    await main();
+    await main(repoRoot, waitTiming);
   } catch (error: unknown) {
     process.exitCode = reportCaught(error, 1);
   }

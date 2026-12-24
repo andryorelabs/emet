@@ -75,7 +75,8 @@ instead of one session accumulating every wave in the run (see
    folds in `handoff.autoChain`, the merged PR, the green integration suite,
    and nothing flagged); anything else is a human step. To chain, run `emet
    chain --spec <spec-id> --wave <n+1> --ticket <ticket> --tier … --ci …
-   --integration … --waves-remaining <n>` from the repo root, as its own
+   --integration … --waves-remaining <n>` (`--wave` is the next wave, the one to
+   launch) from the repo root, as its own
    **background** Bash call, with the same gate flags as Phase 8; end the turn
    and wait for its notification (never `sleep`-poll or read its `.output`
    file). It runs `emet gate`, and only on `chain` checks readiness (host
@@ -104,4 +105,5 @@ instead of one session accumulating every wave in the run (see
 3. End the session here. Unless auto-chained, a human runs that command to
    continue; the frontier is always recomputed fresh from the tracker, so
    nothing depends on which session ran any prior wave. Include "Rulings I
-   made" (`emet review --rulings`) in the report.
+   made" (`emet review --rulings --run <runId>`, or `--spec <spec-id>` when the
+   spec is finished) in the report.

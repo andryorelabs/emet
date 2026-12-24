@@ -107,3 +107,163 @@ Source: #1055 S17
 
 - **WHEN** a spec has 800 words
 - **THEN** `validate` prints a warning
+
+### Requirement: Cleanup stays within its run or spec
+
+Source: #1141 S1
+
+`emet cleanup --run <id>` deletes only branches and worktrees of that run or its spec.
+
+#### Scenario: Cleanup stays within its run or spec
+
+WHEN `cleanup --run A` runs and spec B has a merged clean worktree THEN B's worktree and branch remain.
+
+### Requirement: Cleanup protects live worktrees
+
+Source: #1141 S2
+
+No cleanup mode removes a worktree that is a live session's cwd; `.emet/` of a removed worktree is archived first; every deleted path and branch is journaled.
+
+#### Scenario: Cleanup protects live worktrees
+
+WHEN a merged clean worktree is a live session's cwd THEN it is kept and reported.
+
+### Requirement: Landed waves count as clean
+
+Source: #1141 S6
+
+An integrated and landed wave counts as clean even if its run is dead.
+
+#### Scenario: Landed waves count as clean
+
+WHEN the anchor is dead and the wave is landed THEN `promote` sees the wave as clean.
+
+### Requirement: A clean non-final wave chains without integration
+
+Source: #1141 S7
+
+With `landing.unit: spec`, a clean non-final wave with `--integration none` answers `chain`; `fail` and `pending` still block, and the final landing still requires the integration result.
+
+#### Scenario: A clean non-final wave chains without integration
+
+WHEN unit is spec, waves remain and integration is none THEN `gate` answers `chain`.
+
+### Requirement: Workers get a literal handoff template
+
+Source: #1141 S8
+
+Workers receive a literal handoff template; `handoff --check` accepts `## Key` headings, reads one line for `state`, defaults to the only note, prints the template on failure; `results --write DONE*` refuses an invalid note.
+
+#### Scenario: Workers get a literal handoff template
+
+WHEN a note uses `## Done` headings and `state: done` followed by more lines THEN the check passes.
+
+### Requirement: Memory save works with parallel sessions
+
+Source: #1141 S9
+
+`emet memory save` accepts `spec-AO-123` and saves with several active Engram sessions, reporting when it could not.
+
+#### Scenario: Memory save works with parallel sessions
+
+WHEN `--key spec-AO-123` is saved with two active sessions THEN it is saved or reports `saved:false`.
+
+### Requirement: Escaped globs match bracket paths
+
+Source: #1141 S10
+
+Escaped `\[locale\]` and `\(group\)` globs match in verify, claims and validate.
+
+#### Scenario: Escaped globs match bracket paths
+
+WHEN surface is `a/\[locale\]/x.tsx` and that file changed THEN verify passes.
+
+### Requirement: Preflight waits for worker bootstrap
+
+Source: #1141 S12
+
+`preflight --post-dispatch --wait` waits for workers to bootstrap; another run's detached worktree only warns; earlier waves' GLOSSARY/ADR records on the spec tip pass from any checkout.
+
+#### Scenario: Preflight waits for worker bootstrap
+
+WHEN a worker has not yet checked out its branch THEN `--wait` passes once it does.
+
+### Requirement: The spec branch works across worktrees
+
+Source: #1141 S13
+
+`spec-branch integrate`, `sync` and `land` work when a clean coordinator worktree holds `spec/<id>`; `ensure` is not blocked by another spec in another worktree; a failed push says the merge is local and how to rerun.
+
+#### Scenario: The spec branch works across worktrees
+
+WHEN a clean coordinator worktree holds `spec/<id>` THEN `integrate` succeeds.
+
+### Requirement: Claims can be extended and awaited
+
+Source: #1141 S15
+
+`emet claims --extend` widens claim, dispatch record and `surface.json` in one step; `claims --wait` waits for a release.
+
+#### Scenario: Claims can be extended and awaited
+
+WHEN `claims --extend T --surfaces g` runs THEN claim, record and `surface.json` all include `g`.
+
+### Requirement: Run and ticket commands resolve their targets
+
+Source: #1141 S17
+
+`gate` picks the newest open run; `tracker close` accepts the configured ticket prefix; `slots --release` rejects conflicting flags; `status` on a missing spec branch exits 0 with `exists:false`.
+
+#### Scenario: Run and ticket commands resolve their targets
+
+WHEN `spec/<id>` does not exist THEN `status` exits 0 with `exists:false`.
+
+### Requirement: Doctor warns about host risks
+
+Source: #1141 S19
+
+`emet doctor` warns about no swap, a large tmpfs and kernel OOM kills since boot.
+
+#### Scenario: Doctor warns about host risks
+
+WHEN the host has no swap THEN `doctor` warns.
+
+### Requirement: Launch falls back past a blocked Orca window
+
+Source: #1141 S20
+
+`emet launch` tries `orca terminal create` when the desktop window is blocked, falling back silently to background.
+
+#### Scenario: Launch falls back past a blocked Orca window
+
+WHEN Orca reports `blocked` and terminal create fails THEN the launch still succeeds.
+
+### Requirement: Prompts name only commands that work
+
+Source: #1141 S22
+
+Prompts name only commands that work: handoff template, `review --rulings` with scope, one simple git command per call, reviewers stop only their own processes and restore tracked files, baseline rule, surfaces derived from `rg`, tickets.json schema, `linear-gql` fallback, compare a failure with trunk before a fix round.
+
+#### Scenario: Prompts name only commands that work
+
+WHEN the worker prompt is rendered THEN it contains the handoff template and every named command parses.
+
+### Requirement: Only the coordinator runs E2E
+
+Source: #1141 S25
+
+E2E runs only when a wave is being integrated, by the coordinator, once per wave; the guard denies `playwright test` and `e2e` package scripts inside worker worktrees.
+
+#### Scenario: Only the coordinator runs E2E
+
+WHEN a worker runs `bun run test:e2e:worker` THEN the guard denies it and names the coordinator as the one who runs it.
+
+### Requirement: One command runs the self-check
+
+Source: #1141 S26
+
+One `emet self-check` command runs `commands.selfCheck` once, waits for it, and prints only the failures and the log path, so no worker polls.
+
+#### Scenario: One command runs the self-check
+
+WHEN a check fails THEN the command exits non-zero with the failing lines.

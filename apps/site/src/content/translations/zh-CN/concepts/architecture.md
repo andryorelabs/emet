@@ -2,7 +2,7 @@
 title: 架构
 description: emet/src 的代码地图，以及 /emet 提示词如何驱动它。
 seoTitle: emet 架构
-sourceHash: 5259dac7793365cc
+sourceHash: 1ce266750570290c
 ---
 
 `emet/src` 的代码地图，以及 `/emet` 提示词如何驱动它。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)；这种结构背后的决策见 [docs/adr](../adr/README.md)。遇到问题时，参见[故障排除](../troubleshooting.md)。
@@ -68,7 +68,7 @@ sourceHash: 5259dac7793365cc
 
 **评审与落地**
 
-- `verify.ts`、`reviewpackage.ts`、`review.ts`（问题台账）、`review-run.ts`（Codex 评审者）、`assess.ts`（风险分类器）、`gate.ts`、`land.ts` 和 `ci.ts` 负责检查、评审并落地一个波次。`deploycheck.ts` 运行部署后检查。
+- `verify.ts`、`reviewpackage.ts`、`review.ts`（问题台账）、`review-run.ts`（Codex 评审者）、`assess.ts`（风险分类器）、`gate.ts`、`land.ts` 和 `ci.ts` 负责检查、评审并落地一个波次。`deploycheck.ts` 运行部署后检查。`selfcheck.ts` 为 worker 运行仓库自身的检查。
 
 **日志、注意力与报告**
 

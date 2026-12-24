@@ -74,3 +74,33 @@ Source: #1055 S12
 
 - **WHEN** a spec has no deltas
 - **THEN** `spec-merge` exits 0 with "nothing to merge"
+
+### Requirement: Rulings and coverage accept real evidence
+
+Source: #1141 S14
+
+`review --rulings` aggregates by `--run`/`--spec`; coverage accepts leaf test titles, `--head <ref>` and non-test evidence; empty test fields count as absent; rechecking a closed finding is a no-op; the ledger lives under the git common dir.
+
+#### Scenario: Rulings and coverage accept real evidence
+
+WHEN coverage names a leaf title inside `describe` THEN no VG finding opens.
+
+### Requirement: Map and review package skip noise
+
+Source: #1141 S16
+
+`emet map --refresh` does not rewrite when only the stamp changes, unless the map is stale; `review-package` omits deleted file bodies and can split per ticket.
+
+#### Scenario: Map and review package skip noise
+
+WHEN nothing but the stamp differs and the map is not stale THEN the codebase map is untouched.
+
+### Requirement: Metrics report wall time by cause
+
+Source: #1141 S24
+
+`emet metrics --run <id>` and `--spec <id>` report wall time per worker, wave and spec, split by cause: implementing, review, fix rounds, CI and E2E wait, waiting on claims or slots, waiting on a person, idle. It resolves real run ids and never prints zeros for missing data.
+
+#### Scenario: Metrics report wall time by cause
+
+WHEN a wave waited 40 minutes for CI THEN the report attributes those minutes to CI.

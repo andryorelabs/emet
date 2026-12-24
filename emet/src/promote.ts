@@ -28,7 +28,7 @@ const SYNC_TITLE = "chore: 🔖 sync main into develop";
 /** The reason recorded when `main` is only ahead by merge commits and no sync pull request opens. */
 export const SYNC_SKIPPED_REASON =
   "develop already carries the content of main; only merge commits differ";
-const CI_TIMEOUT_MS = 30 * 60 * 1000;
+const CI_TIMEOUT_MS = 120 * 60 * 1000;
 const CI_POLL_MS = 30 * 1000;
 const PR_URL_PATTERN = /\/pull\/(\d+)/;
 
@@ -53,13 +53,17 @@ export interface PromoteOutcome {
   deployCheck: DeployCheckDecision;
   skipped?: string;
   ciState?: string;
+  /** The checks of the promotion pull request that failed; empty when none did. */
+  failedChecks: string[];
+  /** What stopped the promotion or the sync by throwing. */
+  error?: string;
 }
 
 /** Test seams for `promoteDevelop`. */
 export interface PromoteDeps {
   mode: AfterSpecMode;
   gh: GhRunner;
-  waitForCi: (pr: number) => Promise<CiOutcome>;
+  waitForCi: (pr: number, notBefore?: string) => Promise<CiOutcome>;
   record: (outcome: PromoteOutcome) => void;
   readChangedPaths: () => Promise<readonly string[]>;
   mergeMethod: ForgeConfig["pr"]["mergeMethod"];
@@ -174,13 +178,48 @@ function parsePullRequestNumber(output: string): number {
   return Number(match[1]);
 }
 
+/**
+ * The open pull request from `head` to `base`, or `null`. `gh pr list --head`
+ * also matches the same branch name in a fork, so those are left out: this
+ * number gets merged.
+ */
+async function findOpenPullRequest(
+  gh: GhRunner,
+  head: string,
+  base: string,
+): Promise<number | null> {
+  const args = ["pr", "list", "--head", head, "--base", base, "--state", "open"];
+  args.push("--json", "number,isCrossRepository");
+  args.push("--jq", "[.[] | select(.isCrossRepository | not)][0].number // empty");
+  const text = (await gh(args)).trim();
+  if (text === "") return null;
+  if (!/^\d+$/.test(text)) {
+    throw new Error(`could not read a pull request number from: ${text}`);
+  }
+  return Number(text);
+}
+
+/** The pull request to wait for; `notBefore` is set only when it was already open. */
+interface OpenedPullRequest {
+  readonly number: number;
+  readonly notBefore?: string;
+}
+
+/**
+ * Reuses the open pull request from `head` to `base`, or creates it. A reused
+ * one may have a head newer than itself, so its creation time says nothing
+ * about which checks are its own: only checks started from now on count at
+ * once, and older ones after the grace period of `waitForChecks`.
+ */
 async function openPullRequest(
   gh: GhRunner,
   head: string,
   base: string,
   title: string,
   body: string,
-): Promise<number> {
+): Promise<OpenedPullRequest> {
+  const existing = await findOpenPullRequest(gh, head, base);
+  if (existing !== null) return { number: existing, notBefore: new Date().toISOString() };
   const output = await gh([
     "pr",
     "create",
@@ -193,7 +232,7 @@ async function openPullRequest(
     "--body",
     body,
   ]);
-  return parsePullRequestNumber(output);
+  return { number: parsePullRequestNumber(output) };
 }
 
 /**
@@ -233,6 +272,7 @@ function baseOutcome(
     syncMerged: false,
     syncReason: null,
     deployCheck: report.decideDeployCheck?.(promoteMerged) ?? NO_DEPLOY_CHECK,
+    failedChecks: [],
   };
 }
 
@@ -243,11 +283,12 @@ function baseOutcome(
  */
 async function mergeSyncPullRequest(
   outcome: PromoteOutcome,
-  syncPrNumber: number,
+  pullRequest: OpenedPullRequest,
   deps: PromoteDeps,
 ): Promise<void> {
+  const syncPrNumber = pullRequest.number;
   try {
-    const ci = await deps.waitForCi(syncPrNumber);
+    const ci = await deps.waitForCi(syncPrNumber, pullRequest.notBefore);
     if (ci.state !== "pass") {
       outcome.syncReason = `sync pull request #${syncPrNumber} left open: its checks ended ${ci.state}`;
       return;
@@ -278,14 +319,15 @@ async function syncMainIntoDevelop(outcome: PromoteOutcome, deps: PromoteDeps): 
     outcome.syncReason = SYNC_SKIPPED_REASON;
     return;
   }
-  outcome.syncPrNumber = await openPullRequest(
+  const pullRequest = await openPullRequest(
     deps.gh,
     MAIN_BRANCH,
     DEVELOP_BRANCH,
     SYNC_TITLE,
     "Brings the content of main back into develop.",
   );
-  await mergeSyncPullRequest(outcome, outcome.syncPrNumber, deps);
+  outcome.syncPrNumber = pullRequest.number;
+  await mergeSyncPullRequest(outcome, pullRequest, deps);
 }
 
 async function promoteViaPullRequest(
@@ -294,29 +336,35 @@ async function promoteViaPullRequest(
 ): Promise<PromoteOutcome> {
   const outcome = baseOutcome("promote", report, false);
   if (report.dryRun) return { ...outcome, skipped: "dry run" };
-  outcome.prNumber = await openPullRequest(
-    deps.gh,
-    DEVELOP_BRANCH,
-    MAIN_BRANCH,
-    PROMOTE_TITLE,
-    "Promotes develop to main after a spec landed.",
-  );
   try {
-    const ci = await deps.waitForCi(outcome.prNumber);
+    const pullRequest = await openPullRequest(
+      deps.gh,
+      DEVELOP_BRANCH,
+      MAIN_BRANCH,
+      PROMOTE_TITLE,
+      "Promotes develop to main after a spec landed.",
+    );
+    outcome.prNumber = pullRequest.number;
+    const ci = await deps.waitForCi(outcome.prNumber, pullRequest.notBefore);
     outcome.ciState = ci.state;
+    outcome.failedChecks = ci.failedChecks;
     if (ci.state !== "pass") return outcome;
     await deps.gh(["pr", "merge", String(outcome.prNumber), "--merge"]);
     outcome.merged = true;
     outcome.deployCheck = report.decideDeployCheck?.(true) ?? NO_DEPLOY_CHECK;
     await syncMainIntoDevelop(outcome, deps);
     return outcome;
+  } catch (error: unknown) {
+    outcome.error = errorMessage(error);
+    throw error;
   } finally {
     deps.record(outcome);
   }
 }
 
 /**
- * Runs the after-spec step. `promote` opens `develop` to `main`, waits for CI,
+ * Runs the after-spec step. `promote` opens `develop` to `main`, or reuses the
+ * pull request an earlier run left open, waits for CI,
  * merges only on `pass`, and opens a sync pull request back only when `main`
  * carries content `develop` lacks, waits for its checks and merges it with
  * `pr.mergeMethod` only on `pass`. `release` opens nothing here: a person cuts
@@ -363,7 +411,7 @@ export function isFinalWaveClean(state: string): boolean {
   return state === "idle";
 }
 
-/** The real `gh`, CI wait and journal record behind `promoteDevelop`; `gh` and `append` are test seams. */
+/** The real `gh`, CI wait and journal record behind `promoteDevelop`; the optional functions are test seams. */
 export function buildPromoteDeps(options: {
   mode: AfterSpecMode;
   repoRoot: string;
@@ -371,6 +419,8 @@ export function buildPromoteDeps(options: {
   mergeMethod?: PromoteDeps["mergeMethod"];
   gh?: GhRunner;
   append?: typeof appendEvent;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }): PromoteDeps {
   const gh = options.gh ?? realGh;
   const append = options.append ?? appendEvent;
@@ -379,13 +429,19 @@ export function buildPromoteDeps(options: {
     mergeMethod: options.mergeMethod ?? DEFAULT_FORGE_CONFIG.pr.mergeMethod,
     gh,
     readChangedPaths: () => readChangedPaths(options.repoRoot),
-    waitForCi: (pr) =>
+    waitForCi: (pr, notBefore) =>
       waitForChecks(
-        { pr, timeoutMs: CI_TIMEOUT_MS, pollMs: CI_POLL_MS, rerunFlakes: false },
+        {
+          pr,
+          timeoutMs: CI_TIMEOUT_MS,
+          pollMs: CI_POLL_MS,
+          rerunFlakes: true,
+          ...(notBefore === undefined ? {} : { notBefore }),
+        },
         {
           gh,
-          sleep: Bun.sleep,
-          now: Date.now,
+          sleep: options.sleep ?? Bun.sleep,
+          now: options.now ?? Date.now,
         },
       ),
     record: (result) => {
@@ -405,6 +461,8 @@ export function buildPromoteDeps(options: {
           syncMerged: result.syncMerged,
           syncReason: result.syncReason,
           ciState: result.ciState ?? null,
+          failedChecks: result.failedChecks,
+          error: result.error ?? null,
         },
       });
     },

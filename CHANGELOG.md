@@ -8,6 +8,26 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-24
+
+### Added
+
+- `emet self-check` runs `commands.selfCheck` once, waits for it and prints only the failures and the log path.
+- `emet metrics` reports wall time per worker, wave and spec, split by cause, and `emet insights --audit` lists failures, unmerged promotions, manual launches and waits.
+- `emet claims --extend` and `--wait`, `emet preflight --post-dispatch --wait`, and `emet review --rulings` by run or spec.
+- `emet doctor` warns about no swap, a large tmpfs and kernel OOM kills.
+
+### Changed
+
+- E2E runs only at wave integration: the guard denies it inside worker worktrees.
+- With `landing.unit: spec`, a clean non-final wave with deferred integration chains to the next one.
+
+### Fixed
+
+- `emet cleanup` stays inside its run, keeps worktrees with a live session and archives their `.emet/` records.
+- `promote` and `spec-branch land` wait for the pull request's own checks, and `promote` reuses an open pull request.
+- Workers receive the handoff template, and `memory save`, escaped globs, `approve`, `validate` and spec branches held by another worktree work as documented.
+
 ## [0.25.0] - 2026-12-01
 
 ### Added
@@ -720,7 +740,8 @@ and this project adheres to
 - Per-repo configuration through `forge.config.json`.
 - `install.sh`, which installs the CLI, command and agents.
 
-[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/andryorelabs/emet/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/andryorelabs/emet/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/andryorelabs/emet/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/andryorelabs/emet/compare/v0.23.0...v0.23.1

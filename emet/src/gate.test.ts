@@ -20,6 +20,8 @@ const clean: GateInput = {
   envFault: false,
   autoChain: false,
   wavesRemaining: 0,
+  landingUnit: "wave",
+  fullSuiteConfigured: false,
 };
 
 describe("isEnvFault", () => {
@@ -94,6 +96,26 @@ describe("decide", () => {
     });
     expect(result.decision).toBe("stop");
     expect(result.reasons.join(" ")).toContain("integration");
+  });
+
+  test("landing per spec chains a non-final wave with no integration result", () => {
+    const base = { ...clean, landingUnit: "spec" as const, autoChain: true, wavesRemaining: 1 };
+    expect(decide(base).decision).toBe("chain");
+    expect(decide(base).reasons.join(" ")).toContain("deferred to the final landing");
+    expect(decide({ ...base, integration: "pending" }).decision).toBe("hold");
+    expect(decide({ ...base, integration: "fail" }).decision).toBe("hold");
+    expect(decide({ ...base, autoChain: false }).decision).toBe("merge");
+  });
+
+  test("the final landing per spec holds until the configured full suite has a result", () => {
+    const final = { ...clean, landingUnit: "spec" as const, fullSuiteConfigured: true };
+    const held = decide(final);
+    expect(held.decision).toBe("hold");
+    expect(held.reasons.join(" ")).toContain("integration result is missing");
+    expect(decide({ ...final, integration: "pass" }).decision).toBe("merge");
+    expect(decide({ ...final, fullSuiteConfigured: false }).decision).toBe("merge");
+    expect(decide({ ...final, landingUnit: "wave" }).decision).toBe("merge");
+    expect(decide({ ...final, autoChain: true, wavesRemaining: 1 }).decision).toBe("chain");
   });
 
   test("chain needs autoChain, a passing integration suite and waves remaining", () => {

@@ -16,7 +16,8 @@ Spec {{spec_id}}: read its `## Specs` via `{{spec_read_call}}`. Give a verdict
 per covered S#, written to the Coverage verdicts file
 `.emet/coverage-{{run_id}}.json`: `[{"s": "S1", "verdict": "met", "test":
 {"file": "a.test.ts", "name": "parses x"}}]`. `verdict` is `met|partial|unmet`;
-`test` names the test that proves a `met`. Partial or unmet is a finding.
+`test` names the test that proves a `met` (its leaf title is enough); when no
+test can, use `"evidence": "path/file.md:12"` instead. Partial or unmet is a finding.
 
 Project skills: {{project_skills}}. Read each `.claude/skills/<name>/SKILL.md`;
 a clear violation is a finding.
@@ -29,6 +30,11 @@ Spec axis: the Coverage verdicts above; code that does not match what the spec
 asked for is a finding.
 
 {{browser_verify}}
+
+Processes and files: other sessions share this machine. Stop only processes you
+started, by the PID you recorded, never by name or port (`pkill`, `killall`).
+If a command you ran changed the tree, restore any tracked file it touched
+before you finish, and leave changes you did not make alone.
 
 Lenses: medium = correctness + verification-gap; high adds security/resilience.
 Verification-gap: one finding per gap, "one test that would catch <named

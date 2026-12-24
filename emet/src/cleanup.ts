@@ -65,7 +65,12 @@
  * Every mode ends with the merged pull request sweep (`mergedpr.ts`): a local
  * branch that names no ticket, such as a wave's integration branch or a
  * release branch, is deleted when GitHub holds a merged pull request whose
- * head commit is the branch's tip.
+ * head commit is the branch's tip. Under `--run` that sweep considers only the
+ * branches of that run or its spec (ADR-0052).
+ *
+ * No mode removes a worktree that is a live session's working directory, a
+ * removed worktree's `.emet/` is archived first, and the `cleanup` journal
+ * event, written after the last deletion, names every deleted path and branch.
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -83,7 +88,15 @@ import {
   type LandedContext,
   type LandedVerdict,
 } from "./landed";
-import { sweepMergedBranches } from "./mergedpr";
+import {
+  archiveWorktreeRecords,
+  createLiveSessionCheck,
+  emptyDeletionLog,
+  mergedSweepScope,
+  sweepMergedBranches,
+  type DeletionLog,
+  type LiveSessionCheck,
+} from "./mergedpr";
 import { BINARY, CONFIG_FILE } from "./names";
 import { optionalProperty } from "./optional";
 import { writePhase } from "./phase";
@@ -362,12 +375,21 @@ async function classifyOneBranch(
  */
 export async function reclaimDeadWorktree(
   entry: WorktreeEntry,
+  deletions?: DeletionLog,
 ): Promise<{ ok: boolean; message: string }> {
+  const directoryExists = existsSync(entry.directory);
+  if (directoryExists) {
+    const archiveFailure = await archiveWorktreeRecords(entry.directory, deletions);
+    if (archiveFailure !== null) return { ok: false, message: archiveFailure };
+  }
   await Bun.$`git worktree unlock ${entry.directory}`.nothrow().quiet();
-  const result = existsSync(entry.directory)
+  const result = directoryExists
     ? await Bun.$`git worktree remove --force ${entry.directory}`.nothrow().quiet()
     : await Bun.$`git worktree prune`.nothrow().quiet();
-  if (result.exitCode === 0) return { ok: true, message: entry.directory };
+  if (result.exitCode === 0) {
+    if (directoryExists) deletions?.paths.push(entry.directory);
+    return { ok: true, message: entry.directory };
+  }
   if (entry.lockedReason !== null) {
     await Bun.$`git worktree lock ${entry.directory} --reason ${entry.lockedReason}`
       .nothrow()
@@ -378,23 +400,28 @@ export async function reclaimDeadWorktree(
 
 async function deleteClassifiedBranch(
   branch: ClassifiedBranch,
+  deletions: DeletionLog,
 ): Promise<{ ok: boolean; message: string }> {
   if (branch.deadWorktree) {
-    const reclaimed = await reclaimDeadWorktree(branch.deadWorktree);
+    const reclaimed = await reclaimDeadWorktree(branch.deadWorktree, deletions);
     if (!reclaimed.ok) return { ok: false, message: `${branch.name} — ${reclaimed.message}` };
   }
   return deleteAndReleaseTicket(
     branch.name,
     branch.ownerTicket,
     branch.ownerRunId,
-    deleteBranch,
+    (name) => deleteBranch(name, deletions),
     releaseTicket,
   );
 }
 
-async function deleteBranch(branch: string): Promise<{ ok: boolean; message: string }> {
+async function deleteBranch(
+  branch: string,
+  deletions: DeletionLog,
+): Promise<{ ok: boolean; message: string }> {
   const result = await Bun.$`git branch -D ${branch}`.nothrow().quiet();
   if (result.exitCode === 0) {
+    deletions.branches.push(branch);
     return { ok: true, message: branch };
   }
   return {
@@ -422,7 +449,7 @@ export async function deleteAndReleaseTicket(
   branchName: string,
   ticket: string | undefined,
   ownerRunId: string | undefined,
-  deleteFunction: typeof deleteBranch,
+  deleteFunction: (branch: string) => Promise<{ ok: boolean; message: string }>,
   releaseFunction: typeof releaseTicket,
 ): Promise<{ ok: boolean; message: string }> {
   const result = await deleteFunction(branchName);
@@ -496,6 +523,9 @@ interface ReclaimContext {
   readonly liveDirectoryNames?: ReadonlySet<string>;
   readonly resolveState?: (owner: WorktreeOwner, entry: WorktreeEntry) => Promise<RunState>;
   readonly readTrackerState?: LandedContext["readTrackerState"];
+  readonly liveSession?: LiveSessionCheck;
+  /** Filled in as the sweep goes, so an interrupted one still has a record. */
+  readonly outcome?: CleanupOutcome;
 }
 
 /**
@@ -517,25 +547,71 @@ export interface CleanupCounts {
   readonly reclaimed: number;
   readonly kept: number;
   readonly failures: number;
+  readonly deleted?: DeletionLog;
 }
 
-/** Appends the `cleanup` event for a finished sweep; never throws. */
+interface CleanupOutcome {
+  reclaimed: number;
+  kept: number;
+  failures: number;
+  readonly deleted: DeletionLog;
+}
+
+function emptyOutcome(): CleanupOutcome {
+  return { reclaimed: 0, kept: 0, failures: 0, deleted: emptyDeletionLog() };
+}
+
+/** Bytes of deletions per event: the journal drops the data of any event over 2048 bytes. */
+const DELETION_BYTES_PER_EVENT = 1200;
+
+/** Splits a deletion log into journal payloads that each fit one event. */
+function chunkDeletions(deleted: DeletionLog): DeletionLog[] {
+  const chunks: DeletionLog[] = [emptyDeletionLog()];
+  let bytes = 0;
+  for (const key of ["paths", "branches", "archives"] as const) {
+    for (const item of deleted[key]) {
+      const size = Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (bytes > 0 && bytes + size > DELETION_BYTES_PER_EVENT) {
+        chunks.push(emptyDeletionLog());
+        bytes = 0;
+      }
+      chunks.at(-1)?.[key].push(item);
+      bytes += size;
+    }
+  }
+  return chunks;
+}
+
+/**
+ * Appends the `cleanup` event for a finished sweep; never throws. The first
+ * event holds the counts; a deletion list too long for one event continues in
+ * further `cleanup` events that hold only deletions.
+ */
 export function recordCleanupEvent(
   repo: string,
   runId: string | null,
   counts: CleanupCounts,
   deps?: JournalDeps,
 ): void {
-  appendEvent(
-    {
-      kind: "cleanup",
-      ...(runId === null ? {} : { runId }),
-      repo,
-      origin: "human",
-      data: { reclaimed: counts.reclaimed, kept: counts.kept, failures: counts.failures },
-    },
-    deps,
-  );
+  const { reclaimed, kept, failures, deleted = emptyDeletionLog() } = counts;
+  for (const [index, chunk] of chunkDeletions(deleted).entries()) {
+    const { paths, branches, archives } = chunk;
+    const lists = {
+      ...(paths.length === 0 ? {} : { paths }),
+      ...(branches.length === 0 ? {} : { branches }),
+      ...(archives.length === 0 ? {} : { archives }),
+    };
+    appendEvent(
+      {
+        kind: "cleanup",
+        ...(runId === null ? {} : { runId }),
+        repo,
+        origin: "human",
+        data: index === 0 ? { reclaimed, kept, failures, ...lists } : lists,
+      },
+      deps,
+    );
+  }
 }
 
 /**
@@ -721,13 +797,21 @@ export async function collectUnits(
   return { units, protectedLines, outOfScope };
 }
 
-async function removeWorktreeDirectory(unit: ReclaimUnit): Promise<string | null> {
+async function removeWorktreeDirectory(
+  unit: ReclaimUnit,
+  deletions: DeletionLog,
+): Promise<string | null> {
   const { entry } = unit;
   if (!unit.directoryExists) return null;
+  const archiveFailure = await archiveWorktreeRecords(entry.directory, deletions);
+  if (archiveFailure !== null) return archiveFailure;
   const lockedReason = entry.lockedReason;
   if (lockedReason !== null) await Bun.$`git worktree unlock ${entry.directory}`.nothrow().quiet();
   const result = await Bun.$`git worktree remove ${entry.directory}`.nothrow().quiet();
-  if (result.exitCode === 0) return null;
+  if (result.exitCode === 0) {
+    deletions.paths.push(entry.directory);
+    return null;
+  }
   if (lockedReason !== null) {
     await Bun.$`git worktree lock ${entry.directory} --reason ${lockedReason}`.nothrow().quiet();
   }
@@ -739,13 +823,13 @@ async function removeWorktreeDirectory(unit: ReclaimUnit): Promise<string | null
  * claim, so a failure midway never leaves a released claim for a branch that
  * still exists. Returns the failure messages (empty on success).
  */
-async function reclaimUnit(unit: ReclaimUnit): Promise<string[]> {
-  const removalFailure = await removeWorktreeDirectory(unit);
+async function reclaimUnit(unit: ReclaimUnit, deletions: DeletionLog): Promise<string[]> {
+  const removalFailure = await removeWorktreeDirectory(unit, deletions);
   if (removalFailure !== null) return [removalFailure];
   const failures: string[] = [];
   for (const branch of unit.branches) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: later iterations depend on earlier ones or on output order
-    const result = await deleteBranch(branch);
+    const result = await deleteBranch(branch, deletions);
     if (!result.ok) failures.push(result.message);
   }
   if (failures.length === 0 && unit.owner !== null) {
@@ -788,6 +872,12 @@ function describeProtectedUnownedUnit(
   return `${where} — no owner, ${reason}, protected — git worktree remove "${unit.entry.directory}"`;
 }
 
+function printKeptLive(lines: readonly string[]): void {
+  if (lines.length === 0) return;
+  console.log(`\nKept ${lines.length} worktree(s) a session may be working in:`);
+  for (const line of lines) console.log(`  - ${line}`);
+}
+
 export async function reclaimOwnedWorktrees(context: ReclaimContext): Promise<void> {
   const { config, mode, runId, dryRun, trunkRef, mainSha } = context;
   const scopeLabel = mode === "run" ? ` — run ${runId}` : " — closed or dead runs";
@@ -795,9 +885,12 @@ export async function reclaimOwnedWorktrees(context: ReclaimContext): Promise<vo
     `${BINARY}:cleanup — ${trunkRef} ${mainSha}${dryRun ? " (dry run)" : ""}${scopeLabel}\n`,
   );
 
+  const outcome = context.outcome ?? emptyOutcome();
+  const liveSession = context.liveSession ?? createLiveSessionCheck(agentHostOfConfig(config));
   const { units, protectedLines, outOfScope } = await collectUnits(context);
 
   const planned: { unit: ReclaimUnit; landed: LandedVerdict; plan: RemovalPlan }[] = [];
+  const keptLive: string[] = [];
   for (const unit of units) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: later iterations depend on earlier ones or on output order
     const landed = await resolveCleanupVerdict(
@@ -811,16 +904,28 @@ export async function reclaimOwnedWorktrees(context: ReclaimContext): Promise<vo
       protectedLines.push(describeProtectedUnownedUnit(unit, landed, isDirty));
       continue;
     }
+    if (plan === "remove" && unit.directoryExists) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: the session list is read once and reused
+      const reason = await liveSession(unit.entry.directory);
+      if (reason !== null) {
+        keptLive.push(`${unit.entry.directory} — ${reason}`);
+        continue;
+      }
+    }
     planned.push({ unit, landed, plan });
   }
 
   const claimedBranches = new Set(units.flatMap((unit) => unit.branches));
-  const orphanedScaffolds = findOrphanedScaffoldBranches(
-    context.agentBranches,
-    context.worktreeEntries,
-    context.liveDirectoryNames ?? new Set<string>(),
-    agentHostOfConfig(config),
-  ).filter((branch) => !claimedBranches.has(branch));
+  /** An orphaned scaffold names no run, so a `--run` sweep leaves it to the bare one. */
+  const orphanedScaffolds =
+    mode === "run"
+      ? []
+      : findOrphanedScaffoldBranches(
+          context.agentBranches,
+          context.worktreeEntries,
+          context.liveDirectoryNames ?? new Set<string>(),
+          agentHostOfConfig(config),
+        ).filter((branch) => !claimedBranches.has(branch));
   const scaffoldPlan = await classifyScaffoldsAgainstTrunk(config, orphanedScaffolds);
 
   const reclaimedRuns = new Set<string>();
@@ -836,7 +941,7 @@ export async function reclaimOwnedWorktrees(context: ReclaimContext): Promise<vo
       continue;
     }
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: later iterations depend on earlier ones or on output order
-    const unitFailures = await reclaimUnit(unit);
+    const unitFailures = await reclaimUnit(unit, outcome.deleted);
     if (unitFailures.length === 0) {
       removed.push(label);
       if (unit.owner !== null) reclaimedRuns.add(unit.owner.runId);
@@ -851,7 +956,7 @@ export async function reclaimOwnedWorktrees(context: ReclaimContext): Promise<vo
       continue;
     }
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: later iterations depend on earlier ones or on output order
-    const result = await deleteBranch(branch);
+    const result = await deleteBranch(branch, outcome.deleted);
     if (result.ok) removedScaffolds.push(branch);
     else failures.push(result.message);
   }
@@ -880,6 +985,7 @@ export async function reclaimOwnedWorktrees(context: ReclaimContext): Promise<vo
       console.log(`  - ${unit.entry.directory} — git worktree remove "${unit.entry.directory}"`);
     }
   }
+  printKeptLive(keptLive);
   const keptNotLanded = planned.filter((item) => item.plan === "keep-not-landed");
   if (keptNotLanded.length > 0) {
     console.log(`\nKept ${keptNotLanded.length} worktree(s) whose ticket has not landed:`);
@@ -900,12 +1006,12 @@ export async function reclaimOwnedWorktrees(context: ReclaimContext): Promise<vo
     process.exitCode = 1;
   }
 
+  outcome.reclaimed += removed.length + removedScaffolds.length;
+  outcome.kept +=
+    scaffoldPlan.kept.length + keptDirty.length + keptNotLanded.length + keptLive.length;
+  outcome.failures += failures.length;
+
   if (!dryRun) {
-    recordCleanupEvent((await resolveRepoRoot()) ?? process.cwd(), runId, {
-      reclaimed: removed.length + removedScaffolds.length,
-      kept: scaffoldPlan.kept.length + keptDirty.length + keptNotLanded.length,
-      failures: failures.length,
-    });
     const slotRuns = mode === "run" && runId !== null ? [runId] : [...reclaimedRuns];
     for (const slotRunId of slotRuns) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: later iterations depend on earlier ones or on output order
@@ -924,7 +1030,7 @@ export async function reclaimOwnedWorktrees(context: ReclaimContext): Promise<vo
   if (dryRun) console.log("\nDry run — nothing was deleted.");
 }
 
-async function main(config: ForgeConfig) {
+async function sweep(config: ForgeConfig, outcome: CleanupOutcome): Promise<void> {
   const host = agentHostOfConfig(config);
   const { dryRun, mode, runId, force } = parseCleanupArguments(process.argv.slice(2));
   const { remote, trunk } = config.repo;
@@ -972,6 +1078,21 @@ async function main(config: ForgeConfig) {
   const aoBranches = await listBranches(`${branchPrefix}-*`);
   const liveWorktreeDirectoryNames = await listLiveWorktreeDirectoryNames();
   const worktreeEntries = await listWorktreeEntries();
+  const liveSession = createLiveSessionCheck(host);
+
+  const sweepMerged = async (): Promise<void> => {
+    const swept = await sweepMergedBranches({
+      config,
+      host,
+      dryRun,
+      liveSession,
+      deletions: outcome.deleted,
+      ...(runId === null ? {} : { scope: mergedSweepScope(runId) }),
+    });
+    outcome.reclaimed += swept.deleted.length + swept.scaffolds.length;
+    outcome.kept += swept.kept.length;
+    outcome.failures += swept.failures.length;
+  };
 
   if (mode !== "all") {
     await reclaimOwnedWorktrees({
@@ -986,8 +1107,10 @@ async function main(config: ForgeConfig) {
       agentBranches: worktreeAgentBranches,
       workerBranches: aoBranches,
       liveDirectoryNames: liveWorktreeDirectoryNames,
+      liveSession,
+      outcome,
     });
-    await sweepMergedBranches({ config, host, dryRun });
+    await sweepMerged();
     return;
   }
 
@@ -1036,7 +1159,19 @@ async function main(config: ForgeConfig) {
     `${BINARY}:cleanup — ${trunkRef} ${mainSha}${dryRun ? " (dry run)" : ""}${scopeLabel}\n`,
   );
 
-  const toDelete = classified.filter((branch) => branch.category === "to-delete");
+  const toDelete: ClassifiedBranch[] = [];
+  const keptLive: string[] = [];
+  for (const branch of classified) {
+    if (branch.category !== "to-delete") continue;
+    const directory = branch.deadWorktree?.directory;
+    const reason =
+      directory !== undefined && existsSync(directory)
+        ? // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: the session list is read once and reused
+          await liveSession(directory)
+        : null;
+    if (reason === null) toDelete.push(branch);
+    else keptLive.push(`${directory} — ${reason}`);
+  }
   const inUse = classified.filter((branch) => branch.category === "in-use");
   const needsReview = classified.filter((branch) => branch.category === "needs-review");
   const liveOrIdleProtected = classified.filter(
@@ -1057,13 +1192,15 @@ async function main(config: ForgeConfig) {
     const failed: string[] = [];
     for (const branch of toDelete) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: later iterations depend on earlier ones or on output order
-      const result = await deleteClassifiedBranch(branch);
+      const result = await deleteClassifiedBranch(branch, outcome.deleted);
       if (result.ok) {
         deleted.push(`${result.message} (${branch.contentVerdict})`);
       } else {
         failed.push(result.message);
       }
     }
+    outcome.reclaimed += deleted.length;
+    outcome.failures += failed.length;
     console.log(`Deleted ${deleted.length} branch(es):`);
     for (const message of deleted) {
       console.log(`  - ${message}`);
@@ -1076,6 +1213,9 @@ async function main(config: ForgeConfig) {
       process.exitCode = 1;
     }
   }
+
+  outcome.kept += inUse.length + needsReview.length + keptLive.length;
+  printKeptLive(keptLive);
 
   if (inUse.length > 0) {
     console.log(`\nKept ${inUse.length} branch(es) held by a live worktree:`);
@@ -1113,9 +1253,28 @@ async function main(config: ForgeConfig) {
     console.log(`\n${outOfScope.length} branch(es) out of scope — not touched.`);
   }
 
-  await sweepMergedBranches({ config, host, dryRun });
+  await sweepMerged();
 
   console.log(dryRun ? "\nDry run — nothing was deleted." : "\ngit worktree prune complete.");
+}
+
+/**
+ * Runs the sweep, then journals it. The event is written even when the sweep
+ * throws midway, as long as something was already deleted.
+ */
+async function main(config: ForgeConfig, repoRoot: string): Promise<void> {
+  const { dryRun, runId } = parseCleanupArguments(process.argv.slice(2));
+  const outcome = emptyOutcome();
+  let hasFinished = false;
+  try {
+    await sweep(config, outcome);
+    hasFinished = true;
+  } finally {
+    const { paths, branches } = outcome.deleted;
+    if (!dryRun && (hasFinished || paths.length + branches.length > 0)) {
+      recordCleanupEvent(repoRoot, runId, outcome);
+    }
+  }
 }
 
 /**
@@ -1153,7 +1312,7 @@ export async function run(argv: string[]): Promise<void> {
      * directly rather than through the `emet claims` CLI entry point.
      */
     configureTicketPattern(config.ticket.idPattern);
-    await main(config);
+    await main(config, repoRoot);
     const { dryRun, mode, runId } = parseCleanupArguments(argv);
     if (!dryRun && mode === "run" && !process.exitCode) {
       writePhase(repoRoot, { phase: "done", wave: null, spec: null, runId });

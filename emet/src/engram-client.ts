@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 
 import { resolveBinaryOnPath } from "./dependencies";
@@ -20,6 +21,10 @@ interface EngramCompactResult {
   preview: string;
 }
 
+export type EngramSaveOutcome =
+  | { readonly saved: true }
+  | { readonly saved: false; readonly reason: string };
+
 export interface EngramClient {
   search(query: string, limit: number): Promise<EngramCompactResult[]>;
   get(id: number): Promise<{ id: number; title: string; content: string; topicKey: string | null }>;
@@ -28,7 +33,7 @@ export interface EngramClient {
     content: string;
     type: "learning";
     topicKey: string;
-  }): Promise<void>;
+  }): Promise<EngramSaveOutcome>;
   close(): void;
 }
 
@@ -159,9 +164,11 @@ class StdioEngramClient implements EngramClient {
 
   private readonly child: EngramChildProcess;
   private readonly timeoutMs: number;
+  private readonly directory: string;
 
-  constructor(child: EngramChildProcess, timeoutMs: number) {
+  constructor(child: EngramChildProcess, timeoutMs: number, directory: string) {
     this.child = child;
+    this.directory = directory;
     this.timeoutMs = timeoutMs;
     child.stdout?.on("data", (chunk) => {
       this.buffer += typeof chunk === "string" ? chunk : this.decoder.write(chunk);
@@ -287,19 +294,48 @@ class StdioEngramClient implements EngramClient {
     return parseObservation(id, await this.callTool("mem_get_observation", { id }));
   }
 
+  /**
+   * Saves under a session registered for this one call: with several sessions
+   * active in one directory Engram refuses a save that names none. An Engram
+   * that cannot register one still gets the save, without a session id.
+   */
   async save(input: {
     title: string;
     content: string;
     type: "learning";
     topicKey: string;
-  }): Promise<void> {
-    await this.callTool("mem_save", {
-      title: input.title,
-      content: input.content,
-      type: input.type,
-      topic_key: input.topicKey,
-      capture_prompt: false,
-    });
+  }): Promise<EngramSaveOutcome> {
+    const id = `emet-${randomUUID()}`;
+    let session: { session_id?: string } = {};
+    try {
+      await this.callTool("mem_session_start", { id, directory: this.directory });
+      session = { session_id: id };
+    } catch (error: unknown) {
+      if (this.closed) return { saved: false, reason: errorMessage(error) };
+    }
+    try {
+      await this.callTool("mem_save", {
+        title: input.title,
+        content: input.content,
+        type: input.type,
+        topic_key: input.topicKey,
+        capture_prompt: false,
+        ...session,
+      });
+      return { saved: true };
+    } catch (error: unknown) {
+      return { saved: false, reason: errorMessage(error) };
+    } finally {
+      if (session.session_id !== undefined) await this.endSession(session.session_id);
+    }
+  }
+
+  private async endSession(id: string): Promise<void> {
+    try {
+      await this.callTool("mem_session_end", { id });
+    } catch (error: unknown) {
+      console.error(`engram session ${id} was not ended: ${errorMessage(error)}`);
+    }
   }
 
   close(): void {
@@ -338,7 +374,7 @@ export async function openEngramClient(
   } catch (error: unknown) {
     return { kind: "unavailable", reason: `engram failed to start: ${errorMessage(error)}` };
   }
-  const client = new StdioEngramClient(child, timeoutMs);
+  const client = new StdioEngramClient(child, timeoutMs, repoRoot);
   try {
     await client.handshake();
   } catch (error: unknown) {

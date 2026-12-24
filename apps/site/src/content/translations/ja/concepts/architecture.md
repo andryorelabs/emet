@@ -2,7 +2,7 @@
 title: アーキテクチャ
 description: emet/src のコードマップと、/emet のプロンプトがそれをどのように動かすかを説明します。
 seoTitle: emet のアーキテクチャ
-sourceHash: 5259dac7793365cc
+sourceHash: 1ce266750570290c
 ---
 
 `emet/src` のコードマップと、`/emet` のプロンプトがそれをどのように動かすかを説明します。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。この構成の背景にある決定は [docs/adr](../adr/README.md) にあります。問題が起きた場合は、[トラブルシューティング](../troubleshooting.md)を参照してください。
@@ -68,7 +68,7 @@ sourceHash: 5259dac7793365cc
 
 **レビューとランディング**
 
-- `verify.ts`、`reviewpackage.ts`、`review.ts`（指摘の台帳）、`review-run.ts`（Codex レビュアー）、`assess.ts`（リスク分類器）、`gate.ts`、`land.ts`、`ci.ts` は、ウェーブのチェック、レビュー、ランディングを行います。`deploycheck.ts` はデプロイ後のチェックを実行します。
+- `verify.ts`、`reviewpackage.ts`、`review.ts`（指摘の台帳）、`review-run.ts`（Codex レビュアー）、`assess.ts`（リスク分類器）、`gate.ts`、`land.ts`、`ci.ts` は、ウェーブのチェック、レビュー、ランディングを行います。`deploycheck.ts` はデプロイ後のチェックを実行します。`selfcheck.ts` はワーカーのためにリポジトリ独自のチェックを実行します。
 
 **ジャーナル、アテンション、レポート**
 

@@ -85,6 +85,8 @@ Read-only audit of any number of repos at once; defaults to the current director
 
 For a repo that configures [`verify.browser`](configuration.md#verify) it also reports an optional `agent-browser` finding: a missing binary is `indeterminate` (an `optional:` line with an install remedy), and when the binary exists a failing `agent-browser doctor` shows as a warning. Neither is ever an error, and neither changes the exit code. A repo without `verify.browser` shows nothing.
 
+A `Host (warning only)` block warns about conditions that get workers killed: no swap, a tmpfs that can grow to 40% of RAM or more (`/dev/shm` excluded), and kernel OOM kills since boot. It never changes the exit code, and it is silent where `/proc` cannot be read.
+
 #### Fleet check
 
 `emet doctor` audits several repos at once, read-only:
@@ -209,7 +211,10 @@ Works across the git repos with an `emet.config.json` one level under `--root` (
 Confirms the repo is dispatch-ready.
 
 - `--run <id>`
-- `--post-dispatch`
+- `--post-dispatch`: audits the worktrees right after a wave is dispatched.
+- `--wait`: with `--post-dispatch`, polls every 3 seconds, for up to 180 seconds, until the workers have locked their worktrees and checked out their ticket branches. A finding that no bootstrap would fix ends the wait at once.
+
+A detached worktree locked by another run only warns. With `landing.unit: spec`, `GLOSSARY.md` and `docs/adr/` records that earlier waves put on the tip of `spec/<id>` pass from any checkout.
 
 ### `emet skill-path`
 
@@ -223,8 +228,10 @@ Runs the CLI's own unit tests. Source installs only; a compiled binary exits 1 a
 
 ### `emet claims`
 
-Reserves a ticket for a run: `emet claims --reserve <ticket> --run <id> --anchor <pid>`.
+Reserves a ticket for a run: `emet claims --reserve <ticket> --run <id> --anchor <pid> [--surfaces <glob,...>]`. The reservation is refused when its surfaces overlap another run's claim.
 
+- `--extend <ticket> --surfaces <glob,...>`: adds the globs to the claim, the dispatch record and the worker's `.emet/surface.json` in one step. With `--run <id>` the claim must belong to that run, unless `--force` is given.
+- `--wait`: with `--reserve` or `--extend`, retries until the blocking claim is released, and exits `124` after 9 minutes.
 - `--release <ticket>`: releases a claim.
 - `--list`: lists claims.
 - `--prune [--dry-run]`: prunes stale claims.
@@ -233,7 +240,7 @@ Reserves a ticket for a run: `emet claims --reserve <ticket> --run <id> --anchor
 
 Takes a worker slot from the host-wide pool in `~/.local/state/emet/slots`: `emet slots --acquire --run <id> --anchor <pid> --ticket <ticket>`.
 
-- `--release --run <id>`: frees the run's slots.
+- `--release --run <id>`: frees the run's slots. It refuses `--acquire`, `--release-index`, `--list`, `--force` and a `--ticket` with no value.
 - `--release-index <index>`: frees one slot.
 - `--list`: lists the slots.
 
@@ -241,12 +248,16 @@ Takes a worker slot from the host-wide pool in `~/.local/state/emet/slots`: `eme
 
 `emet cleanup [--run <id> | --all] [--dry-run] [--force]`. Bare, it reclaims closed or dead runs whose work landed. After a merge, `emet cleanup --run <runId>` frees the wave's branches, ticket claims and worker slots.
 
-- `--run <id>`: cleans this run.
+- `--run <id>`: cleans only the branches and worktrees of this run and its spec.
 - `--all`: a repo-wide branch sweep.
 - `--dry-run`
 - `--force`
 
-In every mode it also deletes each local branch whose PR merged at the branch's tip commit, together with the clean, unlocked agent worktree that holds it.
+In every mode it also deletes each local branch whose PR merged at the branch's tip commit, together with the clean, unlocked agent worktree that holds it. Under `--run`, that covers only the branches of the run or its spec.
+
+No mode removes a worktree that is the working directory of a live session: it is kept and reported. On Claude Code, when the session list cannot be read, every worktree is kept.
+
+Before a worktree is removed, its `.emet/` is copied to `.emet/archive/` under the git common directory, and it is kept when that copy fails. The `cleanup` journal event names every deleted path and branch.
 
 ### `emet lock-reason`
 
@@ -256,9 +267,11 @@ In every mode it also deletes each local branch whose PR merged at the branch's 
 
 `emet launch <spec-id> --wave <n>`: on Claude Code, starts a wave as a `claude --bg` session and opens its Orca tab per `handoff.launcher` (on Codex see [Codex host](#codex-host)). It does the whole launch (duplicate-session check, `claude --bg`, tab) and prints `{ name, id, attach, orcaTab: { opened, reason } }`. Use it, not a bare `claude --bg`, whenever you want a wave in another session by hand.
 
+When Orca reports its desktop window as `blocked`, it still tries `orca terminal create`. A failure there leaves the session in the background without a message.
+
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` runs `emet gate` with the gate flags it is given and starts the next wave only when the decision is `chain`.
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` runs `emet gate` with the gate flags it is given and starts the next wave only when the decision is `chain`. `--wave` is the number of the wave to launch, not of the one that finished.
 
 Before launching it checks readiness (host memory headroom, free disk and inodes in the repo and `/tmp`, the `orca` CLI) and afterwards confirms the child session is listed. Any other decision, a blocking readiness problem (`low-memory`, `low-disk`, `low-inodes`, `orca-unavailable`) or an existing session for the same spec and wave exits 1 with the reasons and launches nothing.
 
@@ -266,8 +279,10 @@ Before launching it checks readiness (host memory headroom, free disk and inodes
 
 `emet status [--spec <id>] [--brief]` prints Working / Checking / Ready / Needs-decision per wave as JSON plus a summary line. `emet status --help` documents the JSON.
 
-- `--spec <id>`
+- `--spec <id>`: with `landing.unit: spec`, adds `specBranch`; a spec branch that does not exist is reported as `exists: false` with exit 0.
 - `--brief`: prints at most three lines instead: the overall state, what is waiting on a person (if anything) and the next action.
+
+A wave that is integrated and landed is marked `landed: true` and does not count for the overall state, even when its run is dead.
 
 The JSON also carries `sessions: [{sessionId, state, blocked, since, runId}]`: the latest attention state of each emet-owned session of this repo within the last 24 hours, `ended` sessions excluded. `blocked` is true when `state` is `needs-decision`, and `since` is the time of that state. Any blocked session makes the overall `state` `needs-decision`, also when no wave is active; the summary line names how many sessions are blocked and `--brief` lists them on the line for what waits on a person.
 
@@ -281,6 +296,8 @@ Searches and saves lessons in [Engram](https://github.com/Gentleman-Programming/
 
 - `emet memory search --json <query> [--limit <n>]`: searches for lessons from earlier runs. It searches with `match_mode: "any"` (`--limit` defaults to 5, maximum 20), keeps only notes whose topic key starts with `emet/<repo>/lessons/`, and prints `{available: true, results: [{id, topicKey, title, content}]}` with `content` truncated to 2000 characters. `<repo>` is the last path segment of `git remote get-url <repo.remote>` without `.git`, else the main worktree's basename.
 - `emet memory save --json --key <spec-<id>|quick-<runId>> --run <runId> --outcome <landed|chained|hold|stop|blocked>`: reads 1 to 5 lesson bullets (`- ` lines of at most 300 characters each) from stdin and appends them as a `## <runId> — <outcome> (<date>)` section to the note with topic key `emet/<repo>/lessons/<key>`, or starts that note. A note over 20000 characters drops its oldest sections. It prints `{available: true, saved: true, topicKey}`.
+
+A spec id may contain hyphens (`spec-AO-123`). Each save registers its own Engram session, so it works while several sessions are active in the repo.
 
 Both subcommands talk to Engram by spawning `engram mcp --tools=agent` in the repo root; the Engram plugin is not required. They never pass a `project` to Engram.
 
@@ -299,6 +316,9 @@ Reads the [event journal](../concepts/attention-and-journal.md) and reports runs
 - `--all`
 - `--json`
 - `--mark-baseline`: appends a baseline; later reports cover only events after it unless `--all` is given.
+- `--audit`: adds the failed commands, the promotions whose pull request is still unmerged, the waves launched by hand and the waits.
+
+Every `emet` command appends a `command.end` event with the command, exit code, error code, duration, run and spec. A `guard` call that exits 0 is not recorded.
 
 ### `emet usage`
 
@@ -310,17 +330,27 @@ Reports session usage.
 
 ### `emet handoff`
 
-`emet handoff --check <path> [--expect-skills a,b] | --render <path>` validates or renders a worker's `.emet/handoff-<ticket>.md` note.
+`emet handoff --check [path] [--expect-skills a,b] | --render <path>` validates or renders a worker's `.emet/handoff-<ticket>.md` note.
 
-- `--check <path>`: validates the note. A passing check prints `missing skills: …` when the `missing` list is not empty.
+- `--check [path]`: validates the note; without a path, the only `.emet/handoff-*.md`. A failing check prints the template to fill in. A passing check prints `missing skills: …` when the `missing` list is not empty.
 - `--expect-skills a,b` (check only): fails the check for each named skill that is in neither the `loaded` nor the `missing` list.
 - `--render <path>`: renders the note.
+
+A section starts with a `key:` line or a `## Key` heading, and `state` reads only its first line.
 
 The note may carry a `skills:` section, written `skills: none` or `skills: loaded: a, b; missing: c`. It is required only when `state` is `done`, and any other value fails the check.
 
 ### `emet metrics`
 
-`emet metrics [--run <id>]` reports tokens, API-equivalent cost and wall time per ticket, per wave and per run, read from the session transcripts. It also compares the context budget estimated per ticket with what each worker actually used. Its summary goes at the end of the run's final report.
+`emet metrics --run <id> | --spec <id> [--json]` reports tokens, API-equivalent cost and wall time per worker, per wave and for the whole run or spec, read from the session transcripts. It also compares the context budget estimated per ticket with what each worker actually used. Its summary goes at the end of the run's final report.
+
+- `--run <id>`: one run.
+- `--spec <id>`: all the wave runs of a spec.
+- `--json`: prints `spec` (the totals of the requested run or spec), `wave`, `worker`, `missing` and `unavailable`.
+
+Wall time is split by cause, `byCause`: implementing, review, fix rounds, waiting for CI and E2E, waiting on claims or slots, waiting on a person, and idle. The split needs Claude Code transcripts. A figure with no data behind it is omitted, never shown as zero.
+
+Tickets without a transcript are listed in `missing`. The command exits `1` when there is no `tickets.json` or no transcript at all.
 
 ### `emet ask`
 
@@ -352,7 +382,7 @@ With `--wait`, exit `0` is a reply, `3` a slice timeout and `4` expired.
 - `--no-promote`: skips the step.
 - `--hold`: writes the marker `<run dir>/runs/<id>/no-promote` and prints `{"held":true}`. While it exists, `emet promote --spec <id>` exits 0 with a `skipped` note and opens no pull request, so `--no-promote` survives across a spec's sessions.
 
-In `promote` mode it opens a `develop` to `main` pull request titled `chore: 🔖 promote develop`, waits with `emet ci --pr <n> --wait`, and merges it with a merge commit only when the state is `pass`.
+In `promote` mode it opens a `develop` to `main` pull request titled `chore: 🔖 promote develop`, or reuses the one already open. It waits for its checks for up to 120 minutes, reruns each failed check once, and merges it with a merge commit only when the state is `pass`.
 
 Then, only if `main` carries content that `develop` lacks (the `develop...main` comparison lists at least one changed file; merge commits alone do not count), it opens a `main` to `develop` sync pull request, waits for its checks the same way and merges it with [`pr.mergeMethod`](configuration.md#pr) only when the state is `pass`. When `main` carries only merge commits, no sync pull request opens and `syncReason` says why. A sync pull request whose state is `fail`, `timeout` or `env-fault`, or whose merge is rejected, stays open and never changes the promote result.
 
@@ -365,6 +395,8 @@ The printed outcome carries:
 - `syncPrNumber`: `null` when no sync pull request opened.
 - `syncMerged` and `syncReason`: a sentence saying why a sync pull request was left open, else `null`.
 - `deployCheck: { run, reason }`: says whether the coordinator should run `emet deploy-check`.
+- `failedChecks`: the checks of the promotion pull request that failed.
+- `error`: what stopped the promotion or the sync by throwing. It is recorded in the `promote` journal event together with `failedChecks`.
 
 In `release` mode it merges nothing and leaves the release pull request to a person. With `afterSpec` `none`, with `--no-promote`, with a held spec, or when the spec's last wave was left open or flagged, it exits 0 with a `skipped` note. It still runs after a clean final wave so the outcome carries the `deployCheck` decision (on trunk `main` the deploy check runs whatever the mode). A CI that is not `pass` merges nothing and exits 1.
 
@@ -399,12 +431,14 @@ The JSON also carries two decisions:
 
 `emet spec-branch ensure|integrate|status|sync|land|abandon --spec <id>` manages the spec branch `spec/<id>` of `landing.unit: spec` (see [`landing`](configuration.md#landing)). All print JSON.
 
-- `ensure`: creates the branch from trunk (idempotent), writes `.emet/specs/<id>/branch.json` and refuses when another spec's branch is checked out.
+- `ensure`: creates the branch from trunk (idempotent), writes `.emet/specs/<id>/branch.json` and refuses when another spec's branch is checked out in the current checkout.
 - `integrate --wave <n> --branch <integration> --tickets a,b`: merges the wave branch into `spec/<id>` with `--no-ff` and the trailers `Emet-Wave` and `Emet-Tickets`, records the wave, appends `spec.integrate` and, when `landing.pushSpecBranch` is true, pushes the branch without opening a PR.
-- `status`: prints `branch`, `tip`, the integrated waves and tickets and `behindTrunk`, and rebuilds `branch.json` from the trailers when a wave is missing.
+- `status`: prints `branch`, `tip`, the integrated waves and tickets and `behindTrunk`, or `exists: false` with exit 0 when the branch does not exist. It rebuilds `branch.json` from the trailers when a wave is missing.
 - `sync`: merges trunk into the branch, never rebases, and on a conflict aborts, lists the paths and exits non-zero.
 - `land [--partial]`: syncs, then in `pr` mode pushes the branch, opens one PR with a `Closes` line per ticket, waits for its checks and merges it with `landing.specMergeMethod` (a merge commit by default, ignoring `pr.mergeMethod`). In `merge` mode it merges into local trunk with `--no-ff` and never pushes. It appends `spec.land`.
 - `abandon --force`: tags `abandoned/spec-<id>`, deletes the branch, appends `spec.abandon` and resets the integrated tickets of a local tracker to `ready-for-agent`; without `--force` it refuses.
+
+`integrate`, `sync` and `land` also work when another, clean worktree holds `spec/<id>`: that worktree is fast-forwarded. When a push fails, the message says that the merge is local and how to rerun.
 
 `emet tracker frontier` counts tickets listed in `branch.json` as closed blockers, and `emet status` gains `specBranch` (`branch`, `tip`, `integratedWaves`).
 
@@ -418,7 +452,7 @@ With `specs.enabled` on, the coordinator writes the deltas and runs it once per 
 
 ### `emet map`
 
-`emet map [--refresh]` writes a brief of an existing codebase (stack, structure, conventions, testing, hotspots) to `docs/agents/codebase.md` (`map.path`), stamped with the commit SHA it was built from. The same commit always produces the same file.
+`emet map [--refresh]` writes a brief of an existing codebase (stack, structure, conventions, testing, hotspots) to `docs/agents/codebase.md` (`map.path`), stamped with the commit SHA it was built from. The same commit always produces the same file. When only the stamp would change, the file is not rewritten.
 
 - `--refresh`
 - `--stale`: exits 1 once HEAD has moved past the stamp, and `emet preflight` warns in that case.
@@ -427,6 +461,8 @@ With `specs.enabled` on, the coordinator writes the deltas and runs it once per 
 ### `emet guard`
 
 The Claude Code `PreToolUse` hook; reads hook JSON on stdin (the Codex form is under [Codex host](#codex-host)). `emet self install` wires it into `~/.claude/settings.json`. It blocks a handful of known, unattended-run failure triggers (see `emet/src/guard.ts`).
+
+Inside a worker worktree it also denies `playwright test` and `e2e` package scripts such as `bun run test:e2e`. The coordinator runs E2E once per wave, at wave integration.
 
 ## Local tracker
 
@@ -440,7 +476,7 @@ With `tracker.kind: "local"`, specs and tickets are markdown files under the mai
 
 #### `emet tracker close`
 
-With `tracker.kind: "github"`, `emet tracker close <ticket>... [--pr <n>]` closes each ticket (`CLA-<n>`, `#<n>` or a bare number) with `gh issue close --reason completed`, verifies its state and reports `closed` or `already-closed`.
+With `tracker.kind: "github"`, `emet tracker close <ticket>... [--pr <n>]` closes each ticket (`CLA-<n>`, `#<n>`, a bare number or an id that matches `ticket.idPattern`) with `gh issue close --reason completed`, verifies its state and reports `closed` or `already-closed`.
 
 - `--pr <n>`: adds the comment "Landed in #<n>".
 
@@ -458,6 +494,8 @@ With `landing.unit: "wave"`, one wave is one PR; with `"spec"`, one PR covers ev
 
 - `--rerun-flakes`: reruns each failed check once through `gh run rerun --failed`; a check that passes on the rerun is a Flake.
 - `--timeout-minutes <m>`
+
+Only the latest run of a check counts, so a cancelled run replaced by a successful one is not a failure. A pass is held until the checks created for the pull request itself have finished, or for 2 minutes when none registers.
 
 A PR with no checks is `pass` with `noChecks: true`. Exit `0` pass, `1` fail or env-fault, `3` timeout. `env-fault` means checks that ended `STARTUP_FAILURE` or stayed queued too long: a CI that never ran, not a code failure.
 
@@ -490,11 +528,17 @@ With `EMET_AGENT_HOST=codex`, `emet guard` reads Codex hook input, checks `apply
 
 ## Gates and records
 
-The phases do not decide on their own when a ticket is done, mergeable or worth retrying. They call a CLI command that reads a record on disk and prints the decision. Run records live under `.emet/runs/<run-id>/` and the review ledger under `.emet/review/`, in the main checkout, not in a worker's worktree. The commands below are listed in pipeline order.
+The phases do not decide on their own when a ticket is done, mergeable or worth retrying. They call a CLI command that reads a record on disk and prints the decision. Run records live under `.emet/runs/<run-id>/` in the main checkout, not in a worker's worktree. The review ledger lives under `.emet/review/` in the git common directory, so every worktree shares it. The commands below are listed in pipeline order.
 
 ### `emet validate`
 
-Before approval: `emet validate --spec <id> | --file <plan.json>` runs plan validation.
+Before approval, `emet validate` runs plan validation. It takes one of three inputs:
+
+- `--file <plan.json>`: the spec text and the tickets in one file.
+- `--file <spec.md> --tickets <tickets.json>`: a markdown spec file, which also serves a Linear repo.
+- `--spec <id> --tickets <tickets.json>`: reads the spec from the tracker.
+
+It checks:
 
 - Every `S#` is covered by at least one ticket and has an acceptance scenario.
 - Every ticket covers at least one `S#`.
@@ -507,7 +551,7 @@ Before approval: `emet validate --spec <id> | --file <plan.json>` runs plan vali
 
 ### `emet approve`
 
-Approval: `emet approve --run <id> --spec <file>` writes `approval.json` with the spec and ticket-list hashes. Dispatch refuses if either changed afterwards (`--check`).
+Approval: `emet approve --run <id> --spec <file> [--tickets <file>]` writes `approval.json` with the spec and ticket-list hashes. Both are file paths, and `--tickets` defaults to the run's `tickets.json`. It writes nothing when `emet validate` would reject them. Dispatch refuses if either changed afterwards (`--check`).
 
 - `--quick`: also writes `"mode": "quick"`, which makes the landing unit `wave` for that run. Without it the field is absent and older records still pass `--check`.
 
@@ -517,35 +561,48 @@ Ticket creation: `emet materialize-log --run <id> --record/--lookup` saves each 
 
 ### `emet results`
 
-Worker done: `emet results --run <id> --write/--read <ticket>`. Workers write a local result file (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED` or `NEEDS_CONTEXT`, plus a `Risk:` line). Only the coordinator writes to the tracker.
+Worker done: `emet results --run <id> --write/--read <ticket>`. Workers write a local result file (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED` or `NEEDS_CONTEXT`, plus a `Risk:` line). Only the coordinator writes to the tracker. A `DONE` or `DONE_WITH_CONCERNS` result is refused while the worktree's handoff note fails `handoff --check`.
 
 ### `emet verify`
 
 After each worker: `emet verify <ticket> --run <id>` checks that commits exist beyond the dispatch baseline, every changed path is inside the ticket's edit surfaces, the handoff note passes `handoff --check`, and `commands.workerScopedSuite` passes. Review and merge refuse a ticket without a pass record.
 
+### `emet self-check`
+
+`emet self-check [--json]` runs every [`commands.selfCheck`](configuration.md#commands) entry once and waits for it. It prints only the failures, with the last lines of each, and the path of the full log, `.emet/self-check.log`. It exits `0` when all pass, `1` when any fails and `2` when nothing ran.
+
 ### `emet review-package`
 
-Review input: `emet review-package <base> <head> --out <file>` bundles the diff for the reviewer, who receives it as a file path. Exits 3 if the range is empty or not a descendant of base.
+Review input: `emet review-package <base> <head> --out <file>` bundles the diff for the reviewer, who receives it as a file path. A deleted file shows its header only, without its body. Exits 3 if the range is empty or not a descendant of base.
+
+- `--per-ticket`: writes one package per ticket named by a `Refs:` line in the commit bodies, and one for the commits that name none. `--out` is then a directory.
 
 ### `emet review`
 
 Review: `emet review --ticket <t> --findings <file>` keeps the findings ledger and enforces triage order (`intent_gap` → `bad_plan` → `patch` → `defer`) and the round cap.
 
 - `--base <ref>`: resolves `<ref>` to a sha on the first round and stores it; later rounds reuse it, and a different sha exits 2 naming the stored one. A finding on a line the diff `<base>..HEAD` did not add or change is stored with `preexisting: true`, and `emet gate` does not count it as blocking.
+- `--head <ref>`: reads the diff and the coverage evidence at `<ref>` instead of `HEAD` and the working tree.
+- `--run <id>`, `--spec <id>`: while recording, stored with the ledger.
 - `--findings <file>`: findings accept the optional `s: "S<n>"` (the requirement concerned), `userOption: "S<n>"` and `agreement: "both"` or `"single"`. A `userOption` finding contradicts a `(user option)` requirement: it is always blocking, even when pre-existing, and under `gate.onHold: fix-and-continue` it holds with `next: fix-findings`. A non-string `userOption` exits 2.
-- `--coverage <file or -> [--expect S1,S3]`: stores a JSON array of Coverage verdicts `{s, verdict, test:{file,name}}` (`verdict`: `met`, `partial`, `unmet`) as the ledger's `coverage`, replacing the previous one, and uses no review round. It opens a `VG-S<n>` finding (major, `patch`) for each `met` whose `test` is missing, whose file does not exist or does not contain `test.name`, and for each `--expect` S# with no verdict. A `VG-` finding closes only when a later `--coverage` no longer produces it or a recheck verdict resolves it, never by being absent from a `--findings` round. It prints `{coverage, open}` and exits 1 while any finding is open; it runs no tests.
+- `--coverage <file or -> [--expect S1,S3]`: stores a JSON array of Coverage verdicts `{s, verdict, test:{file,name}}` (`verdict`: `met`, `partial`, `unmet`) as the ledger's `coverage`, replacing the previous one, and uses no review round. It opens a `VG-S<n>` finding (major, `patch`) for each `met` with no proof, and for each `--expect` S# with no verdict.
+
+  The proof is a `test` whose file contains `test.name`, or an `evidence` string (`path`, `path:line` or `path:from-to`) that exists, for what no test can show. `test.name` may be a leaf title or one qualified by its `describe` titles, and a `test` with an empty field counts as absent.
+
+  A `VG-` finding closes only when a later `--coverage` no longer produces it or a recheck verdict resolves it, never by being absent from a `--findings` round. It prints `{coverage, open}` and exits 1 while any finding is open; it runs no tests.
+
 - `--merge <a.json> <b.json>` (no `--ticket`): prints one merged findings array for `--findings -`. Two findings pair when they share `s` or share `file` with lines at most 3 apart, and a pair keeps the first file's `id`, the higher severity and `agreement: "both"`. An unpaired finding gets `agreement: "single"`, with a colliding id from the second file prefixed `X-`; a `userOption` finding is never dropped.
-- `--recheck --verdicts <file>`: ends a fix round. Only findings open when it began are evaluated, a finding becomes `resolved` only through a verdict, and the recheck counts against `budgets.fixRounds` (exit 1 naming the cap when used up).
+- `--recheck --verdicts <file>`: ends a fix round. Only findings open when it began are evaluated, a finding becomes `resolved` only through a verdict, and the recheck counts against `budgets.fixRounds` (exit 1 naming the cap when used up). Verdicts that only name closed findings change nothing.
 - `--escalate`: moves to the next model tier.
-- `--rule` and `--rulings`: record and list the "Rulings I made" for the report and the PR body.
+- `--rule` and `--rulings`: record and list the "Rulings I made" for the report and the PR body. `--rulings` takes `--ticket <t>`, or `--run <id>` or `--spec <id>` to aggregate over their tickets.
 
 ### `emet gate`
 
-Merge or chain: `emet gate <ticket> --tier … --ci … --integration …` prints `merge`, `hold`, `chain`, `stop` or `defer` as JSON with its reasons. It reads the verify record, the open findings, the risk tier, CI, the integration suite and the budgets. A `hold` carries `next`: `fix-findings`, `rerun-failed-specs`, `rerun-ci` or `report-infrastructure`. See [`gate`](configuration.md#gate).
+Merge or chain: `emet gate <ticket> --tier … --ci … --integration …` prints `merge`, `hold`, `chain`, `stop` or `defer` as JSON with its reasons. It reads the verify record, the open findings, the risk tier, CI, the integration suite and the budgets. Without `--run` it takes the most recently dispatched run of the ticket that cleanup has not closed. A `hold` carries `next`: `fix-findings`, `rerun-failed-specs`, `rerun-ci` or `report-infrastructure`. See [`gate`](configuration.md#gate).
 
 - `--no-record`: keeps the decision out of the journal.
 
-After a wave's branches are merged together, `commands.fullSuite` runs once on the integration branch. A red run blocks the PR and `autoChain`. The gate receives the result as `--integration`. For the budgets the gate reads, see [`budgets`](configuration.md#budgets).
+After a wave's branches are merged together, `commands.fullSuite` runs once on the integration branch. A red run blocks the PR and `autoChain`. The gate receives the result as `--integration`. With `landing.unit: spec`, a clean wave that is not the last one can `chain` with `--integration none`; `fail` and `pending` still block. The last wave holds without a result when `commands.fullSuite` is configured. For the budgets the gate reads, see [`budgets`](configuration.md#budgets).
 
 ## Exit codes
 

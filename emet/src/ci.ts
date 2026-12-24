@@ -3,6 +3,7 @@
 import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { BINARY } from "./names";
+import { isObject } from "./narrow";
 import {
   classifyChecks,
   isCodeFailure,
@@ -26,6 +27,11 @@ export interface WaitForChecksOptions {
   timeoutMs: number;
   pollMs: number;
   rerunFlakes: boolean;
+  /**
+   * ISO time from which a check counts as created for the pull request itself.
+   * Defaults to the creation time of the pull request.
+   */
+  notBefore?: string;
 }
 
 export interface WaitForChecksDeps {
@@ -35,6 +41,8 @@ export interface WaitForChecksDeps {
 }
 
 const QUEUED_STALE_MS = 30 * 60 * 1000;
+/** How long a wait holds a pass while no check of the pull request itself has registered. */
+const OWN_CHECKS_GRACE_MS = 2 * 60 * 1000;
 const RUN_ID_PATTERN = /\/actions\/runs\/(\d+)/;
 
 function failedCheckNames(checks: readonly RawCheck[]): string[] {
@@ -62,36 +70,94 @@ async function rerunFailed(gh: GhRunner, checks: readonly RawCheck[]): Promise<v
   await Promise.all(failedRunIds(checks).map((id) => gh(["run", "rerun", id, "--failed"])));
 }
 
+function parseNotBefore(notBefore: string | undefined): number | undefined {
+  if (notBefore === undefined) return undefined;
+  const parsedMs = Date.parse(notBefore);
+  if (Number.isNaN(parsedMs)) throw new TypeError(`notBefore is not a date: ${notBefore}`);
+  return parsedMs;
+}
+
+function parseCreatedAt(json: string): string | undefined {
+  const parsed: unknown = JSON.parse(json);
+  return isObject(parsed) && typeof parsed.createdAt === "string" ? parsed.createdAt : undefined;
+}
+
+function rollupSignature(checks: readonly RawCheck[]): string {
+  return checks
+    .map(({ name, detailsUrl, startedAt, status, state, conclusion }) =>
+      JSON.stringify([name, detailsUrl, startedAt, status, state, conclusion]),
+    )
+    .toSorted()
+    .join("\n");
+}
+
+/** GitHub reports whole seconds, so `notBeforeMs` is compared at that precision. */
+function hasOwnCheck(checks: readonly RawCheck[], notBeforeMs: number): boolean {
+  const fromMs = Math.floor(notBeforeMs / 1000) * 1000;
+  return checks.some((check) => Date.parse(check.startedAt ?? "") >= fromMs);
+}
+
+/**
+ * Whether a rollup with nothing failing or unfinished can be trusted as final.
+ * The rollup belongs to the head commit, so it can hold only older green checks
+ * before GitHub registers those of the pull request. It is final when it holds
+ * a check started from `notBeforeMs` on, or the grace period is over, and a
+ * non-empty one must also match the previous poll.
+ */
+function isFinalRollup(
+  checks: readonly RawCheck[],
+  wait: { notBeforeMs: number; elapsedMs: number; previousSignature: string | undefined },
+): boolean {
+  const isGraceOver = wait.elapsedMs >= OWN_CHECKS_GRACE_MS;
+  if (checks.length === 0) return isGraceOver;
+  if (!isGraceOver && !hasOwnCheck(checks, wait.notBeforeMs)) return false;
+  return rollupSignature(checks) === wait.previousSignature;
+}
+
 /**
  * Polls a PR's checks until they finish or `timeoutMs` passes. With
  * `rerunFlakes`, the first batch of failed checks is rerun once; a check that
  * passes on the rerun counts as a flake, one that fails again is a failure.
+ * A pass is held while the checks of the pull request itself have not
+ * registered, see {@link WaitForChecksOptions.notBefore}.
  */
 export async function waitForChecks(
   options: WaitForChecksOptions,
   deps: WaitForChecksDeps,
 ): Promise<CiOutcome> {
   const startedMs = deps.now();
+  const explicitNotBeforeMs = parseNotBefore(options.notBefore);
+  let previousSignature: string | undefined;
   let flakeReruns = 0;
   let rerunDone = false;
   let skipEvaluation = false;
   let staleSignature: string | undefined;
   for (;;) {
     if (!skipEvaluation) {
-      const viewArgs = ["pr", "view", String(options.pr), "--json", "statusCheckRollup"];
+      const viewArgs = ["pr", "view", String(options.pr)];
+      viewArgs.push("--json", "statusCheckRollup", "--json", "createdAt");
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: each poll depends on the previous one
-      const checks = parseCheckRollup(await deps.gh(viewArgs));
+      const view = await deps.gh(viewArgs);
+      const checks = parseCheckRollup(view);
       const state = classifyChecks(checks, {
         nowMs: deps.now(),
         queuedStaleMs: QUEUED_STALE_MS,
       });
       const unfinished = checks.some(isUnfinished);
-      if (state === "none") {
-        return { state: "pass", failedChecks: [], flakeReruns, noChecks: true };
+      if (state === "none" || state === "passing") {
+        const notBeforeMs = explicitNotBeforeMs ?? parseNotBefore(parseCreatedAt(view));
+        const isFinal =
+          notBeforeMs === undefined ||
+          isFinalRollup(checks, {
+            notBeforeMs,
+            elapsedMs: deps.now() - Math.min(startedMs, notBeforeMs),
+            previousSignature,
+          });
+        if (isFinal) {
+          return { state: "pass", failedChecks: [], flakeReruns, noChecks: state === "none" };
+        }
       }
-      if (state === "passing") {
-        return { state: "pass", failedChecks: [], flakeReruns, noChecks: false };
-      }
+      previousSignature = rollupSignature(checks);
       if (state === "env-fault") {
         return { state: "env-fault", failedChecks: [], flakeReruns, noChecks: false };
       }

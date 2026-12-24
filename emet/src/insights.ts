@@ -2,7 +2,8 @@
  * `emet insights`: reads every journal segment and reports runs by origin,
  * gate decisions, human interventions, launch outcomes and tickets closed.
  * `--mark-baseline` appends a `baseline` event; without `--all` the report
- * covers only events after the latest one.
+ * covers only events after the latest one. `--audit` adds what went wrong or
+ * stalled: failed commands, unmerged promotes, manual launches and waits.
  */
 
 import path from "node:path";
@@ -11,6 +12,7 @@ import { resolveRepoRoot } from "./config";
 import { stringifySorted } from "./envelope";
 import { exitCodes } from "./exit-codes";
 import { appendEvent, readJournalSegments, type JournalDeps, type JournalEvent } from "./journal";
+import { repoIdentities } from "./launch";
 
 /** The aggregate `emet insights` prints. */
 export interface InsightsReport {
@@ -24,6 +26,52 @@ export interface InsightsReport {
   skippedLines: number;
 }
 
+/** A command that exited non-zero. */
+interface CommandFailure {
+  ts: string;
+  command: string;
+  exitCode: number;
+  errorCode: string | null;
+  run: string | null;
+  spec: string | null;
+}
+
+/** A spec whose latest promotion left its pull request unmerged. */
+interface UnmergedPromote {
+  ts: string;
+  repo: string;
+  spec: string | null;
+  prNumber: number | null;
+  error: string | null;
+}
+
+/** A wave launched by `emet launch` and not by the chain. */
+interface ManualLaunch {
+  ts: string;
+  spec: string | null;
+  wave: number | null;
+  outcome: string | null;
+}
+
+/** Time spent blocked, by a waiting command or by a session that needed a decision. */
+type Wait =
+  | { ts: string; kind: "command"; command: string; run: string | null; durationMs: number | null }
+  | {
+      ts: string;
+      kind: "decision";
+      sessionId: string;
+      run: string | null;
+      durationMs: number | null;
+    };
+
+/** What `emet insights --audit` adds to the report. */
+export interface AuditReport {
+  failures: CommandFailure[];
+  unmergedPromotes: UnmergedPromote[];
+  manualLaunches: ManualLaunch[];
+  waits: Wait[];
+}
+
 /** Filters for `summarizeJournal`; `since` is epoch milliseconds. */
 export interface SummarizeOptions {
   since?: number;
@@ -32,18 +80,18 @@ export interface SummarizeOptions {
 }
 
 const USAGE =
-  "usage: emet insights [--since <iso|7d|30d>] [--repo <path>] [--all] [--json] [--mark-baseline]";
+  "usage: emet insights [--since <iso|7d|30d>] [--repo <path>] [--all] [--json] [--audit] [--mark-baseline]";
 const TOP_REASON_LIMIT = 5;
 const DAY_MS = 86_400_000;
 const FAILED_OUTCOMES = new Set(["failed", "failure", "error", "timeout", "unverified"]);
-const KNOWN_FLAGS = new Set(["--since", "--repo", "--json", "--all", "--mark-baseline"]);
+const KNOWN_FLAGS = new Set(["--since", "--repo", "--json", "--all", "--mark-baseline", "--audit"]);
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-function waveKey(event: JournalEvent): string {
-  return `${event.repo}#${String(event.data.spec)}#${String(event.data.wave)}`;
+function numeric(value: unknown): number | null {
+  return typeof value === "number" ? value : null;
 }
 
 function increment(counts: Record<string, number>, key: string): void {
@@ -72,6 +120,9 @@ export function summarizeJournal(
   options: SummarizeOptions,
 ): InsightsReport {
   const selected = selectEvents(events, options);
+  const identity = repoIdentities();
+  const waveKey = (event: JournalEvent): string =>
+    `${identity(event.repo, event.data.repoId)}#${String(event.data.spec)}#${String(event.data.wave)}`;
   const launchedWaves = new Set(
     selected
       .filter((event) => event.kind === "launch.result" && event.data.outcome !== "failed")
@@ -122,6 +173,124 @@ export function summarizeJournal(
   return report;
 }
 
+function commandFailures(events: readonly JournalEvent[]): CommandFailure[] {
+  return events
+    .filter((event) => event.kind === "command.end" && event.data.exitCode !== 0)
+    .map(({ ts, data }) => ({
+      ts,
+      command: text(data.command) ?? "unknown",
+      exitCode: numeric(data.exitCode) ?? exitCodes.internal,
+      errorCode: text(data.errorCode) ?? null,
+      run: text(data.run) ?? null,
+      spec: text(data.spec) ?? null,
+    }));
+}
+
+function unmergedPromotes(events: readonly JournalEvent[]): UnmergedPromote[] {
+  const identity = repoIdentities();
+  const latest = new Map<string, JournalEvent>();
+  for (const event of events) {
+    if (event.kind !== "promote" || event.data.mode === "none") continue;
+    latest.set(`${identity(event.repo)}#${String(event.data.spec)}`, event);
+  }
+  return [...latest.values()]
+    .filter((event) => event.data.merged !== true)
+    .map(({ ts, repo, data }) => ({
+      ts,
+      repo,
+      spec: text(data.spec) ?? null,
+      prNumber: numeric(data.prNumber),
+      error: text(data.error) ?? null,
+    }));
+}
+
+function manualLaunches(events: readonly JournalEvent[]): ManualLaunch[] {
+  return events
+    .filter((event) => event.kind === "launch.result" && event.data.via === "launch")
+    .map(({ ts, data }) => ({
+      ts,
+      spec: text(data.spec) ?? null,
+      wave: numeric(data.wave),
+      outcome: text(data.outcome) ?? null,
+    }));
+}
+
+/** Every wait in order of its start; a decision still pending has a `null` duration. */
+function waitsIn(events: readonly JournalEvent[]): Wait[] {
+  const waits: Wait[] = [];
+  const pending = new Map<string, Wait>();
+  for (const { kind, ts, runId, data } of events) {
+    if (kind === "command.end" && data.waited === true) {
+      const command = text(data.command) ?? "unknown";
+      const runOfEvent = runId ?? null;
+      waits.push({
+        ts,
+        kind: "command",
+        command,
+        run: runOfEvent,
+        durationMs: numeric(data.durationMs),
+      });
+      continue;
+    }
+    const sessionId = text(data.sessionId);
+    if (kind !== "session.attention" || sessionId === undefined) continue;
+    const open = pending.get(sessionId);
+    if (data.state !== "needs-decision") {
+      if (open !== undefined) open.durationMs = Date.parse(ts) - Date.parse(open.ts);
+      pending.delete(sessionId);
+    } else if (open === undefined) {
+      const runOfEvent = runId ?? null;
+      const wait: Wait = { ts, kind: "decision", sessionId, run: runOfEvent, durationMs: null };
+      pending.set(sessionId, wait);
+      waits.push(wait);
+    }
+  }
+  return waits;
+}
+
+/** Lists what failed or stalled, under the same filters as `summarizeJournal`. */
+export function auditJournal(
+  events: readonly JournalEvent[],
+  options: SummarizeOptions,
+): AuditReport {
+  const selected = selectEvents(events, options);
+  return {
+    failures: commandFailures(selected),
+    unmergedPromotes: unmergedPromotes(selected),
+    manualLaunches: manualLaunches(selected),
+    waits: waitsIn(selected),
+  };
+}
+
+function formatDuration(durationMs: number | null): string {
+  return durationMs === null ? "open" : `${Math.round(durationMs / 1000)}s`;
+}
+
+function formatAudit(audit: AuditReport): string {
+  return [
+    `failed commands: ${audit.failures.length}`,
+    ...audit.failures.map(
+      (entry) =>
+        `  ${entry.ts} ${entry.command} exit=${entry.exitCode} code=${entry.errorCode ?? "none"} run=${entry.run ?? "none"} spec=${entry.spec ?? "none"}`,
+    ),
+    `unmerged promotes: ${audit.unmergedPromotes.length}`,
+    ...audit.unmergedPromotes.map(
+      (entry) =>
+        `  ${entry.ts} spec=${entry.spec ?? "none"} pr=${entry.prNumber ?? "none"} error=${entry.error ?? "none"}`,
+    ),
+    `manual launches: ${audit.manualLaunches.length}`,
+    ...audit.manualLaunches.map(
+      (entry) =>
+        `  ${entry.ts} spec=${entry.spec ?? "none"} wave=${entry.wave ?? "none"} outcome=${entry.outcome ?? "none"}`,
+    ),
+    `waits: ${audit.waits.length}`,
+    ...audit.waits.map((entry) => {
+      const subject = entry.kind === "command" ? entry.command : `session ${entry.sessionId}`;
+      return `  ${entry.ts} ${entry.kind} ${subject} ${formatDuration(entry.durationMs)}`;
+    }),
+  ].join("\n");
+}
+
 /** Parses `--since`: an ISO date or `<n>d`; returns epoch milliseconds or `undefined` when invalid. */
 export function parseSince(value: string, now: number): number | undefined {
   const days = /^(\d+)d$/.exec(value)?.[1];
@@ -158,16 +327,18 @@ interface ParsedArguments {
   json: boolean;
   all: boolean;
   markBaseline: boolean;
+  audit: boolean;
 }
 
 function parseArguments(argv: readonly string[]): ParsedArguments | string {
-  const parsed: ParsedArguments = { json: false, all: false, markBaseline: false };
+  const parsed: ParsedArguments = { json: false, all: false, markBaseline: false, audit: false };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index] ?? "";
     if (!KNOWN_FLAGS.has(flag)) return `unknown argument ${flag}`;
     if (flag === "--json") parsed.json = true;
     else if (flag === "--all") parsed.all = true;
     else if (flag === "--mark-baseline") parsed.markBaseline = true;
+    else if (flag === "--audit") parsed.audit = true;
     else {
       index += 1;
       const value = argv[index];
@@ -205,7 +376,12 @@ export async function run(argv: string[], deps?: JournalDeps): Promise<void> {
     ...summarizeJournal(events, options),
     skippedLines,
   };
-  console.log(args.json ? stringifySorted(report) : formatReport(report));
+  const audit = args.audit ? auditJournal(events, options) : undefined;
+  if (args.json) console.log(stringifySorted(audit === undefined ? report : { ...report, audit }));
+  else {
+    const auditText = audit === undefined ? [] : [formatAudit(audit)];
+    console.log([formatReport(report), ...auditText].join("\n"));
+  }
 }
 
 if (import.meta.main) {

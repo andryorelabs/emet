@@ -2,8 +2,30 @@
 title: Neuigkeiten
 description: Release Notes für emet: was sich in jeder Version geändert hat.
 seoTitle: "Neuigkeiten in emet: Release Notes"
-sourceHash: 610e4318cc16e6f1
+sourceHash: cfa8527b2676d6dd
 ---
+
+## 0.26.0
+
+2026-12-24
+
+### Hinzugefügt
+
+- `emet self-check` führt `commands.selfCheck` einmal aus, wartet darauf und gibt nur die Fehler und den Log-Pfad aus.
+- `emet metrics` meldet die Zeit pro Worker, Wave und Spec nach Ursache, und `emet insights --audit` listet Fehler, nicht gemergte Promotions, manuelle Starts und Wartezeiten.
+- `emet claims --extend` und `--wait`, `emet preflight --post-dispatch --wait` sowie `emet review --rulings` nach Run oder Spec.
+- `emet doctor` warnt bei fehlendem Swap, großem tmpfs und OOM-Kills des Kernels.
+
+### Geändert
+
+- E2E läuft nur bei der Integration einer Wave: Der Guard verweigert es in Worker-Worktrees.
+- Mit `landing.unit: spec` startet eine saubere, nicht letzte Wave mit aufgeschobener Integration die nächste.
+
+### Behoben
+
+- `emet cleanup` bleibt in seinem Run, behält Worktrees mit aktiver Session und archiviert deren `.emet/`-Einträge.
+- `promote` und `spec-branch land` warten auf die eigenen Checks des Pull Requests, und `promote` verwendet einen offenen Pull Request wieder.
+- Worker erhalten die Handoff-Vorlage, und `memory save`, maskierte Globs, `approve`, `validate` sowie von einem anderen Worktree belegte Spec-Branches funktionieren wie dokumentiert.
 
 ## 0.25.0
 

@@ -2,7 +2,7 @@
 title: Architettura
 description: Una mappa del codice di emet/src e di come i prompt di /emet la guidano.
 seoTitle: Architettura di emet
-sourceHash: 5259dac7793365cc
+sourceHash: 1ce266750570290c
 ---
 
 Una mappa del codice di `emet/src` e di come i prompt di `/emet` la guidano. I termini seguono [GLOSSARY.md](../../GLOSSARY.md); le decisioni dietro la struttura sono in [docs/adr](../adr/README.md). Per i problemi, vedi la [risoluzione dei problemi](../troubleshooting.md).
@@ -68,7 +68,7 @@ Ogni modulo ha un `*.test.ts` accanto. `tools/architecture-map.test.ts` fallisce
 
 **Review e landing**
 
-- `verify.ts`, `reviewpackage.ts`, `review.ts` (il ledger dei rilievi), `review-run.ts` (il reviewer Codex), `assess.ts` (il classificatore di rischio), `gate.ts`, `land.ts` e `ci.ts` controllano, rivedono e fanno atterrare un'ondata. `deploycheck.ts` esegue il controllo post-deploy.
+- `verify.ts`, `reviewpackage.ts`, `review.ts` (il ledger dei rilievi), `review-run.ts` (il reviewer Codex), `assess.ts` (il classificatore di rischio), `gate.ts`, `land.ts` e `ci.ts` controllano, rivedono e fanno atterrare un'ondata. `deploycheck.ts` esegue il controllo post-deploy. `selfcheck.ts` esegue i controlli del repository per un worker.
 
 **Journal, attenzione e reportistica**
 
