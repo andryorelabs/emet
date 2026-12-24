@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { formatReport, parseSince, run, summarizeJournal } from "./insights";
+import { auditJournal, formatReport, parseSince, run, summarizeJournal } from "./insights";
 import type { JournalEvent, JournalKind } from "./journal";
 import { isObject } from "./narrow";
 
@@ -230,5 +230,97 @@ describe("emet insights", () => {
     writeFileSync(path.join(directory, "events.jsonl"), lines(event("ticket.close")));
     const argv = ["--json", "--all", "--since", "7d", "--repo", "/r"];
     expect(parseData(await capture(argv)).ticketsClosed).toBe(0);
+  });
+});
+
+const at = (minute: number) => ({ ts: `2026-11-10T00:0${minute}:00.000Z` });
+const promote = (spec: string, merged: boolean, mode = "promote") =>
+  event("promote", { spec, mode, merged, prNumber: 7, error: null });
+const launch = (spec: string, via: string) =>
+  event("launch.result", { spec, wave: 1, outcome: "started", via });
+const attention = (sessionId: string, state: string, minute: number) =>
+  event("session.attention", { sessionId, state }, at(minute));
+
+describe("insights --audit", () => {
+  test("lists non-zero commands and skips successful ones", () => {
+    const audit = auditJournal(
+      [
+        event("command.end", { command: "status", exitCode: 0, errorCode: null }),
+        event("command.end", {
+          command: "land",
+          exitCode: 1,
+          errorCode: "findings",
+          run: "r1",
+          spec: "12",
+        }),
+      ],
+      { all: false },
+    );
+    expect(audit.failures).toEqual([
+      {
+        ts: "2026-11-10T00:00:00.000Z",
+        command: "land",
+        exitCode: 1,
+        errorCode: "findings",
+        run: "r1",
+        spec: "12",
+      },
+    ]);
+  });
+
+  test("reports only the latest promote of a spec when it did not merge", () => {
+    const audit = auditJournal(
+      [
+        promote("1", false),
+        promote("1", true),
+        promote("2", true),
+        promote("2", false),
+        promote("3", false, "none"),
+      ],
+      { all: false },
+    );
+    expect(audit.unmergedPromotes.map((entry) => entry.spec)).toEqual(["2"]);
+  });
+
+  test("manual launches are those made by emet launch, not by chain", () => {
+    const audit = auditJournal([launch("1", "launch"), launch("2", "chain")], { all: false });
+    expect(audit.manualLaunches.map((entry) => entry.spec)).toEqual(["1"]);
+  });
+
+  test("waits cover waiting commands and sessions needing a decision", () => {
+    const audit = auditJournal(
+      [
+        event("command.end", { command: "ci", exitCode: 0, durationMs: 5000, waited: true }),
+        attention("a", "needs-decision", 1),
+        attention("b", "needs-decision", 2),
+        attention("a", "working", 3),
+      ],
+      { all: false },
+    );
+    expect(audit.waits).toMatchObject([
+      { kind: "command", command: "ci", durationMs: 5000 },
+      { kind: "decision", sessionId: "a", durationMs: 120_000 },
+      { kind: "decision", sessionId: "b", durationMs: null },
+    ]);
+  });
+
+  test("--audit adds the audit to the json and pretty reports", async () => {
+    writeFileSync(
+      path.join(directory, "events.jsonl"),
+      lines(
+        event("command.end", { command: "land", exitCode: 1, errorCode: "findings" }),
+        event("promote", { spec: "2", mode: "release", merged: false, prNumber: 9 }),
+        event("launch.result", { spec: "3", wave: 1, outcome: "started", via: "launch" }),
+        event("command.end", { command: "ask", exitCode: 0, durationMs: 10, waited: true }),
+      ),
+    );
+    expect(parseData(await capture(["--json", "--audit"])).audit).toBeDefined();
+    expect(parseData(await capture(["--json"])).audit).toBeUndefined();
+    const pretty = await capture(["--audit"]);
+    expect(pretty).toContain("failed commands: 1");
+    expect(pretty).toContain("land exit=1 code=findings");
+    expect(pretty).toContain("unmerged promotes: 1");
+    expect(pretty).toContain("manual launches: 1");
+    expect(pretty).toContain("waits: 1");
   });
 });

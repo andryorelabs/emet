@@ -156,22 +156,30 @@ describe("land refusals", () => {
     expect(result.err).toContain("not main");
   });
 
-  test("sync refuses when the spec branch is checked out in another worktree", async () => {
-    writeConfig({ mode: "merge" });
-    await runCapturing(["ensure", "--spec", "7"]);
-    await integrateWave(1, "a");
-    commitFile("trunk.txt", "trunk\n");
-    const other = path.join(realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-other-"))), "wt");
-    try {
-      git(repo, "worktree", "add", "-q", other, "spec/7");
-      const result = await runCapturing(["sync", "--spec", "7"]);
-      expect(result.code).not.toBe(0);
-      expect(result.err).toContain("is checked out in");
-    } finally {
-      git(repo, "worktree", "remove", "--force", other);
-      rmSync(path.dirname(other), { recursive: true, force: true });
-    }
-  });
+  test.each(["sync", "land"])(
+    "%s works when a clean linked worktree holds spec/<id>",
+    async (verb) => {
+      writeConfig({ mode: "merge" });
+      await runCapturing(["ensure", "--spec", "7"]);
+      await integrateWave(1, "a");
+      commitFile("trunk.txt", "trunk\n");
+      const other = path.join(
+        realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-other-"))),
+        "wt",
+      );
+      try {
+        git(repo, "worktree", "add", "-q", other, "spec/7");
+        const result = await runCapturing([verb, "--spec", "7"]);
+        expect(result.code).toBe(0);
+        expect(git(other, "rev-parse", "HEAD")).toBe(git(repo, "rev-parse", "spec/7"));
+        expect(git(other, "status", "--porcelain")).toBe("");
+        expect(git(other, "ls-files", "trunk.txt")).toBe("trunk.txt");
+      } finally {
+        git(repo, "worktree", "remove", "--force", other);
+        rmSync(path.dirname(other), { recursive: true, force: true });
+      }
+    },
+  );
 
   test("sync refuses when the checked-out spec branch has uncommitted changes", async () => {
     writeConfig({ mode: "merge" });
@@ -227,6 +235,8 @@ describe("land refusals", () => {
     const result = await runCapturing(["land", "--spec", "7"]);
     expect(result.code).not.toBe(0);
     expect(result.err).toContain("pushing spec/7 failed");
+    expect(result.err).toContain("the merge is local");
+    expect(result.err).toContain("emet spec-branch land --spec 7");
   });
 });
 

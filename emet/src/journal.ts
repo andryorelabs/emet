@@ -41,6 +41,7 @@ const JOURNAL_KINDS = [
   "spec.abandon",
   "session.attention",
   "self.update",
+  "command.end",
 ] as const;
 
 /** One of the event kinds the journal accepts. */
@@ -180,6 +181,45 @@ export function appendEvent(event: JournalEventInput, deps?: JournalDeps): void 
   } catch {
     return;
   }
+}
+
+const RECORD_ID_PATTERN = /^#?[A-Za-z0-9-]{1,40}$/;
+
+/** How one CLI invocation ended; `args` is read only for ids and is never stored. */
+export interface CommandEnd {
+  command: string;
+  args: readonly string[];
+  repo: string;
+  exitCode: number;
+  errorCode: string | null;
+  durationMs: number;
+}
+
+function idFlag(args: readonly string[], flag: string): string | null {
+  const index = args.indexOf(flag);
+  const value = index === -1 ? undefined : args[index + 1];
+  return value !== undefined && RECORD_ID_PATTERN.test(value) ? value : null;
+}
+
+/** Appends `command.end`; `waited` marks the commands that block on something else. */
+export function appendCommandEnd(end: CommandEnd, deps?: JournalDeps): void {
+  const run = idFlag(end.args, "--run");
+  const event: JournalEventInput = {
+    kind: "command.end",
+    repo: end.repo,
+    origin: "auto",
+    data: {
+      command: end.command,
+      exitCode: end.exitCode,
+      errorCode: end.errorCode,
+      durationMs: end.durationMs,
+      run,
+      spec: idFlag(end.args, "--spec"),
+      waited: end.command === "ask" || end.args.includes("--wait"),
+    },
+  };
+  if (run !== null) event.runId = run;
+  appendEvent(event, deps);
 }
 
 function isJournalEvent(value: unknown): value is JournalEvent {
