@@ -20,6 +20,7 @@ const clean: GateInput = {
   envFault: false,
   autoChain: false,
   wavesRemaining: 0,
+  landingUnit: "wave",
 };
 
 describe("isEnvFault", () => {
@@ -94,6 +95,16 @@ describe("decide", () => {
     });
     expect(result.decision).toBe("stop");
     expect(result.reasons.join(" ")).toContain("integration");
+  });
+
+  test("landing per spec chains a non-final wave with no integration result", () => {
+    const base = { ...clean, landingUnit: "spec" as const, autoChain: true, wavesRemaining: 1 };
+    expect(decide(base).decision).toBe("chain");
+    expect(decide(base).reasons.join(" ")).toContain("deferred to the final landing");
+    expect(decide({ ...base, integration: "pending" }).decision).toBe("hold");
+    expect(decide({ ...base, integration: "fail" }).decision).toBe("hold");
+    expect(decide({ ...base, autoChain: false }).decision).toBe("merge");
+    expect(decide({ ...base, wavesRemaining: 0 }).decision).toBe("merge");
   });
 
   test("chain needs autoChain, a passing integration suite and waves remaining", () => {
