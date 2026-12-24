@@ -131,14 +131,17 @@ async function runCommand(
   return { exitCode: typeof returned === "number" ? returned : currentExitCode(), stdout };
 }
 
-function reportOutcome(spec: CommandSpec, outcome: CommandOutcome): void {
+function reportOutcome(
+  spec: CommandSpec,
+  outcome: CommandOutcome,
+  reported: EmetError | undefined,
+): void {
   process.exitCode = outcome.exitCode;
   const data = parseCaptured(outcome.stdout);
   if (outcome.exitCode === exitCodes.success) {
     emitEnvelope(successEnvelope(data));
     return;
   }
-  const reported = takeReportedError();
   if (reported !== undefined) {
     emitEnvelope(failureEnvelope(reported, data));
     return;
@@ -324,6 +327,44 @@ async function main(): Promise<void> {
     return;
   }
 
+  const startedAt = Date.now();
+  try {
+    const errorCode = await dispatch(spec, commandArgs, flags, mode);
+    await recordCommandEnd(spec.name, commandArgs, errorCode, startedAt);
+  } catch (error: unknown) {
+    process.exitCode = exitCodeFor(error);
+    const { code } = toEmetError(error, exitCodes.internal);
+    await recordCommandEnd(spec.name, commandArgs, code, startedAt);
+    throw error;
+  }
+}
+
+/**
+ * Journals how a command ended. A successful `guard` is left out: it runs on
+ * every tool call and would push every other event out of the journal.
+ */
+async function recordCommandEnd(
+  command: string,
+  args: readonly string[],
+  errorCode: string | null,
+  startedAt: number,
+): Promise<void> {
+  const exitCode = Number(process.exitCode ?? exitCodes.success);
+  if (command === "guard" && exitCode === exitCodes.success) return;
+  const durationMs = Date.now() - startedAt;
+  const { resolveRepoRoot } = await import("../src/config");
+  const { appendCommandEnd } = await import("../src/journal");
+  const repo = (await resolveRepoRoot()) ?? process.cwd();
+  appendCommandEnd({ command, args, repo, exitCode, errorCode, durationMs });
+}
+
+/** Validates the flags and runs the command; returns the error code of a non-zero exit. */
+async function dispatch(
+  spec: CommandSpec,
+  commandArgs: string[],
+  flags: GlobalFlags,
+  mode: Mode,
+): Promise<string | null> {
   const unknown = unknownFlags(spec, commandArgs);
   if (unknown.length > 0) {
     const named = unknown.join(", ");
@@ -331,7 +372,7 @@ async function main(): Promise<void> {
     reportUsageError(mode, `unknown flag ${named}`, fix, "unknown-flag", "usage", [
       { command: "emet", argv: [spec.name, "--help"] },
     ]);
-    return;
+    return "usage";
   }
 
   const valueless = valuelessFlag(spec, commandArgs);
@@ -344,16 +385,19 @@ async function main(): Promise<void> {
       "invalid-flag-value",
       [{ command: "emet", argv: [spec.name, "--help"] }],
     );
-    return;
+    return "invalid-flag-value";
   }
 
   const outcome = await runCommand(spec, commandArgs, flags.json);
   if (COMMANDS_WITH_BANNER.has(spec.name) && outcome.exitCode === exitCodes.success) {
     await printBanner(mode);
   }
-  if (flags.json) reportOutcome(spec, outcome);
+  const reported = takeReportedError();
+  if (flags.json) reportOutcome(spec, outcome, reported);
   else process.exitCode = outcome.exitCode;
   if (spec.name !== "guard") await printUpdateNotice(mode);
+  if (outcome.exitCode === exitCodes.success) return null;
+  return reported?.code ?? outcomeCode(spec.name, outcome.exitCode);
 }
 
 process.once("SIGINT", () => {

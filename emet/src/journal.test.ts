@@ -19,6 +19,7 @@ import {
   type JournalDeps,
   type JournalEvent,
   type JournalKind,
+  appendCommandEnd,
   type JournalEventInput,
 } from "./journal";
 
@@ -284,5 +285,33 @@ describe("readRecentEvents", () => {
   test("is empty when the journal path is not readable", () => {
     mkdirSync(path.join(directory, "events.jsonl"), { recursive: true });
     expect(readRecentEvents(1024, () => true, deps)).toEqual([]);
+  });
+});
+
+describe("appendCommandEnd", () => {
+  const end = { command: "land", repo: "/repo", exitCode: 1, errorCode: "findings", durationMs: 4 };
+
+  test("records the command, its outcome, run and spec", () => {
+    appendCommandEnd({ ...end, args: ["--run", "emet12w1000000", "--spec", "12"] }, { directory });
+    const [recorded] = readJournalSegments({ directory }).events;
+    expect(recorded).toMatchObject({
+      kind: "command.end",
+      runId: "emet12w1000000",
+      data: {
+        command: "land",
+        exitCode: 1,
+        errorCode: "findings",
+        durationMs: 4,
+        run: "emet12w1000000",
+        spec: "12",
+      },
+    });
+  });
+
+  test("never records a flag value that is not an id", () => {
+    appendCommandEnd({ ...end, args: ["--spec", "docs/spec.md", "--wait"] }, { directory });
+    const [recorded] = readJournalSegments({ directory }).events;
+    expect(recorded?.data).toMatchObject({ run: null, spec: null, waited: true });
+    expect(recorded?.runId).toBeUndefined();
   });
 });
