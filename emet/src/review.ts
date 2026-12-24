@@ -2,31 +2,37 @@
  * Review findings ledger.
  *
  * Usage:
- *   emet review --ticket <ticket> --findings <file|-> [--changed <a,b>] [--base <ref>]
- *   emet review --ticket <ticket> --coverage <file|-> [--expect S1,S3]
+ *   emet review --ticket <ticket> --findings <file|-> [--changed <a,b>] [--base <ref>] [--head <ref>]
+ *   emet review --ticket <ticket> --coverage <file|-> [--expect S1,S3] [--head <ref>]
  *   emet review --ticket <ticket> --escalate --model <model>
  *   emet review --ticket <ticket> --rule <what> --why <why> --cost <cost>
- *   emet review --ticket <ticket> --rulings
+ *   emet review --rulings (--ticket <ticket> | --run <id> | --spec <id>)
  *   emet review --ticket <ticket> --recheck --verdicts <file|->
  *
- * The ledger lives at `<repo>/.emet/review/<ticket>.json`.
+ * `--run` and `--spec` given while recording are stored with the ledger.
+ *
+ * The ledger lives at `<git-common-dir>/.emet/review/<ticket>.json`, shared by
+ * every worktree. A copy is kept at the old `<repo>/.emet/review/` location,
+ * which is read when the shared one is absent.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { ForgeConfigError, loadForgeConfigWithDefaults, resolveRepoRoot } from "./config";
 import { reportCaught } from "./errors";
+import { readJournalSegments } from "./journal";
 import { BINARY, resolveRunDir } from "./names";
-import { isObject, isOneOf } from "./narrow";
-import { writePhase } from "./phase";
+import { errorMessage, isObject, isOneOf } from "./narrow";
+import { readPhase, writePhase } from "./phase";
+import { assertSafeId, runDirectory } from "./runs";
 
-const USAGE = `usage: ${BINARY} review --ticket <ticket> --findings <file|-> [--changed <a,b>] [--base <ref>]
-       ${BINARY} review --ticket <ticket> --coverage <file|-> [--expect S1,S3]
+const USAGE = `usage: ${BINARY} review --ticket <ticket> --findings <file|-> [--changed <a,b>] [--base <ref>] [--head <ref>]
+       ${BINARY} review --ticket <ticket> --coverage <file|-> [--expect S1,S3] [--head <ref>]
        ${BINARY} review --merge <a.json> <b.json> [--out <file>]
        ${BINARY} review --ticket <ticket> --escalate --model <model>
        ${BINARY} review --ticket <ticket> --rule <what> --why <why> --cost <cost>
-       ${BINARY} review --ticket <ticket> --rulings
+       ${BINARY} review --rulings (--ticket <ticket> | --run <id> | --spec <id>)
        ${BINARY} review --ticket <ticket> --recheck --verdicts <file|->`;
 
 const KINDS = ["intent_gap", "bad_plan", "patch", "defer"] as const;
@@ -55,6 +61,8 @@ export interface CoverageVerdict {
   readonly s: string;
   readonly verdict: (typeof VERDICTS)[number];
   readonly test?: { readonly file: string; readonly name: string };
+  /** Non-test proof of a `met`: `path`, `path:line` or `path:from-to`. */
+  readonly evidence?: string;
 }
 
 interface LedgerFinding extends Finding {
@@ -77,6 +85,8 @@ export interface Ledger {
   readonly rulings: readonly Ruling[];
   readonly base?: string;
   readonly coverage?: readonly CoverageVerdict[];
+  readonly run?: string;
+  readonly spec?: string;
 }
 
 export function emptyLedger(ticket: string): Ledger {
@@ -368,6 +378,7 @@ export function recordRound(
 export interface CoverageOptions {
   readonly expect: readonly string[];
   readonly fileContains: (file: string, text: string) => boolean;
+  readonly evidenceExists?: (evidence: string) => boolean;
 }
 
 function verificationGap(s: string, file: string, claim: string, round: number): LedgerFinding {
@@ -391,8 +402,9 @@ function coverageGaps(
   const gaps: LedgerFinding[] = [];
   for (const entry of verdicts) {
     if (entry.verdict !== "met") continue;
-    const { test } = entry;
+    const { test, evidence } = entry;
     if (test && options.fileContains(test.file, test.name)) continue;
+    if (evidence !== undefined && options.evidenceExists?.(evidence) === true) continue;
     gaps.push(verificationGap(entry.s, test?.file ?? "", `${entry.s} met without evidence`, round));
   }
   const covered = new Set(verdicts.map((entry) => entry.s));
@@ -445,17 +457,65 @@ function parseCoverageVerdict(raw: unknown, index: number): CoverageVerdict {
   if (!isOneOf(VERDICTS, verdict)) {
     throw new ForgeConfigError(`coverage ${s}: verdict must be one of ${VERDICTS.join(", ")}`);
   }
-  if (test === undefined || test === null) return { s, verdict };
-  if (
-    !isRecord(test) ||
-    typeof test.file !== "string" ||
-    typeof test.name !== "string" ||
-    !test.file ||
-    !test.name
-  ) {
-    throw new ForgeConfigError(`coverage ${s}: test must be {file, name} non-empty strings`);
+  const evidence = parseEvidence(raw.evidence, s);
+  const parsedTest = parseCoverageTest(test, s);
+  return {
+    s,
+    verdict,
+    ...(parsedTest === undefined ? {} : { test: parsedTest }),
+    ...(evidence === undefined ? {} : { evidence }),
+  };
+}
+
+function parseEvidence(raw: unknown, s: string): string | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (typeof raw !== "string") {
+    throw new ForgeConfigError(`coverage ${s}: evidence must be a string`);
   }
-  return { s, verdict, test: { file: test.file, name: test.name } };
+  return raw;
+}
+
+/** A test with an empty field counts as absent. */
+function parseCoverageTest(raw: unknown, s: string): CoverageVerdict["test"] {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw) || typeof raw.file !== "string" || typeof raw.name !== "string") {
+    throw new ForgeConfigError(`coverage ${s}: test must be {file, name} strings`);
+  }
+  return raw.file && raw.name ? { file: raw.file, name: raw.name } : undefined;
+}
+
+const QUOTED_TITLE = /\b(describe|test|it)(?:\.\w+)*\(\s*(["'`])((?:\\.|(?!\2)[^\\])*)\2/g;
+const TITLE_SEPARATOR = /\s*[>\u203a]\s*/;
+
+function matchesJoinedTitle(
+  name: string,
+  describes: ReadonlySet<string>,
+  leaves: ReadonlySet<string>,
+): boolean {
+  if (leaves.has(name)) return true;
+  return [...describes].some(
+    (title) =>
+      title !== "" &&
+      name.startsWith(`${title} `) &&
+      matchesJoinedTitle(name.slice(title.length + 1), describes, leaves),
+  );
+}
+
+/**
+ * True when the text holds `name`, or `name` is a test title qualified by its
+ * `describe` titles, joined by spaces, `>` or `\u203a`.
+ */
+export function provesTestName(content: string, name: string): boolean {
+  if (content.includes(name)) return true;
+  const describes = new Set<string>();
+  const leaves = new Set<string>();
+  for (const match of content.matchAll(QUOTED_TITLE)) {
+    (match[1] === "describe" ? describes : leaves).add(match[3] ?? "");
+  }
+  const segments = name.split(TITLE_SEPARATOR);
+  const leaf = segments.pop() ?? "";
+  if (segments.length === 0) return matchesJoinedTitle(name, describes, leaves);
+  return leaves.has(leaf) && segments.every((segment) => describes.has(segment));
 }
 
 export interface RecheckVerdict {
@@ -467,33 +527,42 @@ export interface RecheckOptions {
   readonly fixRounds: number;
 }
 
-/** Closes a fix round: only a recheck verdict resolves an open finding, and it costs a fix round. */
+/**
+ * Closes a fix round: only a recheck verdict resolves an open finding, and it
+ * costs a fix round. Verdicts that only name closed findings change nothing.
+ */
 export function recordRecheck(
   ledger: Ledger,
   verdicts: readonly RecheckVerdict[],
   options: RecheckOptions,
 ): RoundResult {
-  if (ledger.fixRounds >= options.fixRounds) {
-    return {
-      ok: false,
-      reason: `fix round cap reached (${ledger.fixRounds}/${options.fixRounds}); rule on the open findings or stop`,
-    };
-  }
   const openIds = new Set(
     ledger.findings.filter((entry) => entry.status === "open").map((entry) => entry.id),
   );
-  const unknown = verdicts.filter((verdict) => !openIds.has(verdict.id));
+  const knownIds = new Set(ledger.findings.map((entry) => entry.id));
+  const unknown = verdicts.filter((verdict) => !knownIds.has(verdict.id));
   if (unknown.length > 0) {
     return {
       ok: false,
       reason: `recheck verdict for a finding that is not open: ${unknown.map((verdict) => verdict.id).join(", ")}`,
     };
   }
+  if (verdicts.length > 0 && verdicts.every((verdict) => !openIds.has(verdict.id))) {
+    return { ok: true, ledger };
+  }
+  if (ledger.fixRounds >= options.fixRounds) {
+    return {
+      ok: false,
+      reason: `fix round cap reached (${ledger.fixRounds}/${options.fixRounds}); rule on the open findings or stop`,
+    };
+  }
   const resolvedIds = new Set(
     verdicts.filter((verdict) => verdict.resolved).map((verdict) => verdict.id),
   );
   const findings = ledger.findings.map((entry) =>
-    resolvedIds.has(entry.id) ? { ...entry, status: "resolved" as const } : entry,
+    resolvedIds.has(entry.id) && openIds.has(entry.id)
+      ? { ...entry, status: "resolved" as const }
+      : entry,
   );
   return { ok: true, ledger: { ...ledger, fixRounds: ledger.fixRounds + 1, findings } };
 }
@@ -533,10 +602,6 @@ export function formatRulings(ledger: Ledger): string {
     .join("\n");
 }
 
-function ledgerPath(repoRoot: string, ticket: string): string {
-  return path.join(resolveRunDir(repoRoot).path, "review", `${ticket}.json`);
-}
-
 const LEDGER_STATUSES = ["open", "deferred", "resolved"] as const;
 
 function parseLedgerFinding(raw: unknown, index: number): LedgerFinding {
@@ -565,7 +630,7 @@ function parseRuling(raw: unknown, index: number): Ruling {
 
 function parseLedger(parsed: unknown): Ledger {
   if (!isRecord(parsed)) throw new ForgeConfigError("ledger must be a JSON object");
-  const { ticket, rounds, findings, rulings, fixRounds, base, coverage } = parsed;
+  const { ticket, rounds, findings, rulings, fixRounds, base, coverage, run: runId, spec } = parsed;
   if (typeof ticket !== "string" || typeof rounds !== "number") {
     throw new ForgeConfigError("ledger needs a string ticket and a numeric rounds");
   }
@@ -580,33 +645,172 @@ function parseLedger(parsed: unknown): Ledger {
     rulings: rulings.map(parseRuling),
     ...(typeof base === "string" ? { base } : {}),
     ...(Array.isArray(coverage) ? { coverage: coverage.map(parseCoverageVerdict) } : {}),
+    ...(typeof runId === "string" ? { run: runId } : {}),
+    ...(typeof spec === "string" ? { spec } : {}),
   };
 }
 
-function loadLedger(repoRoot: string, ticket: string): Ledger {
-  const file = ledgerPath(repoRoot, ticket);
-  if (!existsSync(file)) return emptyLedger(ticket);
+interface LedgerRoots {
+  readonly repoRoot: string;
+  /** The git common dir when it resolves, then the repository root. */
+  readonly all: readonly string[];
+}
+
+async function resolveLedgerRoots(repoRoot: string): Promise<LedgerRoots> {
+  const output = await Bun.$`git -C ${repoRoot} rev-parse --path-format=absolute --git-common-dir`
+    .nothrow()
+    .quiet();
+  const common = output.exitCode === 0 ? output.stdout.toString().trim() : "";
+  return { repoRoot, all: path.isAbsolute(common) ? [common, repoRoot] : [repoRoot] };
+}
+
+function ledgerDirectory(root: string): string {
+  return path.join(resolveRunDir(root).path, "review");
+}
+
+function readLedgerFile(file: string): Ledger {
   const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
   return parseLedger(parsed);
 }
 
-function saveLedger(repoRoot: string, ledger: Ledger): void {
-  const file = ledgerPath(repoRoot, ledger.ticket);
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(ledger, null, 2)}\n`);
+function loadLedger(roots: LedgerRoots, ticket: string): Ledger {
+  const file = roots.all
+    .map((root) => path.join(ledgerDirectory(root), `${ticket}.json`))
+    .find((candidate) => existsSync(candidate));
+  return file === undefined ? emptyLedger(ticket) : readLedgerFile(file);
 }
 
-function fileContainsText(repoRoot: string, file: string, text: string): boolean {
+/** Writes the shared ledger and its copy at the old location, which `emet gate` reads. */
+function saveLedger(roots: LedgerRoots, ledger: Ledger): void {
+  const text = `${JSON.stringify(ledger, null, 2)}\n`;
+  for (const root of roots.all) {
+    const directory = ledgerDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(directory, `${ledger.ticket}.json`), text);
+  }
+}
+
+interface Scope {
+  readonly run?: string;
+  readonly spec?: string;
+}
+
+function readScope(argv: readonly string[]): Scope {
+  const runId = readFlagValue(argv, "--run");
+  const spec = readFlagValue(argv, "--spec");
+  if (runId !== undefined) assertSafeId("run id", runId);
+  if (spec !== undefined) assertSafeId("spec id", spec);
+  return {
+    ...(runId === undefined ? {} : { run: runId }),
+    ...(spec === undefined ? {} : { spec }),
+  };
+}
+
+/** The flags win over what the ledger holds, which wins over the phase file. */
+function withScope(ledger: Ledger, flags: Scope, repoRoot: string): Ledger {
+  const phase = readPhase(repoRoot);
+  const runId = flags.run ?? ledger.run ?? phase?.runId ?? undefined;
+  const spec = flags.spec ?? ledger.spec ?? phase?.spec ?? undefined;
+  return {
+    ...ledger,
+    ...(runId === undefined ? {} : { run: runId }),
+    ...(spec === undefined ? {} : { spec }),
+  };
+}
+
+function listJsonNames(directory: string): string[] {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => name.slice(0, -".json".length));
+}
+
+/** Every ledger by ticket, the shared copy first; an unreadable one is reported and skipped. */
+function loadAllLedgers(roots: LedgerRoots): Map<string, Ledger> {
+  const ledgers = new Map<string, Ledger>();
+  for (const root of roots.all) {
+    const directory = ledgerDirectory(root);
+    for (const ticket of listJsonNames(directory)) {
+      if (ledgers.has(ticket)) continue;
+      try {
+        ledgers.set(ticket, readLedgerFile(path.join(directory, `${ticket}.json`)));
+      } catch (error) {
+        console.error(`${BINARY} review: skipping ledger ${ticket}: ${errorMessage(error)}`);
+      }
+    }
+  }
+  return ledgers;
+}
+
+function dispatchedTickets(roots: LedgerRoots, runId: string): string[] {
+  return roots.all.flatMap((root) =>
+    ["dispatch", "verify"].flatMap((kind) =>
+      listJsonNames(path.join(runDirectory(root, runId), kind)),
+    ),
+  );
+}
+
+function specRuns(ledgers: Iterable<Ledger>, spec: string): Set<string> {
+  const runs = new Set<string>();
+  for (const ledger of ledgers) {
+    if (ledger.spec === spec && ledger.run !== undefined) runs.add(ledger.run);
+  }
+  for (const event of readJournalSegments().events) {
+    if (event.data.spec === spec && event.runId !== undefined) runs.add(event.runId);
+  }
+  return runs;
+}
+
+/** The ledgers of a run or spec, ordered by ticket. */
+function scopedLedgers(roots: LedgerRoots, scope: Scope): Ledger[] {
+  const ledgers = loadAllLedgers(roots);
+  const { spec } = scope;
+  const runs = spec === undefined ? new Set<string>() : specRuns(ledgers.values(), spec);
+  if (scope.run !== undefined) runs.add(scope.run);
+  const dispatched = new Set([...runs].flatMap((runId) => dispatchedTickets(roots, runId)));
+  return [...ledgers]
+    .filter(([ticket, ledger]) => {
+      if (spec !== undefined && ledger.spec !== undefined) return ledger.spec === spec;
+      return dispatched.has(ticket) || (ledger.run !== undefined && runs.has(ledger.run));
+    })
+    .toSorted(([first], [second]) => first.localeCompare(second, undefined, { numeric: true }))
+    .map(([, ledger]) => ledger);
+}
+
+function readInTree(repoRoot: string, file: string, head: string | undefined): string | undefined {
   const resolved = path.resolve(repoRoot, file);
   const relative = path.relative(repoRoot, resolved);
-  if (!file || relative.startsWith("..") || path.isAbsolute(relative) || !existsSync(resolved)) {
-    return false;
+  if (!file || relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
+  if (head !== undefined) {
+    const shown = Bun.spawnSync(["git", "-C", repoRoot, "cat-file", "blob", `${head}:${relative}`]);
+    return shown.exitCode === 0 ? shown.stdout.toString() : undefined;
   }
   try {
-    return readFileSync(resolved, "utf8").includes(text);
+    return readFileSync(resolved, "utf8");
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+const EVIDENCE_LOCATION = /^(.+?)(?::(\d+)(?:-(\d+))?)?$/;
+
+function evidenceExists(repoRoot: string, evidence: string, head: string | undefined): boolean {
+  const match = EVIDENCE_LOCATION.exec(evidence);
+  const content = readInTree(repoRoot, match?.[1] ?? "", head);
+  if (content === undefined) return false;
+  const last = match?.[3] ?? match?.[2];
+  return last === undefined || Number(last) <= content.replace(/\n$/, "").split("\n").length;
+}
+
+async function resolveCommit(repoRoot: string, flag: string, ref: string): Promise<string> {
+  const output = await Bun.$`git -C ${repoRoot} rev-parse --verify --quiet ${`${ref}^{commit}`}`
+    .nothrow()
+    .quiet();
+  const sha = output.stdout.toString().trim();
+  if (output.exitCode !== 0 || !sha) {
+    throw new ForgeConfigError(`${BINARY} review: ${flag} "${ref}" does not resolve to a commit`);
+  }
+  return sha;
 }
 
 async function resolveBase(
@@ -615,16 +819,7 @@ async function resolveBase(
   requested: string | undefined,
 ): Promise<string | undefined> {
   if (requested === undefined) return stored;
-  const output =
-    await Bun.$`git -C ${repoRoot} rev-parse --verify --quiet ${`${requested}^{commit}`}`
-      .nothrow()
-      .quiet();
-  const sha = output.stdout.toString().trim();
-  if (output.exitCode !== 0 || !sha) {
-    throw new ForgeConfigError(
-      `${BINARY} review: --base "${requested}" does not resolve to a commit`,
-    );
-  }
+  const sha = await resolveCommit(repoRoot, "--base", requested);
   if (stored !== undefined && stored !== sha) {
     throw new ForgeConfigError(
       `${BINARY} review: --base resolves to ${sha} but this ledger's base is ${stored}`,
@@ -633,13 +828,13 @@ async function resolveBase(
   return sha;
 }
 
-async function readAddedLines(repoRoot: string, base: string): Promise<AddedLines> {
+async function readAddedLines(repoRoot: string, base: string, head: string): Promise<AddedLines> {
   const output =
-    await Bun.$`git -c core.quotepath=false -C ${repoRoot} diff -U0 --no-color -M ${`${base}..HEAD`}`
+    await Bun.$`git -c core.quotepath=false -C ${repoRoot} diff -U0 --no-color -M ${`${base}..${head}`}`
       .nothrow()
       .quiet();
   if (output.exitCode !== 0) {
-    throw new ForgeConfigError(`${BINARY} review: git diff ${base}..HEAD failed`);
+    throw new ForgeConfigError(`${BINARY} review: git diff ${base}..${head} failed`);
   }
   return parseAddedLines(output.stdout.toString());
 }
@@ -691,6 +886,13 @@ function printOpen(header: string, open: readonly Finding[]): void {
   for (const entry of open) console.log(formatFindingLine(entry));
 }
 
+async function printScopedRulings(scope: Scope): Promise<void> {
+  const repoRoot = await resolveRepoRoot();
+  if (!repoRoot) throw new ForgeConfigError(`${BINARY} review: not inside a git repository`);
+  const ledgers = scopedLedgers(await resolveLedgerRoots(repoRoot), scope);
+  console.log(ledgers.map(formatRulings).filter(Boolean).join("\n"));
+}
+
 export async function run(argv: string[]): Promise<void> {
   try {
     if (argv.includes("--merge")) {
@@ -698,6 +900,11 @@ export async function run(argv: string[]): Promise<void> {
       return;
     }
     const ticket = readFlagValue(argv, "--ticket");
+    const scope = readScope(argv);
+    if (!ticket && argv.includes("--rulings") && (scope.run ?? scope.spec) !== undefined) {
+      await printScopedRulings(scope);
+      return;
+    }
     if (!ticket) {
       console.error(USAGE);
       process.exitCode = 2;
@@ -709,7 +916,11 @@ export async function run(argv: string[]): Promise<void> {
     const repoRoot = await resolveRepoRoot();
     if (!repoRoot) throw new ForgeConfigError(`${BINARY} review: not inside a git repository`);
     const { config } = await loadForgeConfigWithDefaults(repoRoot);
-    const ledger = loadLedger(repoRoot, ticket);
+    const roots = await resolveLedgerRoots(repoRoot);
+    const ledger = withScope(loadLedger(roots, ticket), scope, repoRoot);
+    const headRef = readFlagValue(argv, "--head");
+    const head =
+      headRef === undefined ? undefined : await resolveCommit(repoRoot, "--head", headRef);
 
     if (argv.includes("--rulings")) {
       console.log(formatRulings(ledger));
@@ -736,7 +947,7 @@ export async function run(argv: string[]): Promise<void> {
       const cost = readFlagValue(argv, "--cost");
       if (!why || !cost)
         throw new ForgeConfigError(`${BINARY} review: --rule needs --why and --cost`);
-      saveLedger(repoRoot, addRuling(ledger, { what, why, cost }));
+      saveLedger(roots, addRuling(ledger, { what, why, cost }));
       return;
     }
 
@@ -756,7 +967,7 @@ export async function run(argv: string[]): Promise<void> {
         process.exitCode = 1;
         return;
       }
-      saveLedger(repoRoot, rechecked.ledger);
+      saveLedger(roots, rechecked.ledger);
       const stillOpen = triageOrder(
         rechecked.ledger.findings.filter((entry) => entry.status === "open"),
       );
@@ -771,10 +982,14 @@ export async function run(argv: string[]): Promise<void> {
       const expect = (readFlagValue(argv, "--expect") ?? "").split(",").filter(Boolean);
       const recorded = recordCoverage(ledger, verdicts, {
         expect,
-        fileContains: (file, text) => fileContainsText(repoRoot, file, text),
+        fileContains: (file, name) => {
+          const content = readInTree(repoRoot, file, head);
+          return content !== undefined && provesTestName(content, name);
+        },
+        evidenceExists: (evidence) => evidenceExists(repoRoot, evidence, head),
       });
       if (!recorded.ok) throw new ForgeConfigError(recorded.reason);
-      saveLedger(repoRoot, recorded.ledger);
+      saveLedger(roots, recorded.ledger);
       const open = triageOrder(recorded.ledger.findings.filter((entry) => entry.status === "open"));
       const counts = VERDICTS.map(
         (verdict) =>
@@ -798,15 +1013,18 @@ export async function run(argv: string[]): Promise<void> {
       changedFiles,
       reviewRounds: config.budgets.reviewRounds,
       repoRoot,
-      ...(base === undefined ? {} : { addedLines: await readAddedLines(repoRoot, base) }),
+      ...(base === undefined
+        ? {}
+        : { addedLines: await readAddedLines(repoRoot, base, head ?? "HEAD") }),
     });
     if (!result.ok) {
       console.error(result.reason);
       process.exitCode = 1;
       return;
     }
-    saveLedger(repoRoot, base === undefined ? result.ledger : { ...result.ledger, base });
-    writePhase(repoRoot, { phase: "review", wave: null, spec: null, runId: null });
+    saveLedger(roots, base === undefined ? result.ledger : { ...result.ledger, base });
+    const activeSpec = readPhase(repoRoot)?.spec ?? null;
+    writePhase(repoRoot, { phase: "review", wave: null, spec: activeSpec, runId: null });
     const open = triageOrder(result.ledger.findings.filter((entry) => entry.status === "open"));
     printOpen(`round ${result.ledger.rounds}`, open);
     process.exitCode = open.length > 0 ? 1 : 0;
