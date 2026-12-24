@@ -376,3 +376,30 @@ describe("E2E in worker worktrees", () => {
     expect(bashIn(undefined, "playwright test").decision).toBe("allow");
   });
 });
+
+describe("E2E matcher regressions", () => {
+  const worker = "/repo/.claude/worktrees/agent-abc123";
+  test.each([
+    "bun run test:e2e>/tmp/o",
+    "npx playwright test>/tmp/x",
+    "bun run test:e2e</dev/null",
+    "bun run >/tmp/o test:e2e",
+    "playwright 2>/tmp/err test",
+    `bash -c "bun run e2e>/tmp/o"`,
+    'git commit -m "x" && bun run test:e2e',
+    'git commit -m "x\n$(bun run test:e2e)"',
+  ])("denies %j", (command) => {
+    expect(bashIn(worker, command).decision).toBe("deny");
+  });
+  test.each([
+    'git commit -m "docs: note\n\nRun bun run test:e2e at integration"',
+    "git add . && git commit -am 'subject' -m 'body\nbunx playwright test\n'",
+  ])("allows %j", (command) => {
+    expect(bashIn(worker, command).decision).toBe("allow");
+  });
+  test("matches long separator-heavy script names without backtracking", () => {
+    const started = performance.now();
+    expect(bashIn(worker, `bun run ${"a-".repeat(26)}x`).decision).toBe("allow");
+    expect(performance.now() - started).toBeLessThan(100);
+  }, 2000);
+});

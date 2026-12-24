@@ -265,7 +265,11 @@ export function findDestructiveOperation(command: string): string | null {
   return null;
 }
 
-const SHELL_WORD = /(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\()`])+/g;
+const SHELL_WORD = /\d*[<>]+|(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\()`<>])+/g;
+const REDIRECTION_OPERATOR = /^\d*[<>]+$/;
+/** Literal `git commit` messages, which may span lines; substitutions are not literal. */
+const COMMIT_MESSAGES =
+  /(?<=(?:^|[;&|\n])[ \t]*)git\b[^\n"';|&]*?\bcommit\b(?:[^\n"';|&]*?\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)?(?:"(?:\\[\s\S]|[^"\\$`])*"|'[^']*'))+/g;
 const SCRIPT_RUNNERS = new Set(["bun", "npm", "pnpm", "yarn", "turbo"]);
 const RUN_WORDS = new Set(["run", "run-script"]);
 const OPTIONS_WITH_VALUE = new Set([
@@ -278,7 +282,7 @@ const OPTIONS_WITH_VALUE = new Set([
   "--prefix",
   "--workspace",
 ]);
-const E2E_SCRIPT = /^(?:[\w-]+[:_-])*e2e(?:[:_-][\w:-]*)?$/;
+const E2E_SCRIPT = /^(?:[a-zA-Z0-9]*[:_-])*e2e(?:[:_-][\w:-]*)?$/;
 /**
  * Words whose next argument is itself a command line. `echo` and `printf` only
  * reach a matcher when their output is piped to a shell.
@@ -286,7 +290,13 @@ const E2E_SCRIPT = /^(?:[\w-]+[:_-])*e2e(?:[:_-][\w:-]*)?$/;
 const NESTED_COMMAND_WORD = /^(?:-[a-z]*c|eval|echo|printf)$/;
 
 function shellWords(segment: string): string[] {
-  return (segment.match(SHELL_WORD) ?? []).map((word) => word.replaceAll(/["']/g, ""));
+  const words = segment.match(SHELL_WORD) ?? [];
+  return words
+    .filter(
+      (word, index) =>
+        !REDIRECTION_OPERATOR.test(word) && !REDIRECTION_OPERATOR.test(words[index - 1] ?? ""),
+    )
+    .map((word) => word.replaceAll(/["']/g, ""));
 }
 
 function positionalWords(words: readonly string[]): string[] {
@@ -327,7 +337,7 @@ function isWorkerWorktree(directory: string | undefined): boolean {
 
 function checkWorkerE2e(command: string, cwd: string | undefined): DestructiveVerdict {
   if (!isWorkerWorktree(cwd)) return ALLOW;
-  const found = scanCommand(command, matchE2e);
+  const found = scanCommand(command.replaceAll(COMMIT_MESSAGES, "git commit"), matchE2e);
   if (found === null) return ALLOW;
   return {
     decision: "deny",
