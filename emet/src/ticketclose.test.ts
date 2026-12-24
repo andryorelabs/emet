@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import {
   closeCompletedSpecs,
@@ -49,6 +52,36 @@ describe("parseIssueNumber", () => {
   test("rejects anything else", () => {
     for (const bad of ["", "abc", "CLA-", "0", "1.5", "-3", "CLA-x"]) {
       expect(parseIssueNumber(bad)).toBeNull();
+    }
+  });
+});
+
+describe("configured ticket ids", () => {
+  test("parseIssueNumber accepts an id matching the configured pattern", () => {
+    expect(parseIssueNumber("AO-123", "^AO-\\d+$")).toBe(123);
+    expect(parseIssueNumber("ZZ-123", "^AO-\\d+$")).toBeNull();
+    expect(parseIssueNumber("AO-x", "^AO-.+$")).toBeNull();
+  });
+
+  test("closeGithubTickets reads ticket.idPattern from the repo config", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "emet-ticketclose-"));
+    const original = process.cwd();
+    try {
+      await Bun.$`git -C ${root} init -q`.quiet();
+      writeFileSync(
+        path.join(root, "emet.config.json"),
+        JSON.stringify({ version: 1, ticket: { idPattern: "^AO-\\d+$", branchPrefix: "ao" } }),
+      );
+      process.chdir(root);
+      const { gh } = fakeGh();
+      const results = await closeGithubTickets(["AO-4", "ZZ-4"], { reason: "completed" }, gh);
+      expect(results.map((result) => [result.issue, result.outcome])).toEqual([
+        [4, "closed"],
+        [null, "failed"],
+      ]);
+    } finally {
+      process.chdir(original);
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

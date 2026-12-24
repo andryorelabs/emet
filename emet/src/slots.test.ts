@@ -458,3 +458,35 @@ describe("slots --acquire CLI", () => {
     }
   });
 });
+
+describe("slots flag conflicts", () => {
+  test.each([
+    ["--release-index", ["--release", "--run", "r", "--release-index", "0"]],
+    ["--acquire", ["--release", "--run", "r", "--acquire"]],
+    ["--list", ["--release", "--run", "r", "--list"]],
+    ["--force", ["--release", "--run", "r", "--force"]],
+    ["--ticket requires a value", ["--release", "--run", "r", "--ticket"]],
+  ])("--release rejects %s", (conflict, argv) => {
+    const repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-slots-flags-")));
+    const stateDirectory = mkdtempSync(path.join(os.tmpdir(), "emet-slots-state-"));
+    try {
+      Bun.spawnSync(["git", "-C", repo, "init", "-q"]);
+      copyFileSync(
+        path.join(import.meta.dir, "..", "..", "emet.config.json"),
+        path.join(repo, "emet.config.json"),
+      );
+      const result = Bun.spawnSync(["bun", path.join(import.meta.dir, "slots.ts"), ...argv], {
+        cwd: repo,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, EMET_STATE_DIR: stateDirectory },
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain(conflict);
+      expect(result.stdout.toString()).toBe("");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(stateDirectory, { recursive: true, force: true });
+    }
+  });
+});
