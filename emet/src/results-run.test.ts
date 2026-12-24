@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { currentExitCode } from "./exit-code";
+import { handoffTemplate } from "./handoff";
 import { run } from "./results";
 
 let root: string;
@@ -155,5 +164,52 @@ describe("emet results run", () => {
     const result = await invoke(["--run", "r1", "--root", root, "--read", "../x"]);
     expect(result.code).toBe(1);
     expect(result.err.join("\n")).toContain("invalid ticket id");
+  });
+});
+
+function writeNote(content: string): void {
+  writeFileSync(path.join(root, ".emet", "handoff-CLA-1.md"), content);
+}
+
+function resultFile(): string {
+  return path.join(root, ".emet", "runs", "r1", "results", "CLA-1.json");
+}
+
+describe("emet results --write with a handoff note", () => {
+  let originalCwd: string;
+
+  beforeEach(() => {
+    originalCwd = process.cwd();
+    mkdirSync(path.join(root, ".emet"));
+    process.chdir(root);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+  });
+
+  test.each(["DONE", "DONE_WITH_CONCERNS"])(
+    "refuses %s when the note is invalid",
+    async (status) => {
+      writeNote("state: bogus\n");
+      const result = await invoke(writeArgs(status));
+      expect(result.code).toBe(1);
+      expect(result.err.join("\n")).toContain('"state: bogus"');
+      expect(result.err.join("\n")).toContain(handoffTemplate());
+      expect(existsSync(resultFile())).toBe(false);
+    },
+  );
+
+  test("records BLOCKED even when the note is invalid", async () => {
+    writeNote("state: bogus\n");
+    const result = await invoke(writeArgs("BLOCKED"));
+    expect(result.code).toBe(0);
+  });
+
+  test("records DONE when the note is valid", async () => {
+    writeNote(handoffTemplate());
+    const result = await invoke(writeArgs("DONE"));
+    expect(result.code).toBe(0);
+    expect(existsSync(resultFile())).toBe(true);
   });
 });

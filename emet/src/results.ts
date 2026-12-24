@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { resolveRepoRoot } from "./config";
+import { reportTicketNote } from "./handoff";
 import { resolveRunDir } from "./names";
 import { errorMessage, isObject, isOneOf } from "./narrow";
 
@@ -144,6 +145,12 @@ export async function run(argv: string[]): Promise<void> {
       }
       if (!isOneOf(RESULT_STATUSES, status)) {
         throw new Error(`invalid status "${status}" (expected ${RESULT_STATUSES.join("|")})`);
+      }
+      resultPath(resultsDirectory, writeTicket);
+      if (status.startsWith("DONE") && !(await reportTicketNote(writeTicket))) {
+        console.error(`emet results: ${status} refused, fix the handoff note first`);
+        process.exitCode = 1;
+        return;
       }
       writeResult(resultsDirectory, writeTicket, {
         status,
