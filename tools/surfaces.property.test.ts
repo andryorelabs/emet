@@ -90,7 +90,7 @@ describe("globsOverlap properties", () => {
         fc.array(fc.stringMatching(/^[[(]?[a-c]{1,3}[\])]?$/), { minLength: 1, maxLength: 4 }),
         (segments) => {
           const path = segments.join("/");
-          expect(globsOverlap(path.replaceAll(/[[\]()]/g, "\\$&"), path)).toBe(true);
+          expect(globsOverlap(path.replaceAll(/[[\]()\\]/g, "\\$&"), path)).toBe(true);
         },
       ),
     );

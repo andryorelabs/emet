@@ -798,6 +798,7 @@ describe("run", () => {
   let restoreFns: (() => void)[] = [];
   const originalExitCode = process.exitCode;
   const originalPath = process.env.PATH;
+  const originalCwd = process.cwd();
 
   function makeRepo(config: Record<string, unknown> = { version: 1 }): void {
     writeFileSync(path.join(repo, "emet.config.json"), JSON.stringify(config));
@@ -880,6 +881,7 @@ describe("run", () => {
 
   afterEach(() => {
     for (const restore of restoreFns) restore();
+    process.chdir(originalCwd);
     process.exitCode = originalExitCode ?? 0;
     process.env.PATH = originalPath;
     rmSync(repo, { recursive: true, force: true });
@@ -1207,6 +1209,7 @@ describe("run", () => {
     test("is clean once the spec branch is merged into trunk", async () => {
       makeRepo({ version: 1, landing: { unit: "spec", mode: "merge" } });
       integratedSpecBranch(repo);
+      process.chdir(repo);
       await run(["--spec", "5"], withEntries([specEntry("a"), specEntry("b")]));
       expect(parsedReport()).toMatchObject({ state: "needs-decision" });
       gitAt(repo, "merge", "-q", "--no-ff", "-m", "land", "spec/5");
