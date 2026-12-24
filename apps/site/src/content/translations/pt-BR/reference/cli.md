@@ -2,7 +2,7 @@
 title: Referência da CLI
 description: Cada subcomando do emet, os gates e registros, os códigos de saída e as variáveis de ambiente.
 seoTitle: Referência da CLI do emet
-sourceHash: 4be7d1bb9fd9aad5
+sourceHash: 27148dde969daecd
 ---
 
 Cada subcomando do `emet`, os gates e registros, os códigos de saída e as variáveis de ambiente. Os termos seguem o [GLOSSARY.md](../../GLOSSARY.md). Voltar ao [README](../../README.md). Todo comando imprime seu uso com `--help`.
@@ -89,6 +89,7 @@ Auditoria somente leitura de quantos repositórios você quiser de uma só vez; 
 - `<path> ...`: os repositórios a auditar.
 
 Para um repositório que configura [`verify.browser`](configuration.md#verify), também informa um achado opcional sobre o `agent-browser`: um binário ausente é `indeterminate` (uma linha `optional:` com o remédio de instalação) e, quando o binário existe, um `agent-browser doctor` que falha aparece como aviso. Nenhum dos dois é jamais um erro, e nenhum altera o código de saída. Um repositório sem `verify.browser` não mostra nada.
+Um bloco `Host (warning only)` avisa sobre condições que fazem os workers serem mortos: sem swap, um tmpfs que pode crescer até 40% da RAM ou mais (`/dev/shm` excluído) e mortes por OOM do kernel desde o boot. Ele nunca muda o código de saída e fica em silêncio onde `/proc` não pode ser lido.
 
 #### Verificação de frota
 
@@ -214,7 +215,10 @@ Trabalha em todos os repositórios git com um `emet.config.json` um nível abaix
 Confirma que o repositório está pronto para despachar.
 
 - `--run <id>`
-- `--post-dispatch`
+- `--post-dispatch`: audita os worktrees logo após o dispatch de uma onda.
+- `--wait`: com `--post-dispatch`, consulta a cada 3 segundos, por até 180 segundos, até que os workers tenham bloqueado seus worktrees e feito checkout das branches dos tickets. Um achado que nenhum bootstrap corrigiria encerra a espera imediatamente.
+
+Um worktree em detached HEAD bloqueado por outra execução apenas gera um aviso. Com `landing.unit: spec`, os registros de `GLOSSARY.md` e `docs/adr/` que ondas anteriores colocaram na ponta de `spec/<id>` passam de qualquer checkout.
 
 ### `emet skill-path`
 
@@ -228,8 +232,10 @@ Executa os testes unitários da própria CLI. Somente em instalações a partir 
 
 ### `emet claims`
 
-Reserva um ticket para uma execução: `emet claims --reserve <ticket> --run <id> --anchor <pid>`.
+Reserva um ticket para uma execução: `emet claims --reserve <ticket> --run <id> --anchor <pid> [--surfaces <glob,...>]`. A reserva é recusada quando suas superfícies se sobrepõem ao claim de outra execução.
 
+- `--extend <ticket> --surfaces <glob,...>`: adiciona os globs ao claim, ao registro de dispatch e ao `.emet/surface.json` do worker em um único passo. Com `--run <id>`, o claim precisa pertencer a essa execução, salvo com `--force`.
+- `--wait`: com `--reserve` ou `--extend`, tenta de novo até que o claim bloqueante seja liberado e sai com `124` após 9 minutos.
 - `--release <ticket>`: libera uma reivindicação.
 - `--list`: lista as reivindicações.
 - `--prune [--dry-run]`: remove as reivindicações obsoletas.
@@ -238,7 +244,7 @@ Reserva um ticket para uma execução: `emet claims --reserve <ticket> --run <id
 
 Pega um slot de worker do pool de todo o host em `~/.local/state/emet/slots`: `emet slots --acquire --run <id> --anchor <pid> --ticket <ticket>`.
 
-- `--release --run <id>`: libera os slots da execução.
+- `--release --run <id>`: libera os slots da execução. Recusa `--acquire`, `--release-index`, `--list`, `--force` e um `--ticket` sem valor.
 - `--release-index <index>`: libera um slot.
 - `--list`: lista os slots.
 
@@ -246,12 +252,16 @@ Pega um slot de worker do pool de todo o host em `~/.local/state/emet/slots`: `e
 
 `emet cleanup [--run <id> | --all] [--dry-run] [--force]`. Sem argumentos, recupera execuções encerradas ou mortas cujo trabalho já aterrissou. Depois de um merge, `emet cleanup --run <runId>` libera as branches, as reivindicações de tickets e os slots de workers da onda.
 
-- `--run <id>`: limpa esta execução.
+- `--run <id>`: limpa apenas as branches e os worktrees desta execução e da sua spec.
 - `--all`: uma varredura de branches em todo o repositório.
 - `--dry-run`
 - `--force`
 
-Em todos os modos ele também exclui cada branch local cujo PR foi mesclado no commit da ponta da branch, junto com o worktree de agente limpo e desbloqueado que a contém.
+Em todos os modos ele também exclui cada branch local cujo PR foi mesclado no commit da ponta da branch, junto com o worktree de agente limpo e desbloqueado que a contém. Com `--run`, isso abrange apenas as branches da execução ou da sua spec.
+
+Nenhum modo remove um worktree que é o diretório de trabalho de uma sessão ativa: ele é mantido e informado. No Claude Code, quando a lista de sessões não pode ser lida, todos os worktrees são mantidos.
+
+Antes de um worktree ser removido, seu `.emet/` é copiado para `.emet/archive/` no diretório git comum, e o worktree é mantido quando a cópia falha. O evento de diário `cleanup` nomeia cada caminho e branch excluídos.
 
 ### `emet lock-reason`
 
@@ -261,9 +271,11 @@ Em todos os modos ele também exclui cada branch local cujo PR foi mesclado no c
 
 `emet launch <spec-id> --wave <n>`: no Claude Code, inicia uma onda como uma sessão `claude --bg` e abre sua aba do Orca conforme `handoff.launcher` (no Codex, veja [Host Codex](#host-codex)). Faz o lançamento completo (verificação de sessão duplicada, `claude --bg`, aba) e imprime `{ name, id, attach, orcaTab: { opened, reason } }`. Use-o, e não um `claude --bg` solto, sempre que quiser uma onda em outra sessão manualmente.
 
+Quando o Orca informa que a janela de desktop está `blocked`, ele ainda tenta `orca terminal create`. Uma falha ali deixa a sessão em segundo plano sem mensagem.
+
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` executa `emet gate` com as flags do gate recebidas e só inicia a próxima onda quando a decisão é `chain`.
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` executa `emet gate` com as flags do gate recebidas e só inicia a próxima onda quando a decisão é `chain`. `--wave` é o número da onda a lançar, não o da que terminou.
 
 Antes de lançar, verifica a prontidão (folga de memória do host, disco e inodes livres no repositório e em `/tmp`, a CLI `orca`) e depois confirma que a sessão filha aparece na listagem. Qualquer outra decisão, um problema de prontidão bloqueante (`low-memory`, `low-disk`, `low-inodes`, `orca-unavailable`) ou uma sessão existente para a mesma spec e onda termina com saída 1 com os motivos e não lança nada.
 
@@ -271,8 +283,10 @@ Antes de lançar, verifica a prontidão (folga de memória do host, disco e inod
 
 `emet status [--spec <id>] [--brief]` imprime Working / Checking / Ready / Needs-decision por onda como JSON mais uma linha de resumo. `emet status --help` documenta o JSON.
 
-- `--spec <id>`
+- `--spec <id>`: com `landing.unit: spec`, adiciona `specBranch`; uma branch de spec inexistente é informada como `exists: false` com saída 0.
 - `--brief`: imprime, em vez disso, no máximo três linhas: o estado geral, o que está esperando uma pessoa (se houver) e a próxima ação.
+
+Uma onda integrada e aterrissada é marcada com `landed: true` e não conta para o estado geral, mesmo quando sua execução está morta.
 
 O JSON também traz `sessions: [{sessionId, state, blocked, since, runId}]`: o último estado de atenção de cada sessão do emet deste repositório nas últimas 24 horas, excluindo as sessões `ended`. `blocked` é verdadeiro quando `state` é `needs-decision`, e `since` é o momento desse estado. Qualquer sessão bloqueada torna o `state` geral `needs-decision`, também quando não há onda ativa; a linha de resumo diz quantas sessões estão bloqueadas e `--brief` as lista na linha do que espera uma pessoa.
 
@@ -286,6 +300,8 @@ Busca e salva lições no [Engram](https://github.com/Gentleman-Programming/engr
 
 - `emet memory search --json <query> [--limit <n>]`: busca lições de execuções anteriores. Busca com `match_mode: "any"` (`--limit` tem padrão 5, máximo 20), mantém apenas as notas cuja topic key começa com `emet/<repo>/lessons/` e imprime `{available: true, results: [{id, topicKey, title, content}]}` com `content` truncado em 2000 caracteres. `<repo>` é o último segmento do caminho de `git remote get-url <repo.remote>` sem `.git`, senão o basename do worktree principal.
 - `emet memory save --json --key <spec-<id>|quick-<runId>> --run <runId> --outcome <landed|chained|hold|stop|blocked>`: lê de 1 a 5 bullets de lição (linhas `- ` de no máximo 300 caracteres cada) da entrada padrão e os acrescenta, como uma seção `## <runId> — <outcome> (<date>)`, à nota com a topic key `emet/<repo>/lessons/<key>`, ou inicia essa nota. Uma nota com mais de 20000 caracteres descarta suas seções mais antigas. Imprime `{available: true, saved: true, topicKey}`.
+
+Um id de spec pode conter hifens (`spec-AO-123`). Cada gravação registra sua própria sessão do Engram, portanto funciona com várias sessões ativas no repositório.
 
 Os dois subcomandos falam com o Engram iniciando `engram mcp --tools=agent` na raiz do repositório; o plugin do Engram não é necessário. Nunca passam um `project` ao Engram.
 
@@ -304,6 +320,9 @@ Lê o [journal de eventos](../concepts/attention-and-journal.md) e informa as ex
 - `--all`
 - `--json`
 - `--mark-baseline`: acrescenta uma linha de base; os relatórios seguintes cobrem apenas os eventos posteriores a ela, a menos que `--all` seja dado.
+- `--audit`: adiciona os comandos que falharam, as promoções cujo pull request ainda não foi mesclado, as ondas lançadas manualmente e as esperas.
+
+Todo comando `emet` acrescenta um evento `command.end` com o comando, o código de saída, o código de erro, a duração, a execução e a spec. Uma chamada `guard` que sai com 0 não é registrada.
 
 ### `emet usage`
 
@@ -315,17 +334,27 @@ Informa o uso da sessão.
 
 ### `emet handoff`
 
-`emet handoff --check <path> [--expect-skills a,b] | --render <path>` valida ou renderiza a nota `.emet/handoff-<ticket>.md` de um worker.
+`emet handoff --check [path] [--expect-skills a,b] | --render <path>` valida ou renderiza a nota `.emet/handoff-<ticket>.md` de um worker.
 
-- `--check <path>`: valida a nota. Uma verificação aprovada imprime `missing skills: …` quando a lista `missing` não está vazia.
+- `--check [path]`: valida a nota; sem caminho, o único `.emet/handoff-*.md`. Uma verificação com falha imprime o modelo a preencher. Uma verificação aprovada imprime `missing skills: …` quando a lista `missing` não está vazia.
 - `--expect-skills a,b` (somente com check): reprova a verificação para cada skill nomeada que não esteja nem na lista `loaded` nem na `missing`.
 - `--render <path>`: renderiza a nota.
+
+Uma seção começa com uma linha `key:` ou um título `## Key`, e `state` lê apenas a primeira linha.
 
 A nota pode trazer uma seção `skills:`, escrita `skills: none` ou `skills: loaded: a, b; missing: c`. Ela é exigida somente quando `state` é `done`, e qualquer outro valor reprova a verificação.
 
 ### `emet metrics`
 
-`emet metrics [--run <id>]` informa tokens, custo equivalente em API e tempo de relógio por ticket, por onda e por execução, lidos das transcrições das sessões. Também compara o orçamento de contexto estimado por ticket com o que cada worker realmente usou. Seu resumo vai ao final do relatório final da execução.
+`emet metrics --run <id> | --spec <id> [--json]` informa tokens, custo equivalente em API e tempo decorrido por worker, por onda e para toda a execução ou spec, lidos das transcrições de sessão. Também compara o orçamento de contexto estimado por ticket com o que cada worker realmente usou. O resumo vai no fim do relatório final da execução.
+
+- `--run <id>`: uma execução.
+- `--spec <id>`: todas as execuções de onda de uma spec.
+- `--json`: imprime `spec` (os totais da execução ou spec pedida), `wave`, `worker`, `missing` e `unavailable`.
+
+O tempo decorrido é dividido por causa, `byCause`: implementação, revisão, rodadas de correção, espera de CI e E2E, espera de claims ou slots, espera por uma pessoa e ociosidade. A divisão exige transcrições do Claude Code. Um número sem dados é omitido, nunca mostrado como zero.
+
+Os tickets sem transcrição são listados em `missing`. O comando sai com `1` quando não há `tickets.json` ou nenhuma transcrição.
 
 ### `emet ask`
 
@@ -357,7 +386,7 @@ Com `--wait`, a saída `0` é uma resposta, `3` um timeout de fatia e `4` expira
 - `--no-promote`: pula a etapa.
 - `--hold`: escreve o marcador `<run dir>/runs/<id>/no-promote` e imprime `{"held":true}`. Enquanto ele existir, `emet promote --spec <id>` sai com 0 com uma nota `skipped` e não abre nenhum pull request, de modo que `--no-promote` vale entre as sessões de uma spec.
 
-No modo `promote`, abre um pull request de `develop` para `main` com o título `chore: 🔖 promote develop`, espera com `emet ci --pr <n> --wait` e o mescla com um merge commit somente quando o estado é `pass`. Depois, somente se `main` traz conteúdo que `develop` não tem (a comparação `develop...main` lista ao menos um arquivo alterado; merge commits sozinhos não contam), abre um pull request de sincronização de `main` para `develop`, espera suas verificações do mesmo modo e o mescla com [`pr.mergeMethod`](configuration.md#pr) somente quando o estado é `pass`. Quando `main` traz apenas merge commits, nenhum pull request de sincronização é aberto e `syncReason` diz por quê. Um pull request de sincronização cujo estado é `fail`, `timeout` ou `env-fault`, ou cujo merge é rejeitado, permanece aberto e nunca altera o resultado do promote.
+No modo `promote`, abre um pull request de `develop` para `main` com o título `chore: 🔖 promote develop`, ou reutiliza o que já está aberto. Espera suas verificações por até 120 minutos, executa de novo uma vez cada verificação que falhou e o mescla com um merge commit somente quando o estado é `pass`. Depois, somente se `main` traz conteúdo que `develop` não tem (a comparação `develop...main` lista ao menos um arquivo alterado; merge commits sozinhos não contam), abre um pull request de sincronização de `main` para `develop`, espera suas verificações do mesmo modo e o mescla com [`pr.mergeMethod`](configuration.md#pr) somente quando o estado é `pass`. Quando `main` traz apenas merge commits, nenhum pull request de sincronização é aberto e `syncReason` diz por quê. Um pull request de sincronização cujo estado é `fail`, `timeout` ou `env-fault`, ou cujo merge é rejeitado, permanece aberto e nunca altera o resultado do promote.
 
 Acrescenta ao journal um evento `promote` com o número do pull request, `merged`, `syncPrNumber`, `syncMerged`, `syncReason`, `rule` e `reason`. `afterSpec` pode ser uma lista de regras; o modo é então escolhido a partir dos caminhos que a promoção de `develop` levaria (veja [`handoff.afterSpec`](configuration.md#handoff)), e um `git fetch` ou `git diff` que falhe faz o comando sair com 1 antes de qualquer pull request ser aberto.
 
@@ -368,6 +397,8 @@ O resultado impresso traz:
 - `syncPrNumber`: `null` quando nenhum pull request de sincronização foi aberto.
 - `syncMerged` e `syncReason`: uma frase dizendo por que um pull request de sincronização foi deixado aberto, senão `null`.
 - `deployCheck: { run, reason }`: diz se o coordenador deve executar `emet deploy-check`.
+- `failedChecks`: as verificações do pull request de promoção que falharam.
+- `error`: o que interrompeu a promoção ou a sincronização ao lançar um erro. É registrado no evento de diário `promote` junto com `failedChecks`.
 
 No modo `release`, não mescla nada e deixa o pull request da release para uma pessoa. Com `afterSpec` `none`, com `--no-promote`, com uma spec em hold, ou quando a última onda da spec foi deixada aberta ou sinalizada, sai com 0 com uma nota `skipped`. Ainda executa depois de uma última onda limpa, para que o resultado traga a decisão de `deployCheck` (no tronco `main`, a verificação de deploy roda qualquer que seja o modo). Um CI que não seja `pass` não mescla nada e sai com 1.
 
@@ -402,12 +433,14 @@ O JSON também traz duas decisões:
 
 `emet spec-branch ensure|integrate|status|sync|land|abandon --spec <id>` gerencia a branch da spec `spec/<id>` de `landing.unit: spec` (veja [`landing`](configuration.md#landing)). Todos imprimem JSON.
 
-- `ensure`: cria a branch a partir do tronco (idempotente), escreve `.emet/specs/<id>/branch.json` e se recusa quando a branch de outra spec está com checkout.
+- `ensure`: cria a branch a partir do trunk (idempotente), grava `.emet/specs/<id>/branch.json` e recusa quando a branch de outra spec está em checkout no checkout atual.
 - `integrate --wave <n> --branch <integration> --tickets a,b`: mescla a branch da onda em `spec/<id>` com `--no-ff` e os trailers `Emet-Wave` e `Emet-Tickets`, registra a onda, acrescenta `spec.integrate` e, quando `landing.pushSpecBranch` é true, envia a branch por push sem abrir um PR.
-- `status`: imprime `branch`, `tip`, as ondas e os tickets integrados e `behindTrunk`, e reconstrói o `branch.json` a partir dos trailers quando falta uma onda.
+- `status`: imprime `branch`, `tip`, as ondas e os tickets integrados e `behindTrunk`, ou `exists: false` com saída 0 quando a branch não existe. Reconstrói o `branch.json` a partir dos trailers quando falta uma onda.
 - `sync`: mescla o tronco na branch, nunca faz rebase e, em caso de conflito, aborta, lista os caminhos e sai com código diferente de zero.
 - `land [--partial]`: sincroniza e, no modo `pr`, envia a branch por push, abre um PR com uma linha `Closes` por ticket, espera suas verificações e o mescla com `landing.specMergeMethod` (um merge commit por padrão, ignorando `pr.mergeMethod`). No modo `merge`, mescla no tronco local com `--no-ff` e nunca faz push. Acrescenta `spec.land`.
 - `abandon --force`: cria a tag `abandoned/spec-<id>`, apaga a branch, acrescenta `spec.abandon` e redefine os tickets integrados de um tracker local para `ready-for-agent`; sem `--force`, se recusa.
+
+`integrate`, `sync` e `land` também funcionam quando outro worktree limpo mantém `spec/<id>`: esse worktree é avançado por fast-forward. Quando um push falha, a mensagem diz que o merge é local e como executar de novo.
 
 `emet tracker frontier` conta os tickets listados em `branch.json` como bloqueadores fechados, e `emet status` ganha `specBranch` (`branch`, `tip`, `integratedWaves`).
 
@@ -421,7 +454,7 @@ Com `specs.enabled` ligado, o coordenador escreve os deltas e o executa uma vez 
 
 ### `emet map`
 
-`emet map [--refresh]` escreve um resumo de uma base de código existente (stack, estrutura, convenções, testes, hotspots) em `docs/agents/codebase.md` (`map.path`), carimbado com o SHA do commit a partir do qual foi construído. O mesmo commit sempre produz o mesmo arquivo.
+`emet map [--refresh]` escreve um resumo de uma base de código existente (stack, estrutura, convenções, testes, hotspots) em `docs/agents/codebase.md` (`map.path`), carimbado com o SHA do commit a partir do qual foi construído. O mesmo commit sempre produz o mesmo arquivo. Quando apenas o carimbo mudaria, o arquivo não é reescrito.
 
 - `--refresh`
 - `--stale`: sai com 1 quando o HEAD passou do carimbo, e o `emet preflight` avisa nesse caso.
@@ -430,6 +463,8 @@ Com `specs.enabled` ligado, o coordenador escreve os deltas e o executa uma vez 
 ### `emet guard`
 
 O hook `PreToolUse` do Claude Code; lê o JSON do hook na entrada padrão (a forma do Codex está em [Host Codex](#host-codex)). O `emet self install` o conecta em `~/.claude/settings.json`. Bloqueia um punhado de gatilhos conhecidos de falhas em execuções sem supervisão (veja `emet/src/guard.ts`).
+
+Dentro de um worktree de worker, também nega `playwright test` e scripts `e2e` do pacote, como `bun run test:e2e`. O coordenador executa o E2E uma vez por onda, na integração dela.
 
 ## Tracker local
 
@@ -443,7 +478,7 @@ Com `tracker.kind: "local"`, specs e tickets são arquivos markdown em `.scratch
 
 #### `emet tracker close`
 
-Com `tracker.kind: "github"`, `emet tracker close <ticket>... [--pr <n>]` fecha cada ticket (`CLA-<n>`, `#<n>` ou um número puro) com `gh issue close --reason completed`, verifica seu estado e informa `closed` ou `already-closed`.
+Com `tracker.kind: "github"`, `emet tracker close <ticket>... [--pr <n>]` fecha cada ticket (`CLA-<n>`, `#<n>` ou um número puro) com `gh issue close --reason completed`, verifica seu estado e informa `closed` ou `already-closed`. Um id que corresponda a `ticket.idPattern` também é aceito.
 
 - `--pr <n>`: adiciona o comentário "Landed in #<n>".
 
@@ -461,6 +496,8 @@ Com `landing.unit: "wave"`, uma onda é um PR; com `"spec"`, um PR cobre todas a
 
 - `--rerun-flakes`: reexecuta cada verificação que falhou uma vez com `gh run rerun --failed`; uma verificação que passa na reexecução é um Flake.
 - `--timeout-minutes <m>`
+
+Somente a última execução de uma verificação conta, portanto uma execução cancelada e substituída por uma bem-sucedida não é uma falha. Um `pass` é retido até que terminem as verificações criadas para o próprio pull request, ou por 2 minutos quando nenhuma é registrada.
 
 Um PR sem verificações é `pass` com `noChecks: true`. Saída `0` pass, `1` fail ou env-fault, `3` timeout. `env-fault` significa verificações que terminaram em `STARTUP_FAILURE` ou ficaram na fila por tempo demais: um CI que nunca rodou, não uma falha de código.
 
@@ -493,11 +530,17 @@ Com `EMET_AGENT_HOST=codex`, o `emet guard` lê a entrada de hook do Codex, veri
 
 ## Gates e registros
 
-As fases não decidem sozinhas quando um ticket está pronto, é mesclável ou vale uma nova tentativa. Elas chamam um comando da CLI que lê um registro em disco e imprime a decisão. Os registros de execução ficam em `.emet/runs/<run-id>/` e o ledger de revisão em `.emet/review/`, no checkout principal, não no worktree de um worker. Os comandos abaixo estão listados na ordem do pipeline.
+As fases não decidem sozinhas quando um ticket está concluído, pode ser mesclado ou merece nova tentativa. Elas chamam um comando da CLI que lê um registro em disco e imprime a decisão. Os registros de execução ficam em `.emet/runs/<run-id>/` no checkout principal, não no worktree de um worker. O livro de revisão fica em `.emet/review/` no diretório git comum, de modo que todos os worktrees o compartilham. Os comandos abaixo estão listados na ordem do pipeline.
 
 ### `emet validate`
 
-Antes da aprovação: `emet validate --spec <id> | --file <plan.json>` executa a validação do plano.
+Antes da aprovação, `emet validate` executa a validação do plano. Aceita uma de três entradas:
+
+- `--file <plan.json>`: o texto da spec e os tickets em um só arquivo.
+- `--file <spec.md> --tickets <tickets.json>`: um arquivo de spec em markdown, que também serve para um repositório Linear.
+- `--spec <id> --tickets <tickets.json>`: lê a spec do tracker.
+
+Ela verifica:
 
 - Todo `S#` é coberto por pelo menos um ticket e tem um cenário de aceitação.
 - Todo ticket cobre pelo menos um `S#`.
@@ -510,7 +553,7 @@ O `emet preflight` o executa de novo sobre o plano aprovado.
 
 ### `emet approve`
 
-Aprovação: `emet approve --run <id> --spec <file>` escreve `approval.json` com os hashes da spec e da lista de tickets. O despacho se recusa se qualquer um dos dois mudar depois (`--check`).
+Aprovação: `emet approve --run <id> --spec <file> [--tickets <file>]` grava `approval.json` com os hashes da spec e da lista de tickets. Ambos são caminhos de arquivo, e `--tickets` é por padrão o `tickets.json` da execução. Nada é gravado quando `emet validate` os rejeitaria. O dispatch recusa se algum deles mudou depois (`--check`).
 
 - `--quick`: também escreve `"mode": "quick"`, o que torna a unidade de aterrissagem `wave` para essa execução. Sem ele, o campo fica ausente e registros mais antigos ainda passam em `--check`.
 
@@ -520,35 +563,48 @@ Criação de tickets: `emet materialize-log --run <id> --record/--lookup` salva 
 
 ### `emet results`
 
-Worker concluído: `emet results --run <id> --write/--read <ticket>`. Os workers escrevem um arquivo de resultado local (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED` ou `NEEDS_CONTEXT`, mais uma linha `Risk:`). Somente o coordenador escreve no tracker.
+Worker concluído: `emet results --run <id> --write/--read <ticket>`. Os workers escrevem um arquivo de resultado local (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED` ou `NEEDS_CONTEXT`, mais uma linha `Risk:`). Somente o coordenador escreve no tracker. Um resultado `DONE` ou `DONE_WITH_CONCERNS` é recusado enquanto a nota de passagem do worktree não passar em `handoff --check`.
 
 ### `emet verify`
 
 Depois de cada worker: `emet verify <ticket> --run <id>` verifica que existem commits além da linha de base do despacho, que todo caminho alterado está dentro das superfícies de edição do ticket, que a nota de handoff passa em `handoff --check` e que `commands.workerScopedSuite` passa. Revisão e merge se recusam a aceitar um ticket sem um registro de aprovação.
 
+### `emet self-check`
+
+`emet self-check [--json]` executa uma vez cada entrada de [`commands.selfCheck`](configuration.md#commands) e espera por ela. Imprime apenas as falhas, com as últimas linhas de cada uma, e o caminho do log completo, `.emet/self-check.log`. Sai com `0` quando tudo passa, `1` quando algo falha e `2` quando nada foi executado.
+
 ### `emet review-package`
 
-Entrada da revisão: `emet review-package <base> <head> --out <file>` empacota o diff para o revisor, que o recebe como um caminho de arquivo. Sai com 3 se o intervalo está vazio ou não é descendente de base.
+Entrada da revisão: `emet review-package <base> <head> --out <file>` empacota o diff para o revisor, que o recebe como um caminho de arquivo. Sai com 3 se o intervalo está vazio ou não é descendente de base. Um arquivo excluído mostra apenas o cabeçalho, sem o conteúdo.
+
+- `--per-ticket`: grava um pacote por ticket nomeado em uma linha `Refs:` nos corpos dos commits, e um para os commits que não nomeiam nenhum. `--out` passa a ser um diretório.
 
 ### `emet review`
 
 Revisão: `emet review --ticket <t> --findings <file>` mantém o ledger de achados e aplica a ordem de triagem (`intent_gap` → `bad_plan` → `patch` → `defer`) e o limite de rodadas.
 
 - `--base <ref>`: resolve `<ref>` para um sha na primeira rodada e o armazena; as rodadas seguintes o reutilizam, e um sha diferente sai com 2 nomeando o armazenado. Um achado em uma linha que o diff `<base>..HEAD` não adicionou nem alterou é armazenado com `preexisting: true`, e o `emet gate` não o conta como bloqueante.
+- `--head <ref>`: lê o diff e as evidências de cobertura em `<ref>` em vez de `HEAD` e da árvore de trabalho.
+- `--run <id>`, `--spec <id>`: ao registrar, são armazenados com o livro.
 - `--findings <file>`: os achados aceitam os campos opcionais `s: "S<n>"` (o requisito em questão), `userOption: "S<n>"` e `agreement: "both"` ou `"single"`. Um achado `userOption` contradiz um requisito `(user option)`: é sempre bloqueante, mesmo quando preexistente, e com `gate.onHold: fix-and-continue` ele fica em hold com `next: fix-findings`. Um `userOption` que não seja string sai com 2.
-- `--coverage <file or -> [--expect S1,S3]`: armazena um array JSON de veredictos de Coverage `{s, verdict, test:{file,name}}` (`verdict`: `met`, `partial`, `unmet`) como o `coverage` do ledger, substituindo o anterior, e não usa nenhuma rodada de revisão. Abre um achado `VG-S<n>` (major, `patch`) para cada `met` cujo `test` está ausente, cujo arquivo não existe ou não contém `test.name`, e para cada S# de `--expect` sem veredicto. Um achado `VG-` só é fechado quando um `--coverage` posterior deixa de produzi-lo ou um veredicto de recheck o resolve, nunca por estar ausente de uma rodada de `--findings`. Imprime `{coverage, open}` e sai com 1 enquanto houver algum achado aberto; não executa testes.
+- `--coverage <file or -> [--expect S1,S3]`: armazena um array JSON de veredictos de cobertura `{s, verdict, test:{file,name}}` (`verdict`: `met`, `partial`, `unmet`) como o `coverage` do livro, substituindo o anterior, sem consumir rodada de revisão. Abre um achado `VG-S<n>` (major, `patch`) para cada `met` sem prova e para cada S# de `--expect` sem veredicto.
+
+  A prova é um `test` cujo arquivo contém `test.name`, ou uma string `evidence` (`path`, `path:line` ou `path:from-to`) que exista, para o que nenhum teste consegue mostrar. `test.name` pode ser um título folha ou um qualificado pelos títulos `describe`, e um `test` com campo vazio conta como ausente.
+
+  Um achado `VG-` só é fechado quando um `--coverage` posterior não o produz mais ou um veredicto de recheck o resolve, nunca por estar ausente de uma rodada `--findings`. Imprime `{coverage, open}` e sai com 1 enquanto houver achado aberto; não executa testes.
+
 - `--merge <a.json> <b.json>` (sem `--ticket`): imprime um único array de achados mesclado para `--findings -`. Dois achados formam um par quando compartilham `s` ou compartilham `file` com linhas a no máximo 3 de distância, e um par mantém o `id` do primeiro arquivo, a maior severidade e `agreement: "both"`. Um achado sem par recebe `agreement: "single"`, com um id em colisão do segundo arquivo prefixado com `X-`; um achado `userOption` nunca é descartado.
-- `--recheck --verdicts <file>`: encerra uma rodada de correção. Somente os achados abertos quando ela começou são avaliados, um achado só se torna `resolved` por um veredicto, e o recheck conta contra `budgets.fixRounds` (saída 1 nomeando o limite quando esgotado).
+- `--recheck --verdicts <file>`: encerra uma rodada de correção. Somente os achados abertos quando ela começou são avaliados, um achado só se torna `resolved` por um veredicto, e o recheck conta contra `budgets.fixRounds` (saída 1 nomeando o limite quando esgotado). Veredictos que só nomeiam achados fechados não mudam nada.
 - `--escalate`: passa para o próximo nível de modelo.
-- `--rule` e `--rulings`: registram e listam as "Rulings I made" para o relatório e o corpo do PR.
+- `--rule` e `--rulings`: registram e listam as "Rulings I made" para o relatório e o corpo do PR. `--rulings` aceita `--ticket <t>`, ou `--run <id>` ou `--spec <id>` para agregar os dos seus tickets.
 
 ### `emet gate`
 
-Merge ou encadeamento: `emet gate <ticket> --tier … --ci … --integration …` imprime `merge`, `hold`, `chain`, `stop` ou `defer` como JSON com seus motivos. Lê o registro de verificação, os achados abertos, o nível de risco, o CI, a suíte de integração e os orçamentos. Um `hold` traz `next`: `fix-findings`, `rerun-failed-specs`, `rerun-ci` ou `report-infrastructure`. Veja [`gate`](configuration.md#gate).
+Merge ou encadeamento: `emet gate <ticket> --tier … --ci … --integration …` imprime `merge`, `hold`, `chain`, `stop` ou `defer` como JSON com seus motivos. Lê o registro de verificação, os achados abertos, o nível de risco, o CI, a suíte de integração e os orçamentos. Um `hold` traz `next`: `fix-findings`, `rerun-failed-specs`, `rerun-ci` ou `report-infrastructure`. Veja [`gate`](configuration.md#gate). Sem `--run`, usa a execução do ticket com o dispatch mais recente que o cleanup não fechou.
 
 - `--no-record`: mantém a decisão fora do journal.
 
-Depois que as branches de uma onda são mescladas entre si, `commands.fullSuite` roda uma vez na branch de integração. Uma execução vermelha bloqueia o PR e o `autoChain`. O gate recebe o resultado como `--integration`. Para os orçamentos que o gate lê, veja [`budgets`](configuration.md#budgets).
+Depois que as branches de uma onda são mescladas entre si, `commands.fullSuite` roda uma vez na branch de integração. Uma execução vermelha bloqueia o PR e o `autoChain`. O gate recebe o resultado como `--integration`. Para os orçamentos que o gate lê, veja [`budgets`](configuration.md#budgets). Com `landing.unit: spec`, uma onda limpa que não é a última pode dar `chain` com `--integration none`; `fail` e `pending` continuam bloqueando. A última onda fica em `hold` sem um resultado quando `commands.fullSuite` está configurado.
 
 ## Códigos de saída
 

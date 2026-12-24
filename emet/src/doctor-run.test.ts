@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 
-import { run } from "./doctor";
+import { findHostWarnings, formatHostWarnings, run } from "./doctor";
 
 let root: string;
 
@@ -65,6 +65,14 @@ describe("doctor run()", () => {
     expect(output).toContain(`${plain}: not a git repository — skipped`);
     expect(output).toContain("0/0 repos clean (1 skipped, not a git repo).");
     expect(output).toContain("Host resources:");
+  }, 60_000);
+
+  test("host warnings are printed and do not fail a sweep", async () => {
+    const plain = path.join(root, "plain");
+    mkdirSync(plain);
+    const output = await runDoctor([plain]);
+    expect(output).toContain(formatHostWarnings(findHostWarnings()));
+    expect(output.includes("Host (warning only):")).toBe(findHostWarnings().length > 0);
   }, 60_000);
 
   test("a git repository without a config is reported with the init hint", async () => {

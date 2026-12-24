@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -13,7 +13,7 @@ import path from "node:path";
  * `run(['--check', path])`/`run(['--render', path])` and asserted against
  * captured stdout/stderr and `process.exitCode`.
  */
-import { run } from "./handoff";
+import { handoffTemplate, run } from "./handoff";
 
 let directory: string;
 let logs: string[];
@@ -279,9 +279,112 @@ describe("emet handoff --check", () => {
   });
 
   test("usage error on a missing path or unknown mode", async () => {
-    await run(["--check"]);
+    await run(["--render"]);
     expect(process.exitCode).toBe(1);
     expect(errors.join("\n")).toMatch(/usage: emet handoff/);
+  });
+});
+
+describe("handoff template and lenient check", () => {
+  test("the template passes the check as written and is within budget", async () => {
+    const filePath = await writeHandoff("AO-340", handoffTemplate());
+    await run(["--check", filePath]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  test("accepts ## headings and reads one line for state", async () => {
+    const content = [
+      "## State",
+      "",
+      "done",
+      "all tests green",
+      "## Done",
+      "wired the route",
+      "## Next:",
+      "nothing",
+      "## Dead-ends",
+      "none",
+      "## Invariants",
+      "cookie is httpOnly",
+      "## Files",
+      "src/a.ts",
+      "## Commands",
+      "bun test",
+      "## Skills",
+      "none",
+    ].join("\n");
+    const filePath = await writeHandoff("AO-341", content);
+    await run(["--check", filePath]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  test("accepts CRLF line endings", async () => {
+    const filePath = await writeHandoff("AO-342", VALID_HANDOFF.replaceAll("\n", "\r\n"));
+    await run(["--check", filePath]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  test("an empty duplicate section does not erase an earlier filled one", async () => {
+    const filePath = await writeHandoff("AO-343", `${VALID_HANDOFF}\n## Done\n`);
+    await run(["--check", filePath]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  test("a later duplicate section wins", async () => {
+    const filePath = await writeHandoff("AO-344", `${VALID_HANDOFF}\nstate: paused`);
+    await run(["--check", filePath]);
+    expect(errors.join("\n")).toMatch(/"state: paused" is not one of/);
+  });
+
+  test("prints the template before the problems on failure", async () => {
+    const filePath = await writeHandoff("AO-345", "state: bogus\n");
+    await run(["--check", filePath]);
+    const combined = errors.join("\n");
+    expect(combined).toContain(handoffTemplate());
+    expect(combined.indexOf(handoffTemplate())).toBeLessThan(combined.indexOf("--check failed"));
+  });
+
+  describe("--check without a path", () => {
+    let originalCwd: string;
+
+    beforeEach(() => {
+      originalCwd = process.cwd();
+      mkdirSync(path.join(directory, ".emet"));
+      process.chdir(directory);
+    });
+
+    afterEach(() => {
+      process.chdir(originalCwd);
+    });
+
+    test("picks the only handoff note", async () => {
+      await Bun.write(path.join(directory, ".emet", "handoff-AO-1.md"), VALID_HANDOFF);
+      await run(["--check", "--expect-skills", ""]);
+      expect(process.exitCode).toBe(0);
+      expect(logs.join("\n")).toContain("handoff-AO-1.md");
+    });
+
+    test("fails and names the notes when there are several", async () => {
+      await Bun.write(path.join(directory, ".emet", "handoff-AO-1.md"), VALID_HANDOFF);
+      await Bun.write(path.join(directory, ".emet", "handoff-AO-2.md"), VALID_HANDOFF);
+      await run(["--check"]);
+      expect(process.exitCode).toBe(1);
+      expect(errors.join("\n")).toMatch(/handoff-AO-1\.md[\s\S]*handoff-AO-2\.md/);
+    });
+
+    test("the emet CLI accepts --check without a path", async () => {
+      await Bun.write(path.join(directory, ".emet", "handoff-AO-1.md"), VALID_HANDOFF);
+      const entry = path.join(import.meta.dirname, "..", "bin", "emet.ts");
+      const result = Bun.spawnSync(["bun", entry, "handoff", "--check"], { cwd: directory });
+      expect(result.stdout.toString()).toContain("--check OK");
+      expect(result.exitCode).toBe(0);
+    });
+
+    test("fails when there is no note", async () => {
+      await run(["--check"]);
+      expect(process.exitCode).toBe(1);
+      expect(errors.join("\n")).toContain("no .emet/handoff-*.md");
+    });
   });
 });
 

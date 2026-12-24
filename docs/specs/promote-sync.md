@@ -51,3 +51,33 @@ Source: #978 S4
 
 - **WHEN** only the earlier path holds a marker
 - **THEN** the spec is held
+
+### Requirement: Merges wait for the pull request's own checks
+
+Source: #1141 S3
+
+`emet promote` and `spec-branch land` merge only after checks created for the pull request itself have finished.
+
+#### Scenario: Merges wait for the pull request's own checks
+
+WHEN the first rollup holds only older green checks THEN the wait does not return `pass`.
+
+### Requirement: Only the latest run of a check counts
+
+Source: #1141 S4
+
+Only the latest run of a check counts; a superseded cancelled run is not a failure.
+
+#### Scenario: Only the latest run of a check counts
+
+WHEN a cancelled run is followed by a successful one of the same check THEN the state is `pass`.
+
+### Requirement: Promote resumes an open promotion
+
+Source: #1141 S5
+
+`emet promote` reuses an open promotion pull request, waits up to 120 minutes, reruns flakes once, and records `failedChecks` and any error.
+
+#### Scenario: Promote resumes an open promotion
+
+WHEN a promotion PR is already open THEN `promote` reuses it.

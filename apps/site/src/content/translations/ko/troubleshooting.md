@@ -2,7 +2,7 @@
 title: 문제 해결
 description: emet doctor와 emet preflight의 실패를 눈에 보이는 증상별로 묶어, 각각의 원인과 해결 방법을 설명합니다.
 seoTitle: emet doctor와 preflight 문제 해결
-sourceHash: 459018815038cdc0
+sourceHash: c82ec8e2c28c92a7
 ---
 
 `emet doctor`와 `emet preflight`의 실패를 눈에 보이는 증상별로 묶어, 각각의 원인과 해결 방법을 정리했습니다. 용어는 [GLOSSARY.md](../GLOSSARY.md)를 따릅니다. 점검들이 어떻게 맞물리는지는 [아키텍처](concepts/architecture.md)를 참고하세요.
@@ -23,6 +23,12 @@ sourceHash: 459018815038cdc0
 - [잠긴 워크트리가 예상보다 적습니다](#잠긴-워크트리가-예상보다-적습니다)
 - [티켓이 여러 워크트리 또는 브랜치에서 클레임되어 있습니다](#티켓이-여러-워크트리-또는-브랜치에서-클레임되어-있습니다)
 - [requiredCommands not on PATH](#requiredcommands-not-on-path)
+- [워커 워크트리에서 E2E 명령이 거부됨](#워커-워크트리에서-e2e-명령이-거부됨)
+- [DONE 결과가 거부됨](#done-결과가-거부됨)
+- [cleanup이 병합된 워크트리를 남김](#cleanup이-병합된-워크트리를-남김)
+- [spec 브랜치 푸시에 실패함](#spec-브랜치-푸시에-실패함)
+- [프로모션의 풀 리퀘스트가 열린 채로 남음](#프로모션의-풀-리퀘스트가-열린-채로-남음)
+- [doctor가 호스트를 경고함](#doctor가-호스트를-경고함)
 - [Codex 호스트](#codex-호스트)
 - [확인](#확인)
 - [함께 보기](#함께-보기)
@@ -130,6 +136,7 @@ sourceHash: 459018815038cdc0
 
 1. `git worktree list --porcelain`을 실행해 잠긴 항목을 확인하세요.
 2. `emet lock-reason`을 실행해 기대하는 사유 형식을 확인하고, 그 사유로 워커의 워크트리를 다시 잠그세요.
+3. 워커가 아직 부트스트랩 중이면 `emet preflight --run <id> --post-dispatch --wait`를 실행합니다.
 
 ## 티켓이 여러 워크트리 또는 브랜치에서 클레임되어 있습니다
 
@@ -153,6 +160,73 @@ sourceHash: 459018815038cdc0
 
 1. 지정된 바이너리를 설치하세요.
 2. 또는 더 이상 필요하지 않다면 `preflight.requiredCommands`에서 제거하세요.
+
+## 워커 워크트리에서 E2E 명령이 거부됨
+
+**증상:** `emet guard: … runs E2E, which is denied inside a worker worktree`.
+
+**원인:** guard는 워커 워크트리에서 `playwright test`와 `e2e` 패키지 스크립트를 거부합니다. E2E는 웨이브를 통합할 때 웨이브당 한 번 실행됩니다.
+
+**해결:**
+
+1. 워커에서는 E2E 실행을 보류로 보고합니다.
+2. 웨이브를 통합할 때 코디네이터가 실행하게 합니다.
+
+## DONE 결과가 거부됨
+
+**증상:** `emet results: DONE refused, fix the handoff note first`.
+
+**원인:** 워크트리의 핸드오프 노트가 `handoff --check`를 통과하지 못합니다.
+
+**해결:**
+
+1. `emet handoff --check`를 실행합니다. 문제를 나열하고 채워야 할 템플릿을 출력합니다.
+2. 노트를 고친 다음 `emet results --write`를 다시 실행합니다.
+
+## cleanup이 병합된 워크트리를 남김
+
+**증상:** `Kept N worktree(s) a session may be working in`과 `working directory of a live session` 또는 `live sessions could not be read`.
+
+**원인:** `emet cleanup`은 활성 세션이 작업 중인 워크트리를 제거하지 않으며, Claude Code에서 세션 목록을 읽을 수 없으면 어떤 워크트리도 제거하지 않습니다.
+
+**해결:**
+
+1. 세션을 끝내거나 워크트리 밖으로 옮깁니다.
+2. 목록을 읽을 수 없으면 `claude agents --json`이 작동하는지 확인합니다.
+3. `emet cleanup`을 다시 실행합니다.
+
+## spec 브랜치 푸시에 실패함
+
+**증상:** `pushing spec/<id> failed: …` 다음에 `the merge is local in spec/<id>`.
+
+**원인:** spec 브랜치로의 병합은 성공했고 푸시만 실패했습니다.
+
+**해결:**
+
+1. 푸시가 알려 주는 문제를 해결합니다.
+2. 메시지에 나온 명령을 실행합니다.
+
+## 프로모션의 풀 리퀘스트가 열린 채로 남음
+
+**증상:** `emet promote`가 1로 종료하거나 `emet insights --audit`에 병합되지 않은 프로모션이 표시됩니다.
+
+**원인:** 검사가 실패했거나 시간이 초과되었거나 `gh` 호출이 예외를 던졌습니다.
+
+**해결:**
+
+1. `emet promote` 출력의 `failedChecks`와 `error`를 확인합니다.
+2. 원인을 고치고 `emet promote --spec <id>`를 다시 실행합니다. 열려 있는 풀 리퀘스트를 재사용합니다.
+
+## doctor가 호스트를 경고함
+
+**증상:** `emet doctor`의 `Host (warning only)` 블록: `no swap`, `tmpfs <mount> can grow to …` 또는 `the kernel OOM killer has killed …`.
+
+**원인:** 이 조건들은 모두 메모리 부족으로 워커가 강제 종료되는 원인입니다.
+
+**해결:**
+
+1. 스왑을 추가하거나 표시된 tmpfs를 줄입니다. 둘 다 root가 필요합니다.
+2. OOM kill이 발생한 뒤에는 [`concurrency.maxLiveWorkers`](reference/configuration.md#concurrency)를 낮춥니다.
 
 ## Codex 호스트
 

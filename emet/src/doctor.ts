@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -362,6 +362,94 @@ export function findJournalFilesystemFindings(env?: Env, mountsText?: string | n
 export function formatJournalFindings(findings: readonly string[]): string {
   if (findings.length === 0) return "";
   return `\nJournal (warning only):\n${findings.map((line) => `  - ${line}`).join("\n")}`;
+}
+
+/** What {@link findHostWarnings} reads; `null` means unreadable, as on macOS. All of it needs no root. */
+export interface HostProbes {
+  readonly meminfoText: string | null;
+  readonly vmstatText: string | null;
+  readonly mountsText: string | null;
+  readonly filesystemBytes: (mountPoint: string) => number | null;
+}
+
+/** Below the kernel's 50% default for `/tmp`, above the 10% systemd gives `/run`. */
+const LARGE_TMPFS_RAM_FRACTION = 0.4;
+
+/** Mounted at 50% of RAM on every Linux host and holds shared memory, not scratch files. */
+const IGNORED_TMPFS_MOUNT_POINTS: ReadonlySet<string> = new Set(["/dev/shm"]);
+
+function readProcText(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function readFilesystemBytes(mountPoint: string): number | null {
+  try {
+    const stats = statfsSync(mountPoint);
+    return stats.blocks * stats.bsize;
+  } catch {
+    return null;
+  }
+}
+
+function readHostProbes(): HostProbes {
+  return {
+    meminfoText: readProcText("/proc/meminfo"),
+    vmstatText: readProcText("/proc/vmstat"),
+    mountsText: readMountsText(),
+    filesystemBytes: readFilesystemBytes,
+  };
+}
+
+function readCounter(text: string | null, name: string): number | null {
+  const match = new RegExp(`^${name}:?\\s+(\\d+)`, "m").exec(text ?? "");
+  return match ? Number(match[1]) : null;
+}
+
+function findLargeTmpfsWarnings(probes: HostProbes): string[] {
+  const totalKib = readCounter(probes.meminfoText, "MemTotal");
+  if (totalKib === null) return [];
+  const totalBytes = totalKib * 1024;
+  const mountPoints = (probes.mountsText ?? "").split("\n").flatMap((line) => {
+    const [, mountPoint, type] = line.split(" ");
+    return mountPoint !== undefined && type === "tmpfs"
+      ? [mountPoint.replaceAll("\\040", " ")]
+      : [];
+  });
+  return [...new Set(mountPoints)].flatMap((mountPoint) => {
+    if (IGNORED_TMPFS_MOUNT_POINTS.has(mountPoint)) return [];
+    const size = probes.filesystemBytes(mountPoint);
+    if (size === null || size < totalBytes * LARGE_TMPFS_RAM_FRACTION) return [];
+    return [
+      `tmpfs ${mountPoint} can grow to ${formatGiB(size)} GiB of ${formatGiB(totalBytes)} GiB RAM; files written there take memory from workers`,
+    ];
+  });
+}
+
+/**
+ * Host conditions that get workers killed: no swap, a large tmpfs and kernel
+ * OOM kills since boot. Never part of {@link isReportClean}.
+ */
+export function findHostWarnings(probes: HostProbes = readHostProbes()): string[] {
+  const warnings: string[] = [];
+  if (readCounter(probes.meminfoText, "SwapTotal") === 0) {
+    warnings.push("no swap; the kernel kills processes as soon as RAM runs out");
+  }
+  warnings.push(...findLargeTmpfsWarnings(probes));
+  const oomKills = readCounter(probes.vmstatText, "oom_kill") ?? 0;
+  if (oomKills > 0) {
+    warnings.push(`the kernel OOM killer has killed ${oomKills} process(es) since boot`);
+  }
+  return warnings;
+}
+
+/** The `Host (warning only)` block, or an empty string when there is nothing to warn about. */
+export function formatHostWarnings(warnings: readonly string[]): string {
+  if (warnings.length === 0) return "";
+  return `\nHost (warning only):\n${warnings.map((line) => `  - ${line}`).join("\n")}`;
 }
 
 async function readRawConfig(repoRoot: string): Promise<unknown> {
@@ -1600,6 +1688,8 @@ async function main(targets: readonly string[]): Promise<void> {
 
   const journalBlock = formatJournalFindings(findJournalFilesystemFindings());
   if (journalBlock !== "") console.log(journalBlock);
+  const hostBlock = formatHostWarnings(findHostWarnings());
+  if (hostBlock !== "") console.log(hostBlock);
 
   const installDrift = [
     ...(await findInstallDrift(os.homedir())),
@@ -1623,13 +1713,31 @@ async function main(targets: readonly string[]): Promise<void> {
     `\n${cleanCount}/${gitRepoCount} repos clean (${reports.length - gitRepoCount} skipped, not a git repo).`,
   );
 
-  const exitClean =
-    cleanCount === gitRepoCount &&
-    cliFlagFindings.length === 0 &&
-    globalPluginCheck.status !== "unsatisfied" &&
-    globalForgeAgentsCheck.status !== "unsatisfied" &&
-    skillsChecks.every((check) => check.status !== "unsatisfied");
+  const exitClean = isExitClean({
+    allReposClean: cleanCount === gitRepoCount,
+    cliFlagFindings,
+    checks: [globalPluginCheck, globalForgeAgentsCheck, ...skillsChecks],
+  });
   process.exitCode = exitClean ? 0 : 1;
+}
+
+/**
+ * Decides doctor's exit status: clean only when every repo is, no CLI flag is
+ * missing and no dependency check is unsatisfied.
+ *
+ * @param input The verdicts gathered by the run.
+ * @returns Whether doctor exits 0.
+ */
+export function isExitClean(input: {
+  readonly allReposClean: boolean;
+  readonly cliFlagFindings: readonly string[];
+  readonly checks: readonly { readonly status: string }[];
+}): boolean {
+  return (
+    input.allReposClean &&
+    input.cliFlagFindings.length === 0 &&
+    input.checks.every((check) => check.status !== "unsatisfied")
+  );
 }
 
 export async function run(argv: string[]): Promise<void> {

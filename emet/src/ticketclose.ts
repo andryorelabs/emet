@@ -1,3 +1,5 @@
+import { loadForgeConfigWithDefaults, resolveRepoRoot } from "./config";
+
 interface GhResult {
   readonly exitCode: number;
   readonly stdout: string;
@@ -23,14 +25,24 @@ export interface TicketCloseResult {
 const TICKET_PATTERN = /^(?:CLA-|#)?(\d+)$/;
 
 /**
- * Extracts the GitHub issue number from `CLA-<n>`, `#<n>` or a bare `<n>`.
- * Anything else, or a zero, is `null`.
+ * Extracts the GitHub issue number from `CLA-<n>`, `#<n>`, a bare `<n>`, or an
+ * id matching the configured `idPattern` that ends in `<n>`. Anything else, or
+ * a zero, is `null`.
  */
-export function parseIssueNumber(ticket: string): number | null {
-  const match = TICKET_PATTERN.exec(ticket.trim());
+export function parseIssueNumber(ticket: string, idPattern?: string): number | null {
+  const id = ticket.trim();
+  const configured =
+    idPattern !== undefined && new RegExp(idPattern).test(id) ? /(\d+)$/.exec(id) : null;
+  const match = TICKET_PATTERN.exec(id) ?? configured;
   if (match === null) return null;
   const issue = Number(match[1]);
   return Number.isSafeInteger(issue) && issue > 0 ? issue : null;
+}
+
+async function configuredIdPattern(): Promise<string | undefined> {
+  const root = await resolveRepoRoot();
+  if (!root) return undefined;
+  return (await loadForgeConfigWithDefaults(root)).config.ticket.idPattern;
 }
 
 /** The real runner: spawns `gh` and captures its output. */
@@ -58,8 +70,9 @@ async function closeOne(
   ticket: string,
   options: TicketCloseOptions,
   gh: GhRunner,
+  idPattern: string | undefined,
 ): Promise<TicketCloseResult> {
-  const issue = parseIssueNumber(ticket);
+  const issue = parseIssueNumber(ticket, idPattern);
   if (issue === null) {
     return { ticket, issue, outcome: "failed", detail: `"${ticket}" is not a ticket id` };
   }
@@ -101,9 +114,10 @@ export async function closeGithubTickets(
   gh: GhRunner,
 ): Promise<readonly TicketCloseResult[]> {
   const results: TicketCloseResult[] = [];
+  const idPattern = await configuredIdPattern();
   for (const ticket of tickets) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: a repeated ticket must see the earlier close
-    results.push(await closeOne(ticket, options, gh));
+    results.push(await closeOne(ticket, options, gh, idPattern));
   }
   return results;
 }

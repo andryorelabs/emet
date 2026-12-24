@@ -294,3 +294,12 @@ describe("value flags without a value", () => {
     },
   );
 });
+
+describe("command.end", () => {
+  test("insights --audit lists a command that exited non-zero", () => {
+    expect(runCli(["status", "--bogus"]).exitCode).toBe(2);
+    const audit = runCli(["insights", "--audit", "--all"]);
+    expect(audit.exitCode).toBe(0);
+    expect(audit.stdout).toContain("status exit=2 code=usage");
+  });
+});

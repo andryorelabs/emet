@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { isAgentWorktreeFor } from "./guard-codex";
 import { BINARY, LEGACY_RUN_DIR, RUN_DIR } from "./names";
 
 const RUN_DIRECTORIES: readonly string[] = [RUN_DIR, LEGACY_RUN_DIR];
@@ -219,8 +220,11 @@ function matchRules(segment: string): string | null {
   return SQL_UPPERCASE.test(segment) ? "DROP/TRUNCATE" : null;
 }
 
-/** Returns the matched rule's label when `command` contains a destructive operation, even wrapped. */
-export function findDestructiveOperation(command: string): string | null {
+/**
+ * Runs `match` over every segment of `command` that can execute, skipping inert
+ * commands and data heredoc bodies, and returns the first non-null result.
+ */
+function scanCommand(command: string, match: (segment: string) => string | null): string | null {
   const pipedToShell = PIPED_TO_SHELL.test(command);
   let heredocTerminator: string | null = null;
   let skipHeredocBody = false;
@@ -234,12 +238,12 @@ export function findDestructiveOperation(command: string): string | null {
       if (segment.trim().length === 0) continue;
       if (!inBody && isInertSegment(segment) && !pipedToShell) {
         for (const body of substitutionBodies(segment)) {
-          const found = findDestructiveOperation(body);
+          const found = scanCommand(body, match);
           if (found) return found;
         }
         continue;
       }
-      const label = matchRules(segment);
+      const label = match(segment);
       if (label) return label;
     }
     if (!inBody) {
@@ -250,8 +254,97 @@ export function findDestructiveOperation(command: string): string | null {
       }
     }
   }
+  return null;
+}
+
+/** Returns the matched rule's label when `command` contains a destructive operation, even wrapped. */
+export function findDestructiveOperation(command: string): string | null {
+  const found = scanCommand(command, matchRules);
+  if (found) return found;
   if (SQL_CLIENTS.test(command) && SQL_ANY_CASE.test(command)) return "DROP/TRUNCATE";
   return null;
+}
+
+const SHELL_WORD = /\d*[<>]+|(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\()`<>])+/g;
+const REDIRECTION_OPERATOR = /^\d*[<>]+$/;
+/** Literal `git commit` messages, which may span lines; substitutions are not literal. */
+const COMMIT_MESSAGES =
+  /(?<=(?:^|[;&|\n])[ \t]*)git\b[^\n"';|&]*?\bcommit\b(?:[^\n"';|&]*?\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)?(?:"(?:\\[\s\S]|[^"\\$`])*"|'[^']*'))+/g;
+const SCRIPT_RUNNERS = new Set(["bun", "npm", "pnpm", "yarn", "turbo"]);
+const RUN_WORDS = new Set(["run", "run-script"]);
+const OPTIONS_WITH_VALUE = new Set([
+  "-C",
+  "-F",
+  "-w",
+  "--cwd",
+  "--dir",
+  "--filter",
+  "--prefix",
+  "--workspace",
+]);
+const E2E_SCRIPT = /^(?:[a-zA-Z0-9]*[:_-])*e2e(?:[:_-][\w:-]*)?$/;
+/**
+ * Words whose next argument is itself a command line. `echo` and `printf` only
+ * reach a matcher when their output is piped to a shell.
+ */
+const NESTED_COMMAND_WORD = /^(?:-[a-z]*c|eval|echo|printf)$/;
+
+function shellWords(segment: string): string[] {
+  const words = segment.match(SHELL_WORD) ?? [];
+  return words
+    .filter(
+      (word, index) =>
+        !REDIRECTION_OPERATOR.test(word) && !REDIRECTION_OPERATOR.test(words[index - 1] ?? ""),
+    )
+    .map((word) => word.replaceAll(/["']/g, ""));
+}
+
+function positionalWords(words: readonly string[]): string[] {
+  return words.filter(
+    (word, index) => !word.startsWith("-") && !OPTIONS_WITH_VALUE.has(words[index - 1] ?? ""),
+  );
+}
+
+/** The package scripts `runner` is asked to run by the words that follow it. */
+function requestedScripts(runner: string, args: readonly string[]): string[] {
+  const positionals = positionalWords(args).filter((word) => !RUN_WORDS.has(word));
+  if (runner === "turbo") return positionals;
+  const script = runner === "yarn" && positionals[0] === "workspace" ? 2 : 0;
+  return positionals.slice(script, script + 1);
+}
+
+/** Returns what runs E2E in `segment`: `playwright test` or an `e2e` package script. */
+function matchE2e(segment: string): string | null {
+  const words = shellWords(segment);
+  for (const [index, word] of words.entries()) {
+    const base = path.basename(word).replace(/(?<=.)@.*$/, "");
+    const args = words.slice(index + 1);
+    if (base === "playwright" && positionalWords(args)[0] === "test") return "playwright test";
+    if (SCRIPT_RUNNERS.has(base)) {
+      const script = requestedScripts(base, args).find((name) => E2E_SCRIPT.test(name));
+      if (script !== undefined) return script;
+    }
+    const nested = NESTED_COMMAND_WORD.test(word) ? args[0] : undefined;
+    const found = nested === undefined ? null : scanCommand(nested, matchE2e);
+    if (found) return found;
+  }
+  return null;
+}
+
+function isWorkerWorktree(directory: string | undefined): boolean {
+  return isAgentWorktreeFor("claude", directory) || isAgentWorktreeFor("codex", directory);
+}
+
+function checkWorkerE2e(command: string, cwd: string | undefined): DestructiveVerdict {
+  if (!isWorkerWorktree(cwd)) return ALLOW;
+  const found = scanCommand(command.replaceAll(COMMIT_MESSAGES, "git commit"), matchE2e);
+  if (found === null) return ALLOW;
+  return {
+    decision: "deny",
+    reason:
+      `${BINARY} guard: \`${found}\` runs E2E, which is denied inside a worker worktree. ` +
+      "The coordinator runs E2E once per wave, at wave integration; report it as pending instead.",
+  };
 }
 
 export function checkDestructiveCommand(input: ToolHookInput): DestructiveVerdict {
@@ -259,7 +352,7 @@ export function checkDestructiveCommand(input: ToolHookInput): DestructiveVerdic
   const command = input.tool_input?.command;
   if (typeof command !== "string") return ALLOW;
   const label = findDestructiveOperation(command);
-  if (label === null) return ALLOW;
+  if (label === null) return checkWorkerE2e(command, input.cwd);
   const alternative = RULES.find((rule) => rule.label === label)?.alternative;
   const advice =
     alternative === undefined

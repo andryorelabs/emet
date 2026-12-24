@@ -221,6 +221,45 @@ describe("ci, chain and the new flags", () => {
   });
 });
 
+describe("flags declared for later behaviour", () => {
+  test.each([
+    ["preflight", "--wait", false],
+    ["metrics", "--spec", true],
+    ["review", "--run", true],
+    ["review", "--spec", true],
+    ["review", "--head", true],
+    ["claims", "--extend", true],
+    ["claims", "--wait", false],
+    ["review-package", "--per-ticket", false],
+    ["insights", "--audit", false],
+    ["approve", "--quick", false],
+  ])("%s declares %s", (command, name, value) => {
+    expect(shapes(command)).toContainEqual({ name, value });
+  });
+});
+
+const exampleText = (name: string): string => (findCommand(name)?.examples ?? []).join("\n");
+
+const flagDescription = (command: string, flag: string): string =>
+  findCommand(command)?.flags.find((entry) => entry.name === flag)?.description ?? "";
+
+describe("help matches behaviour", () => {
+  test("approve takes files", () => {
+    expect(exampleText("approve")).toContain("--spec spec.md --tickets tickets.json");
+    expect(flagDescription("approve", "--spec")).toContain("file");
+    expect(flagDescription("approve", "--tickets")).toContain("file");
+  });
+
+  test("validate shows the markdown spec form", () => {
+    expect(exampleText("validate")).toContain("--file spec.md --tickets tickets.json");
+  });
+
+  test("chain --wave is the wave to launch", () => {
+    expect(flagDescription("chain", "--wave")).toContain("launch");
+    expect(exampleText("chain")).toContain("--wave 2 --ticket");
+  });
+});
+
 describe("registry help metadata", () => {
   test("every command has a group, examples and a description on every flag", () => {
     const gaps: string[] = [];

@@ -2,8 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { findCommand } from "./commands";
+import { unknownFlags } from "./flags";
+import { handoffTemplate } from "./handoff";
 import { present } from "./present";
 import { BROWSER_AXIS_PROMPT } from "./review-run";
+import { parseTickets, validatePlan } from "./validate";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const AGENTS_DIRECTORY = join(REPO_ROOT, "agents");
@@ -18,20 +22,20 @@ const BYTE_CEILINGS: Readonly<Record<string, number>> = {
   "commands/run.md": 8920,
   "commands/setup.md": 1150,
   "emet/reference/incidents.md": 12950,
-  "emet/reference/phases-1-5.md": 12420,
+  "emet/reference/phases-1-5.md": 13060,
   "emet/reference/phases-quick.md": 1950,
-  "emet/reference/phases-6-7-dispatch.md": 11160,
+  "emet/reference/phases-6-7-dispatch.md": 11740,
   "emet/reference/phases-8-landing.md": 8880,
-  "emet/reference/phases-8-spec-landing.md": 3850,
+  "emet/reference/phases-8-spec-landing.md": 4110,
   "emet/reference/living-specs.md": 1330,
-  "emet/reference/phases-8-review.md": 9940,
-  "emet/reference/phases-9-handoff.md": 7220,
-  "emet/reference/reviewer-prompt.md": 4500,
+  "emet/reference/phases-8-review.md": 10790,
+  "emet/reference/phases-9-handoff.md": 7370,
+  "emet/reference/reviewer-prompt.md": 4790,
   "emet/reference/tracker-github.md": 3930,
-  "emet/reference/tracker-linear.md": 5400,
+  "emet/reference/tracker-linear.md": 6180,
   "emet/reference/tracker-local.md": 1870,
-  "emet/reference/worker-prompt.md": 7730,
-  "agents/emet-reviewer.md": 2300,
+  "emet/reference/worker-prompt.md": 8810,
+  "agents/emet-reviewer.md": 2360,
   "agents/emet-worker.md": 1360,
 };
 
@@ -80,9 +84,9 @@ const MODE_FILES: Readonly<Record<string, readonly string[]>> = {
 };
 
 const MODE_CEILINGS: Readonly<Record<string, number>> = {
-  default: 80900,
-  dispatch: 68500,
-  quick: 66700,
+  default: 86000,
+  dispatch: 73000,
+  quick: 70900,
 };
 
 /** Total ceiling for every `emet/templates/*.tpl` file together. */
@@ -445,5 +449,112 @@ describe("subagent tool allowlists", () => {
     for (const tool of ["Agent", "mcp__engram__*", "Edit", "Write", "NotebookEdit"]) {
       expect(denied).toContain(tool);
     }
+  });
+});
+
+/**
+ * The `emet ...` invocations a prompt names, in code spans and fenced blocks.
+ * @param markdown The prompt text.
+ * @returns Each invocation on one line.
+ */
+function namedCommands(markdown: string): string[] {
+  const fence = /^[ \t]*```[^\n]*\n([\s\S]*?)^[ \t]*```/gm;
+  const fenced = [...markdown.matchAll(fence)].flatMap((match) => present(match[1]).split("\n"));
+  const prose = markdown.replaceAll(fence, "");
+  const spans = [...prose.matchAll(/`([^`]+)`/g)].map((match) =>
+    present(match[1]).replaceAll(/\s+/g, " "),
+  );
+  return [...fenced, ...spans]
+    .map((text) => text.trim())
+    .filter((text) => text.startsWith("emet "));
+}
+
+/**
+ * Checks one invocation against the command registry.
+ * @param invocation The command line as the prompt writes it.
+ * @returns Why the CLI would reject it, or `undefined`.
+ */
+function rejection(invocation: string): string | undefined {
+  const [, name = "", ...argv] = invocation
+    .replaceAll(/<[^>]*>|"[^"]*"|\{\{[^}]*\}\}/g, "value")
+    .replaceAll(/[[\]]/g, "")
+    .split(/\s+/);
+  const command = findCommand(name);
+  if (command === undefined) return `unknown command: ${invocation}`;
+  const unknown = unknownFlags(command, argv);
+  if (unknown.length > 0) return `unknown ${unknown.join(", ")}: ${invocation}`;
+  const isUnscoped = !argv.some((token) => ["--ticket", "--run", "--spec"].includes(token));
+  if (name === "review" && argv.includes("--rulings") && isUnscoped) {
+    return `rulings without a scope: ${invocation}`;
+  }
+  return undefined;
+}
+
+describe("prompts name only commands that work", () => {
+  for (const relativePath of PINNED_FILES) {
+    test(`${relativePath} names commands and flags the CLI declares`, () => {
+      const problems = namedCommands(read(relativePath)).map(rejection);
+      expect(problems.filter((problem) => problem !== undefined)).toEqual([]);
+    });
+  }
+
+  test("the check reads wrapped spans and fences, and catches bad commands", () => {
+    const markdown = "Run `emet review\n--rulings`.\n\n```\nemet nope\n```\n`emet ci --bogus <n>`";
+    expect(namedCommands(markdown).map(rejection)).toEqual([
+      "unknown command: emet nope",
+      "rulings without a scope: emet review --rulings",
+      "unknown --bogus: emet ci --bogus <n>",
+    ]);
+  });
+
+  test("the worker prompt carries the literal handoff template", () => {
+    const fences = read("emet/reference/worker-prompt.md").matchAll(/^ *```\n([\s\S]*?)\n *```/gm);
+    const blocks = [...fences].map((match) => present(match[1]).replaceAll(/^ {2}/gm, ""));
+    expect(blocks).toContain(handoffTemplate());
+  });
+
+  test("the worker checks once, never runs E2E and keeps git calls simple", () => {
+    const worker = read("emet/reference/worker-prompt.md").replaceAll(/\s+/g, " ");
+    expect(worker).toContain("`emet self-check`");
+    expect(worker).toContain("`emet handoff --check`");
+    expect(worker).toContain("one simple `git` command per Bash call");
+    expect(worker).not.toContain("before each E2E run");
+    expect(worker).not.toMatch(/git [^`]*(?:;|&&|\$\()[^`]*git /);
+  });
+
+  test("reviewers stop only their own processes and restore tracked files", () => {
+    for (const path of ["emet/reference/reviewer-prompt.md", "agents/emet-reviewer.md"]) {
+      const reviewer = read(path).replaceAll(/\s+/g, " ");
+      expect(reviewer).toContain("Stop only processes you started");
+      expect(reviewer).toContain("restore any tracked file");
+    }
+  });
+
+  test("the dispatch phase states one baseline rule and waits for the bootstrap", () => {
+    const dispatch = read("emet/reference/phases-6-7-dispatch.md").replaceAll(/\s+/g, " ");
+    expect(dispatch).toContain("**Baseline rule.**");
+    expect(dispatch).toContain("--post-dispatch --wait");
+    expect(dispatch).toContain("emet claims --extend <ticket> --surfaces");
+    expect(read("emet/reference/worker-prompt.md")).not.toContain("is your `git rev-parse HEAD`");
+  });
+
+  test("a failure is compared with trunk before a fix round", () => {
+    for (const name of ["phases-8-review.md", "phases-8-spec-landing.md"]) {
+      expect(readReference(name).replaceAll(/\s+/g, " ")).toMatch(
+        /compare (?:it|the failure) with trunk/i,
+      );
+    }
+  });
+
+  test("the tickets.json example in Phase 3 passes emet validate", () => {
+    const example = /```json\n([\s\S]*?)```/.exec(readReference("phases-1-5.md"));
+    const tickets = parseTickets(JSON.parse(present(example?.[1])));
+    const specMarkdown = "- **S1**: parses. Scenario: WHEN a THEN b.";
+    expect(validatePlan({ specMarkdown, tickets }).findings).toEqual([]);
+  });
+
+  test("surfaces come from rg and Linear has a linear-gql fallback", () => {
+    expect(readReference("phases-1-5.md")).toContain("Derive the globs from `rg`");
+    expect(readReference("tracker-linear.md")).toContain("linear-gql '");
   });
 });

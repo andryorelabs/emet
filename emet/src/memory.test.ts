@@ -45,9 +45,11 @@ function fakeClient(
       return Promise.resolve({ ...note });
     },
     save: (input) => {
-      if (options.saveError !== undefined) return Promise.reject(new Error(options.saveError));
+      if (options.saveError !== undefined) {
+        return Promise.resolve({ saved: false, reason: options.saveError });
+      }
       saved.push(input);
-      return Promise.resolve();
+      return Promise.resolve({ saved: true });
     },
     close: () => {
       client.closed = true;
@@ -224,11 +226,20 @@ describe("memory save", () => {
     );
   });
 
-  test("an MCP error prints saved false with the reason and exits 0", async () => {
+  test("a refused save prints saved false with the reason and exits 0", async () => {
     const client = fakeClient([], { saveError: "disk full" });
     await run(flags, depsFor(client, { readStdin: () => Promise.resolve("- x") }));
     expect(printed()).toEqual({ available: true, saved: false, reason: "disk full" });
     expect(process.exitCode).toBe(0);
+  });
+
+  test.each(["spec-AO-123", "spec-12", "quick-r_1.2-a"])("accepts the key %s", async (key) => {
+    const client = fakeClient([]);
+    await run(
+      ["save", "--key", key, "--run", "r2", "--outcome", "landed"],
+      depsFor(client, { readStdin: () => Promise.resolve("- x") }),
+    );
+    expect(client.saved[0]?.topicKey).toBe(`emet/emet/lessons/${key}`);
   });
 
   test("an unavailable engram prints available false", async () => {
@@ -269,6 +280,11 @@ describe("memory save", () => {
     ["a long bullet", flags, `- ${"x".repeat(301)}`],
     ["an unknown outcome", ["save", "--key", "spec-12", "--run", "r2", "--outcome", "won"], "- x"],
     ["a bad key", ["save", "--key", "bad key", "--run", "r2", "--outcome", "hold"], "- x"],
+    [
+      "a dangling key dash",
+      ["save", "--key", "spec-AO-", "--run", "r2", "--outcome", "hold"],
+      "- x",
+    ],
     ["no run", ["save", "--key", "spec-12", "--outcome", "hold"], "- x"],
   ])("bad usage (%s) exits 2 and never opens a client", async (_name, argv, stdin) => {
     let opened = false;

@@ -2,7 +2,7 @@
 title: Архитектура
 description: Карта кода emet/src и то, как промпты /emet управляют ею.
 seoTitle: Архитектура emet
-sourceHash: 5259dac7793365cc
+sourceHash: 1ce266750570290c
 ---
 
 Карта кода `emet/src` и то, как промпты `/emet` управляют ею. Термины соответствуют [GLOSSARY.md](../../GLOSSARY.md); решения, определившие устройство, находятся в [docs/adr](../adr/README.md). О проблемах см. [устранение неполадок](../troubleshooting.md).
@@ -68,7 +68,7 @@ sourceHash: 5259dac7793365cc
 
 **Ревью и посадка**
 
-- `verify.ts`, `reviewpackage.ts`, `review.ts` (журнал замечаний), `review-run.ts` (ревьюер Codex), `assess.ts` (классификатор риска), `gate.ts`, `land.ts` и `ci.ts` проверяют, ревьюят и сажают волну. `deploycheck.ts` выполняет проверку после развёртывания.
+- `verify.ts`, `reviewpackage.ts`, `review.ts` (журнал замечаний), `review-run.ts` (ревьюер Codex), `assess.ts` (классификатор риска), `gate.ts`, `land.ts` и `ci.ts` проверяют, ревьюят и сажают волну. `deploycheck.ts` выполняет проверку после развёртывания. `selfcheck.ts` выполняет для воркера проверки самого репозитория.
 
 **Журнал, внимание и отчётность**
 

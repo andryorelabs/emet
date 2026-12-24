@@ -107,6 +107,9 @@ Phase 2. Reinforce two rules on top of the skill's own breakdown:
 - Every ticket carries a mandatory `## Allowed edit surfaces` section: the
   globs it may edit, one line, comma-separated (e.g. `src/foo.ts, tests/foo/**`); no brace
   globs (`{a,b}`) — list each path separately.
+  Derive the globs from `rg`, not from memory: search every symbol, string and
+  path the ticket changes, and include each file that must change with it
+  (callers, tests, snapshots, generated files, docs).
   Same-wave tickets must not overlap; Phase 6 enforces it with
   `emet surfaces --check`.
 - Every ticket carries a mandatory `## Context budget` section, computed
@@ -136,9 +139,26 @@ Phase 2. Reinforce two rules on top of the skill's own breakdown:
   or a new page object **and** a new spec in the same ticket (348K vs 129K
   for an almost-identical sibling; see `references/incidents.md`).
 
-Before Phase 4, run `emet validate --file <plan.json | ->` (usage:
-`emet validate --help`; plan = spec markdown + tickets with `covers`,
-`surfaces`, `wave`, `blockedBy`, `newSurfaceLines`, `folded`). Fix every error
+Before Phase 4, run `emet validate --file <spec.md> --tickets <tickets.json>`
+(works for every tracker). `tickets.json` is an array of:
+
+```json
+[
+  {
+    "id": "T1",
+    "covers": ["S1"],
+    "surfaces": ["src/foo.ts", "tests/foo/**"],
+    "wave": 1,
+    "blockedBy": [],
+    "newSurfaceLines": 200,
+    "estimatedPeakTokens": 90000,
+    "folded": false
+  }
+]
+```
+
+`id`, `covers` and `surfaces` are required; `blockedBy` holds ids from this same
+file. Fix every error
 (uncovered S#, ticket covering nothing, missing scenario, overlapping wave
 surfaces, dependency cycle) and re-run until it exits 0; warnings, like an
 unfolded small ticket, need a fold or a reason.
@@ -192,7 +212,10 @@ Now that the plan is approved, in this exact order:
    created, skip); right after, `--record <localKey> <trackerId>` — an
    interrupted run never duplicates.
 4. `emet approve --run spec<spec-id> --spec <file> [--tickets <file>]` writes
-   `approval.json` (spec and ticket hashes; write the ticket list to `.emet/runs/spec<spec-id>/tickets.json` first); Phase 6 refuses to dispatch when
+   `approval.json` (spec and ticket hashes; both flags take files, not ids; write
+   the Phase 3 ticket list, with tracker ids, to
+   `.emet/runs/spec<spec-id>/tickets.json` first). It rejects what
+   `emet validate` rejects; Phase 6 refuses to dispatch when
    `approve --check` reports a change.
 
 **`--draft` stops here.** Print the spec issue's ID as the handle for a

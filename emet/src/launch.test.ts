@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, spyOn } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -173,6 +173,22 @@ describe("launch journal", () => {
     });
     expect(hasLaunchResult({ spec: "7", wave: 2, repo: "/repo-a" })).toBe(true);
     expect(hasLaunchResult({ spec: "7", wave: 2, repo: "/repo-b" })).toBe(false);
+  });
+
+  test("hasLaunchResult matches a launch recorded from another worktree of the repo", async () => {
+    const main = path.join(journalRoot, "main");
+    const linked = path.join(journalRoot, "linked");
+    const git = (...args: string[]) => Bun.spawnSync(["git", "-C", main, ...args]);
+    Bun.spawnSync(["git", "init", "-q", main]);
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i");
+    git("worktree", "add", "-q", "--detach", linked);
+    const { runner } = scriptedRunner({ agents: [json([]), STARTED] });
+    await launchWave({ ...REQUEST, repoRoot: main, launcher: "bg" }, runner);
+    const context = { spec: REQUEST.specId, wave: REQUEST.wave, repo: linked };
+    expect(hasLaunchResult(context)).toBe(true);
+    git("worktree", "remove", "--force", linked);
+    git("worktree", "add", "-q", "--detach", linked);
+    expect(hasLaunchResult({ ...context, repo: main })).toBe(true);
   });
 
   test("resolveWaveContext reads spec and wave from the run id when no phase exists", () => {
@@ -578,17 +594,47 @@ describe("orca tab on a managed worktree", () => {
     expect(String(warnings[0]?.[0])).toContain("no visible Orca tab");
   });
 
-  test("auto skips the tab when the desktop window is not usable", async () => {
+  const BLOCKED = json({
+    ok: true,
+    result: { app: { desktopWindowStatus: "blocked" }, runtime: { reachable: true } },
+  });
+
+  test("auto still tries terminal create when the desktop window is blocked", async () => {
+    const { runner, calls } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: BLOCKED,
+      orcaCreate: createdTab("foreground"),
+    });
+    const outcome = await launchWave(REQUEST, runner);
+    expect(calls.some((c) => c[0] === "orca" && c[2] === "create")).toBe(true);
+    expect(outcome.orcaTab.opened).toBe(true);
+  });
+
+  test("a failed create on a blocked window is silent and the launch succeeds", async () => {
+    const { runner } = scriptedRunner({
+      agents: [json([]), STARTED],
+      orcaStatus: BLOCKED,
+      orcaCreate: { exitCode: 1, stdout: "", stderr: "e".repeat(5000) },
+    });
+    const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
+    const outcome = await launchWave(REQUEST, runner);
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+    expect(outcome.id).toBe("abc12345");
+    expect(outcome.orcaTab.opened).toBe(false);
+    expect(readJournalSegments().events[0]?.data).toMatchObject({ outcome: "started" });
+  });
+
+  test("auto skips the tab when there is no desktop window at all", async () => {
     const { runner, calls } = scriptedRunner({
       agents: [json([]), STARTED],
       orcaStatus: json({
         ok: true,
-        result: { app: { desktopWindowStatus: "blocked" }, runtime: { reachable: true } },
+        result: { app: { desktopWindowStatus: "none" }, runtime: { reachable: true } },
       }),
     });
     const outcome = await launchWave(REQUEST, runner);
-    expect(outcome.orcaTab.opened).toBe(false);
-    expect(outcome.orcaTab.reason).toContain("blocked");
+    expect(outcome.orcaTab.reason).toContain("none");
     expect(calls.some((c) => c[0] === "orca" && c[2] === "create")).toBe(false);
   });
 

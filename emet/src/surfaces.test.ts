@@ -74,6 +74,12 @@ describe("globsOverlap", () => {
     expect(globsOverlap("src/{a,b}/*.ts", "src/b/*.ts")).toBe(true);
     expect(globsOverlap("**", "anything/here.md")).toBe(true);
   });
+  test("reads backslash-escaped brackets and parentheses as literal characters", () => {
+    const file = "a/[locale]/(group)/x.tsx";
+    expect(globsOverlap("a/\\[locale\\]/\\(group\\)/x.tsx", file)).toBe(true);
+    expect(globsOverlap(file, "a/\\[locale\\]/**")).toBe(true);
+    expect(globsOverlap("a/\\[locale\\]/x.tsx", "a/[id]/x.tsx")).toBe(false);
+  });
   test("detects disjoint globs", () => {
     expect(globsOverlap("emet/src/guard*.ts", "emet/src/surfaces*.ts")).toBe(false);
     expect(globsOverlap("docs/**", "forge/**")).toBe(false);

@@ -214,6 +214,11 @@ export async function findMissingRequiredCommands(
 export type WorktreeEntryVerdict =
   | { readonly kind: "detached"; readonly entry: WorktreeEntry }
   | {
+      readonly kind: "other-run-detached";
+      readonly entry: WorktreeEntry;
+      readonly owner: WorktreeOwner;
+    }
+  | {
       readonly kind: "own-run-leftover";
       readonly entry: WorktreeEntry;
       readonly owner: WorktreeOwner;
@@ -254,7 +259,8 @@ export interface ClassifyWorktreeEntryOptions {
 
 /**
  * Decides what one `.claude/worktrees/` entry means for preflight. A
- * detached worktree (no branch checked out) always needs a human. An
+ * detached worktree (no branch checked out) needs a human, unless its lock
+ * names a run other than the caller's, which only warns. An
  * unowned entry (no `/emet` lock reason — pre-T1b, or an ordinary
  * interactive worktree doing unrelated feature work) falls back to
  * `classifyByContent`, decided by the caller since that classification is
@@ -277,9 +283,13 @@ export function classifyWorktreeEntry(
   resolveOwner: (entry: WorktreeEntry) => WorktreeOwner | null = resolveWorktreeOwner,
   options: ClassifyWorktreeEntryOptions = {},
 ): WorktreeEntryVerdict {
-  if (!entry.branch) return { kind: "detached", entry };
-
   const owner = resolveOwner(entry);
+  if (!entry.branch) {
+    return owner !== null && owner.runId !== currentRunId
+      ? { kind: "other-run-detached", entry, owner }
+      : { kind: "detached", entry };
+  }
+
   if (!owner) {
     if (
       options.branchPrefix !== undefined &&
@@ -461,6 +471,12 @@ export async function describeWorktreeEntryVerdict(
         line: `  ${entry.directory}: detached, no branch — needs human review`,
       };
     }
+    case "other-run-detached": {
+      return {
+        bucket: "warn",
+        line: `  ${entry.directory}: detached, no branch — owned by run ${verdict.owner.runId}, ticket ${verdict.owner.ticket} (not blocking dispatch)`,
+      };
+    }
     case "own-run-leftover": {
       return {
         bucket: "fail",
@@ -553,8 +569,51 @@ export interface PostDispatchFailure {
     | "unlocked-past-deadline"
     | "branch-ticket-mismatch"
     | "missing-worktrees"
-    | "vanished-worktrees";
+    | "vanished-worktrees"
+    | "bootstrap-pending";
   readonly message: string;
+}
+
+/** Findings a worker's own bootstrap can still clear, so `--wait` retries them. */
+const BOOTSTRAP_FAILURE_KINDS: ReadonlySet<PostDispatchFailure["kind"]> = new Set([
+  "missing-worktrees",
+  "unlocked-past-deadline",
+  "bootstrap-pending",
+]);
+
+/** What one post-dispatch audit found, and the line to print when it found nothing. */
+export interface PostDispatchAudit {
+  readonly failures: readonly PostDispatchFailure[];
+  readonly okMessage: string;
+}
+
+export interface WaitForPostDispatchOptions {
+  readonly deadlineMs: number;
+  readonly intervalMs: number;
+  readonly now: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+/**
+ * Re-runs `audit` until it is clean, until it reports something no worker
+ * bootstrap would fix, or until `deadlineMs` has passed, and returns the last
+ * result.
+ */
+export async function waitForPostDispatch(
+  audit: () => Promise<PostDispatchAudit>,
+  options: WaitForPostDispatchOptions,
+): Promise<PostDispatchAudit> {
+  const deadline = options.now() + options.deadlineMs;
+  for (;;) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- a poll: each audit follows the previous one
+    const result = await audit();
+    const retryable =
+      result.failures.length > 0 &&
+      result.failures.every((failure) => BOOTSTRAP_FAILURE_KINDS.has(failure.kind));
+    if (!retryable || options.now() >= deadline) return result;
+    // oxlint-disable-next-line eslint/no-await-in-loop -- the pause between two polls
+    await options.sleep(options.intervalMs);
+  }
 }
 
 /**
@@ -885,6 +944,36 @@ export function auditPostDispatch(
  */
 const POST_DISPATCH_UNLOCKED_MAX_AGE_MS = 30_000;
 
+const POST_DISPATCH_WAIT_DEADLINE_MS = 180_000;
+const POST_DISPATCH_WAIT_INTERVAL_MS = 3000;
+
+/**
+ * Branch/ticket mismatches among `entries`. With `isWaiting`, a locked
+ * worktree still on its scaffold branch is `bootstrap-pending` whatever its
+ * lock's age, so `--wait` passes only once every worker has checked out.
+ */
+function collectBranchFailures(
+  entries: readonly WorktreeEntry[],
+  branchPrefix: string,
+  nowMs: number,
+  isWaiting: boolean,
+): PostDispatchFailure[] {
+  const pending = isWaiting
+    ? entries.filter((entry) => resolveWorktreeOwner(entry) !== null && isOwnScaffoldBranch(entry))
+    : [];
+  return [
+    ...findBranchTicketMismatches(
+      entries.filter((entry) => !pending.includes(entry)),
+      branchPrefix,
+      { nowMs, maxAgeMs: POST_DISPATCH_UNLOCKED_MAX_AGE_MS },
+    ),
+    ...pending.map((entry): PostDispatchFailure => ({
+      kind: "bootstrap-pending",
+      message: `${entry.directory} is still on its scaffold branch ${entry.branch ?? "detached"} — its worker has not checked out its ticket branch.`,
+    })),
+  ];
+}
+
 function statDirectoryMtimeMs(directory: string): number | null {
   try {
     return statSync(directory).mtimeMs;
@@ -894,7 +983,7 @@ function statDirectoryMtimeMs(directory: string): number | null {
 }
 
 /**
- * `--post-dispatch` mode: run once, immediately after a wave's batch of
+ * One `--post-dispatch` audit, taken immediately after a wave's batch of
  * parallel `Agent` calls returns, before any worker has had a chance to
  * commit.
  *
@@ -932,7 +1021,10 @@ function statDirectoryMtimeMs(directory: string): number | null {
  * behavior: every check runs globally, best-effort, since there is no run to
  * scope by.
  */
-async function mainPostDispatch(config: ForgeConfig): Promise<void> {
+async function collectPostDispatch(
+  config: ForgeConfig,
+  isWaiting: boolean,
+): Promise<PostDispatchAudit> {
   const host = agentHostOfConfig(config);
   const branchPrefix = config.ticket.branchPrefix;
   const currentRunId = readFlagValue("--run");
@@ -959,21 +1051,12 @@ async function mainPostDispatch(config: ForgeConfig): Promise<void> {
         nowMs,
         statDirectoryMtimeMs,
       ),
-      ...findBranchTicketMismatches(agentEntries, branchPrefix, {
-        nowMs,
-        maxAgeMs: POST_DISPATCH_UNLOCKED_MAX_AGE_MS,
-      }),
+      ...collectBranchFailures(agentEntries, branchPrefix, nowMs, isWaiting),
     );
-    if (failures.length > 0) {
-      console.error("emet preflight --post-dispatch failed:\n");
-      for (const failure of failures) console.error(`- ${failure.message}`);
-      process.exitCode = 1;
-      return;
-    }
-    console.log(
-      `emet preflight --post-dispatch OK — ${agentEntries.length} worktree(s) checked (no --run given, so not scoped to any one dispatch), no ticket/branch duplicates, no unlocked stragglers.`,
-    );
-    return;
+    return {
+      failures,
+      okMessage: `emet preflight --post-dispatch OK — ${agentEntries.length} worktree(s) checked (no --run given, so not scoped to any one dispatch), no ticket/branch duplicates, no unlocked stragglers.`,
+    };
   }
 
   const reservations = await listReservations();
@@ -982,12 +1065,7 @@ async function mainPostDispatch(config: ForgeConfig): Promise<void> {
       resolveWorktreeOwnerWithReservations(entry, reservations, branchPrefix)?.runId ===
       currentRunId,
   );
-  failures.push(
-    ...findBranchTicketMismatches(mineEntries, branchPrefix, {
-      nowMs,
-      maxAgeMs: POST_DISPATCH_UNLOCKED_MAX_AGE_MS,
-    }),
-  );
+  failures.push(...collectBranchFailures(mineEntries, branchPrefix, nowMs, isWaiting));
 
   const slotTickets = (await listOccupiedSlots())
     .filter((entry) => entry.holder.runId === currentRunId)
@@ -1054,23 +1132,38 @@ async function mainPostDispatch(config: ForgeConfig): Promise<void> {
     }
   }
 
-  if (failures.length > 0) {
-    console.error("emet preflight --post-dispatch failed:\n");
-    for (const failure of failures) console.error(`- ${failure.message}`);
-    process.exitCode = 1;
-    return;
-  }
-
   if (mineEntries.length === 0 && agentEntries.length > 0 && !expectationKnown) {
-    console.log(
-      `emet preflight --post-dispatch OK — but 0 of run ${currentRunId}'s worktree(s) were attributed out of ${agentEntries.length} agent worktree(s) present, and no slot/--expect data was available to check for a miss. Verify by hand: "emet slots --list" and "git worktree list --porcelain".`,
-    );
-    return;
+    return {
+      failures,
+      okMessage: `emet preflight --post-dispatch OK — but 0 of run ${currentRunId}'s worktree(s) were attributed out of ${agentEntries.length} agent worktree(s) present, and no slot/--expect data was available to check for a miss. Verify by hand: "emet slots --list" and "git worktree list --porcelain".`,
+    };
   }
 
-  console.log(
-    `emet preflight --post-dispatch OK — ${mineEntries.length} of run ${currentRunId}'s worktree(s) checked (${agentEntries.length} total across every /emet coordinator in this repo), no ticket/branch duplicates, no unlocked stragglers.`,
-  );
+  return {
+    failures,
+    okMessage: `emet preflight --post-dispatch OK — ${mineEntries.length} of run ${currentRunId}'s worktree(s) checked (${agentEntries.length} total across every /emet coordinator in this repo), no ticket/branch duplicates, no unlocked stragglers.`,
+  };
+}
+
+/** `--post-dispatch`: one audit, or with `--wait` a poll until workers have bootstrapped. */
+async function mainPostDispatch(config: ForgeConfig): Promise<void> {
+  const isWaiting = process.argv.includes("--wait");
+  const audit = () => collectPostDispatch(config, isWaiting);
+  const { failures, okMessage } = isWaiting
+    ? await waitForPostDispatch(audit, {
+        deadlineMs: POST_DISPATCH_WAIT_DEADLINE_MS,
+        intervalMs: POST_DISPATCH_WAIT_INTERVAL_MS,
+        now: Date.now,
+        sleep: (ms) => Bun.sleep(ms),
+      })
+    : await audit();
+  if (failures.length === 0) {
+    console.log(okMessage);
+    return;
+  }
+  console.error("emet preflight --post-dispatch failed:\n");
+  for (const failure of failures) console.error(`- ${failure.message}`);
+  process.exitCode = 1;
 }
 
 export interface RunGateFindings {
@@ -1250,10 +1343,11 @@ export async function checkHeadDescendsFromTrunk(
 /** Paths Phase 5 defers, which must already be on trunk before dispatch. */
 const PHASE_FIVE_RECORD_PATHS = ["GLOSSARY.md", "docs/adr/"] as const;
 
-/** The run's spec branch when preflight is running on it, as the spec id and branch name. */
+/** The run's spec branch, as the spec id, branch name and whether HEAD is on it. */
 export interface ActiveSpecBranch {
   readonly id: string;
   readonly name: string;
+  readonly isCheckedOut: boolean;
 }
 
 /** The spec id named by `--run` through `parseRunIdentity`, else by `--approval spec<id>`. */
@@ -1270,10 +1364,73 @@ function resolveSpecId(
     : null;
 }
 
+/** The branch HEAD is on in `repoRoot`, or `HEAD` when detached. */
+async function headBranchName(repoRoot: string): Promise<string> {
+  const output = await Bun.$`git rev-parse --abbrev-ref HEAD`
+    .cwd(repoRoot)
+    .quiet()
+    .nothrow()
+    .text();
+  return output.trim();
+}
+
+/** The blob `spec` names (`<rev>:<path>`), or `null` when there is none. */
+async function blobAt(repoRoot: string, spec: string): Promise<string | null> {
+  const result = await Bun.$`git rev-parse -q --verify ${spec}`.cwd(repoRoot).quiet().nothrow();
+  return result.exitCode === 0 ? result.stdout.toString().trim() : null;
+}
+
+/** Whether the working-tree file at `file` equals the one at `revision`, absence included. */
+async function isSameAsRevision(
+  repoRoot: string,
+  revision: string,
+  file: string,
+): Promise<boolean> {
+  const working = existsSync(path.join(repoRoot, file))
+    ? (await Bun.$`git hash-object -- ${file}`.cwd(repoRoot).quiet().text()).trim()
+    : null;
+  return working === (await blobAt(repoRoot, `${revision}:${file}`));
+}
+
+/** Record paths a first-parent non-merge commit in `range` changed. */
+async function directRecordCommits(repoRoot: string, range: string): Promise<string[]> {
+  const output =
+    await Bun.$`git log --first-parent --no-merges --no-renames --name-only --format= ${range} -- ${PHASE_FIVE_RECORD_PATHS}`
+      .cwd(repoRoot)
+      .quiet()
+      .nothrow()
+      .text();
+  return [...new Set(output.split("\n").filter(Boolean))];
+}
+
+/**
+ * The records check for a checkout other than the spec branch's: a path that
+ * differs from `trunkRef` passes when it matches the spec tip and no direct
+ * commit on the spec branch put it there.
+ */
+async function checkRecordsAgainstSpecTip(
+  paths: readonly string[],
+  trunkRef: string,
+  repoRoot: string,
+  specBranch: string,
+): Promise<PhaseFiveRecordsResult> {
+  const matches = await Promise.all(
+    paths.map((file) => isSameAsRevision(repoRoot, specBranch, file)),
+  );
+  const unmatched = paths.filter((_, index) => matches[index] !== true);
+  if (unmatched.length > 0) return { ok: false, paths: unmatched };
+  const direct = await directRecordCommits(repoRoot, `${trunkRef}..${specBranch}`);
+  const directPaths = paths.filter((file) => direct.includes(file));
+  return directPaths.length === 0
+    ? { ok: true }
+    : { ok: false, paths: directPaths, reason: "committed-directly" };
+}
+
 /**
  * The spec branch the S10 and S11 checks treat specially: only under
  * `landing.unit: spec`, with an id resolvable from the run, and with HEAD on
- * exactly `specBranchName(id)`. `null` keeps the trunk comparison.
+ * `specBranchName(id)` or that branch present locally. `null` keeps the trunk
+ * comparison.
  */
 async function resolveActiveSpecBranch(
   config: ForgeConfig,
@@ -1284,11 +1441,10 @@ async function resolveActiveSpecBranch(
   if (resolveLandingUnit(config, runId ?? approvalRunId ?? null, repoRoot) !== "spec") return null;
   const id = resolveSpecId(approvalRunId, runId);
   if (id === null) return null;
-  const head = (
-    await Bun.$`git rev-parse --abbrev-ref HEAD`.cwd(repoRoot).quiet().nothrow().text()
-  ).trim();
   const name = specBranchName(id);
-  return head === name ? { id, name } : null;
+  const isCheckedOut = (await headBranchName(repoRoot)) === name;
+  if (!isCheckedOut && (await blobAt(repoRoot, `refs/heads/${name}`)) === null) return null;
+  return { id, name, isCheckedOut };
 }
 
 /** Result of {@link checkPhaseFiveRecordsLanded}. */
@@ -1304,7 +1460,8 @@ export type PhaseFiveRecordsResult =
  * S10: `GLOSSARY.md` and `docs/adr/` must match `trunkRef`, in commits and in
  * the working tree, so a worker branching from trunk sees every record a
  * ticket cites. Lists the differing or untracked paths on failure. With
- * `specBranch`, records that arrived through an integration or sync merge are
+ * `specBranch` and HEAD elsewhere, a differing record that matches the spec
+ * tip is accepted. With HEAD on `specBranch`, records that arrived through an integration or sync merge are
  * accepted: only uncommitted differences from `HEAD` ("differs") and records
  * changed by a first-parent non-merge commit past `trunkRef`
  * ("committed-directly") fail.
@@ -1314,7 +1471,9 @@ export async function checkPhaseFiveRecordsLanded(
   repoRoot: string = process.cwd(),
   specBranch?: string,
 ): Promise<PhaseFiveRecordsResult> {
-  const baseline = specBranch === undefined ? trunkRef : "HEAD";
+  const isOnSpecBranch =
+    specBranch !== undefined && (await headBranchName(repoRoot)) === specBranch;
+  const baseline = isOnSpecBranch ? "HEAD" : trunkRef;
   const changed = await Bun.$`git diff --name-only ${baseline} -- ${PHASE_FIVE_RECORD_PATHS}`
     .cwd(repoRoot)
     .quiet()
@@ -1327,18 +1486,14 @@ export async function checkPhaseFiveRecordsLanded(
       .nothrow()
       .text();
   const paths = [...new Set(`${changed}\n${untracked}`.split("\n").filter(Boolean))];
-  if (paths.length > 0)
+  if (paths.length > 0) {
+    if (isOnSpecBranch) return { ok: false, paths, reason: "differs" };
     return specBranch === undefined
       ? { ok: false, paths }
-      : { ok: false, paths, reason: "differs" };
-  if (specBranch === undefined) return { ok: true };
-  const direct =
-    await Bun.$`git log --first-parent --no-merges --no-renames --name-only --format= ${`${trunkRef}..HEAD`} -- ${PHASE_FIVE_RECORD_PATHS}`
-      .cwd(repoRoot)
-      .quiet()
-      .nothrow()
-      .text();
-  const directPaths = [...new Set(direct.split("\n").filter(Boolean))];
+      : checkRecordsAgainstSpecTip(paths, trunkRef, repoRoot, specBranch);
+  }
+  if (!isOnSpecBranch) return { ok: true };
+  const directPaths = await directRecordCommits(repoRoot, `${trunkRef}..HEAD`);
   return directPaths.length === 0
     ? { ok: true }
     : { ok: false, paths: directPaths, reason: "committed-directly" };
@@ -1361,14 +1516,16 @@ async function collectHeadTrunkFailure(
     const records = await checkPhaseFiveRecordsLanded(trunkRef, repoRoot, specBranch?.name);
     if (records.ok) return null;
     const listed = records.paths.join(", ");
-    if (specBranch === null)
+    if (specBranch === null || records.reason === undefined)
       return `Phase 5 records are not on ${trunkRef}: ${listed} — land them on trunk (PR, or local merge) before dispatch.`;
     if (records.reason === "differs")
       return `Phase 5 records differ from ${specBranch.name}: ${listed} — commit them through a wave or discard them.`;
     return `Phase 5 records were committed directly on ${specBranch.name}: ${listed} — land them on ${trunkRef} and run \`${BINARY} spec-branch sync --spec ${specBranch.id}\`.`;
   }
   const fix =
-    specBranch === null ? verdict.fix : `${BINARY} spec-branch sync --spec ${specBranch.id}`;
+    specBranch?.isCheckedOut === true
+      ? `${BINARY} spec-branch sync --spec ${specBranch.id}`
+      : verdict.fix;
   return `HEAD (${verdict.branch}) is not ${trunkRef} or a descendant of it — dispatch from trunk so workers contain Phase 5's landed records. Fix: ${fix}`;
 }
 

@@ -144,7 +144,8 @@ type ModuleName =
   | "uninstall"
   | "self"
   | "whatsnew"
-  | "config";
+  | "config"
+  | "selfcheck";
 
 type ModuleRun = CommandSpec["run"];
 
@@ -242,6 +243,8 @@ async function loadRun(name: ModuleName): Promise<ModuleRun> {
       return (await import("./config-cmd")).run;
     case "whatsnew":
       return (await import("./whats-new")).run;
+    case "selfcheck":
+      return (await import("./selfcheck")).run;
   }
   throw new Error(`unknown command module "${String(name)}"`);
 }
@@ -318,6 +321,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       val("--expect", "expected value the check compares against"),
       val("--approval", "approval record to verify"),
       bool("--post-dispatch", "run the checks that only make sense after dispatch"),
+      bool("--wait", "with --post-dispatch, wait for workers to bootstrap"),
     ],
     examples: ["emet preflight", "emet preflight --run <id> --post-dispatch"],
     run: runModule("preflight"),
@@ -342,6 +346,8 @@ export const COMMANDS: readonly CommandSpec[] = [
       val("--release", "ticket to release"),
       val("--run", "run id that owns the claim"),
       val("--anchor", "process id that keeps the claim alive"),
+      val("--extend", "ticket whose claimed surfaces to widen"),
+      bool("--wait", "wait for a claim to be released"),
       val("--surfaces", "comma-separated allowed-surface globs for the claim"),
       bool("--list", "list the active claims"),
       bool("--prune", "drop claims whose run is gone"),
@@ -446,7 +452,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     group: "work",
     hidden: true,
     flags: [
-      val("--check", "handoff note to validate"),
+      bool("--check", "validate a handoff note; without a path, the only .emet/handoff-*.md"),
       val("--render", "handoff note to print for the tracker"),
       val("--expect-skills", "comma-separated skills the note must report"),
     ],
@@ -485,6 +491,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       val("--base", "base ref of the range"),
       val("--head", "head ref of the range"),
       val("--risk-line", "the worker's Risk line to weigh"),
+      bool("--quick", "report quickRejected and exit 1 when the tier is high"),
     ],
     examples: ["emet assess --base develop --head HEAD"],
     run: runModule("assess"),
@@ -530,7 +537,10 @@ export const COMMANDS: readonly CommandSpec[] = [
       { name: "base", description: "base ref of the range", required: true },
       { name: "head", description: "head ref of the range", required: true },
     ],
-    flags: [val("--out", "directory to write the package into")],
+    flags: [
+      val("--out", "directory to write the package into"),
+      bool("--per-ticket", "build one package per ticket in the range"),
+    ],
     examples: ["emet review-package develop HEAD"],
     run: runModule("reviewpackage"),
   },
@@ -541,6 +551,9 @@ export const COMMANDS: readonly CommandSpec[] = [
     hidden: true,
     flags: [
       val("--ticket", "ticket under review"),
+      val("--run", "run id whose rulings to aggregate"),
+      val("--spec", "spec id whose rulings to aggregate"),
+      val("--head", "head ref of the reviewed range"),
       val("--round", "review round number"),
       val("--changed", "changed files the review covered"),
       val("--findings", "findings file"),
@@ -640,11 +653,15 @@ export const COMMANDS: readonly CommandSpec[] = [
     flags: [
       val("--run", "run id"),
       val("--root", "repo root"),
-      val("--spec", "spec id the approval covers"),
-      val("--tickets", "comma-separated ticket ids the approval covers"),
+      val("--spec", "spec markdown file the approval covers"),
+      val("--tickets", "tickets JSON file the approval covers (default: the run's tickets.json)"),
+      bool("--quick", "record a quick run, which lands per wave"),
       bool("--check", "check the approval instead of recording it"),
     ],
-    examples: ["emet approve --run <id> --spec 12 --tickets 13,14"],
+    examples: [
+      "emet approve --run <id> --spec spec.md --tickets tickets.json",
+      "emet approve --run <id> --check",
+    ],
     run: runModule("approve"),
   },
   {
@@ -700,16 +717,29 @@ export const COMMANDS: readonly CommandSpec[] = [
     run: runModule("gate"),
   },
   {
+    name: "self-check",
+    summary: "run commands.selfCheck once and print only the failures",
+    group: "work",
+    hidden: true,
+    flags: [bool("--json", "print the result as JSON")],
+    examples: ["emet self-check", "emet self-check --json"],
+    run: runModule("selfcheck"),
+  },
+  {
     name: "validate",
     summary: "validate a spec's requirements against its tickets",
     group: "work",
     hidden: true,
     flags: [
       val("--spec", "spec id to read from the tracker"),
-      val("--file", "spec file to read instead"),
-      val("--tickets", "tickets file to validate against"),
+      val("--file", "plan JSON, or a markdown spec when --tickets is given"),
+      val("--tickets", "tickets JSON file to validate against the spec"),
     ],
-    examples: ["emet validate --spec 12"],
+    examples: [
+      "emet validate --file spec.md --tickets tickets.json",
+      "emet validate --spec 12 --tickets tickets.json",
+      "emet validate --file plan.json",
+    ],
     run: runModule("validate"),
   },
   {
@@ -773,7 +803,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     hidden: true,
     flags: [
       val("--spec", "spec id"),
-      val("--wave", "wave number that just finished"),
+      val("--wave", "number of the next wave, the one to launch"),
       val("--run", "run id"),
       val("--ticket", "ticket the wave gate reads"),
       val("--tier", "review tier"),
@@ -784,7 +814,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       val("--attempts", "attempts used so far"),
       val("--waves-remaining", "waves still to run"),
     ],
-    examples: ["emet chain --spec 12 --wave 1"],
+    examples: ["emet chain --spec 12 --wave 2 --ticket CLA-1"],
     run: runModule("chain"),
   },
   {
@@ -808,6 +838,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     hidden: false,
     flags: [
       val("--run", "run id"),
+      val("--spec", "spec id whose runs to report"),
       val("--root", "repo root"),
       bool("--json", "print one envelope on stdout"),
     ],
@@ -825,6 +856,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       bool("--json", "print one envelope on stdout"),
       bool("--all", "include every repo's journal"),
       bool("--mark-baseline", "mark now as the baseline for later reports"),
+      bool("--audit", "report failed commands, unmerged promotes, manual launches and waits"),
     ],
     examples: ["emet insights", "emet insights --since 7d --json"],
     run: runModule("insights"),

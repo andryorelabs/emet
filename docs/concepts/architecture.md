@@ -63,7 +63,7 @@ Each module has a `*.test.ts` beside it. `tools/architecture-map.test.ts` fails 
 
 **Review and landing**
 
-- `verify.ts`, `reviewpackage.ts`, `review.ts` (the findings ledger), `review-run.ts` (the Codex reviewer), `assess.ts` (the risk classifier), `gate.ts`, `land.ts` and `ci.ts` check, review and land a wave. `deploycheck.ts` runs the post-deploy check.
+- `verify.ts`, `reviewpackage.ts`, `review.ts` (the findings ledger), `review-run.ts` (the Codex reviewer), `assess.ts` (the risk classifier), `gate.ts`, `land.ts` and `ci.ts` check, review and land a wave. `deploycheck.ts` runs the post-deploy check. `selfcheck.ts` runs the repo's own checks for a worker.
 
 **Journal, attention and reporting**
 

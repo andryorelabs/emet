@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -12,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { reclaimDeadWorktree, run as runCleanup } from "./cleanup";
+import { readJournalSegments } from "./journal";
 import { markRunClosed } from "./runs";
 import { acquireSlot } from "./slots";
 
@@ -29,6 +31,12 @@ interface LogSpy {
   mock: { calls: unknown[][] };
 }
 
+function journaled(key: "paths" | "branches" | "archives"): unknown[] {
+  return readJournalSegments()
+    .events.filter((event) => event.kind === "cleanup")
+    .flatMap((event) => event.data[key] ?? []);
+}
+
 describe("cleanup run against a real repository", () => {
   const originalDirectory = process.cwd();
   const originalStateDirectory = process.env.EMET_STATE_DIR;
@@ -36,6 +44,8 @@ describe("cleanup run against a real repository", () => {
   let repo: string;
   let stateDirectory: string;
   let fakeHome: string;
+  let fakeBin: string;
+  const originalPath = process.env.PATH;
   let homedirSpy: LogSpy;
   let logSpy: LogSpy;
   let errorSpy: LogSpy;
@@ -66,6 +76,13 @@ describe("cleanup run against a real repository", () => {
     await git("worktree", "remove", scratch);
   }
 
+  /** Puts a `claude` on PATH that lists one session per working directory. */
+  function listSessionsIn(directories: readonly string[]): void {
+    const rows = JSON.stringify(directories.map((cwd) => ({ cwd })));
+    writeFileSync(path.join(fakeBin, "claude"), `#!/bin/sh\necho '${rows}'\n`);
+    chmodSync(path.join(fakeBin, "claude"), 0o755);
+  }
+
   function ownedLock(runId: string, ticket: string, slug = transcriptSlug): string {
     return `emet run=${runId} ticket=${ticket} anchor=${DEAD_ANCHOR_PID} slug=${slug} at=2026-09-07T00:00:00Z`;
   }
@@ -88,6 +105,9 @@ describe("cleanup run against a real repository", () => {
     process.env.EMET_STATE_DIR = stateDirectory;
     fakeHome = mkdtempSync(path.join(os.tmpdir(), "cleanup-sweep-home-"));
     homedirSpy = spyOn(os, "homedir").mockReturnValue(fakeHome);
+    fakeBin = mkdtempSync(path.join(os.tmpdir(), "cleanup-sweep-bin-"));
+    process.env.PATH = `${fakeBin}:${originalPath ?? ""}`;
+    listSessionsIn([]);
     await git("init", "-q", "-b", "main");
     await git("config", "user.email", "test@example.com");
     await git("config", "user.name", "Test");
@@ -114,6 +134,8 @@ describe("cleanup run against a real repository", () => {
     if (originalStateDirectory === undefined) delete process.env.EMET_STATE_DIR;
     else process.env.EMET_STATE_DIR = originalStateDirectory;
     homedirSpy.mockRestore();
+    process.env.PATH = originalPath;
+    rmSync(fakeBin, { recursive: true, force: true });
     rmSync(fakeHome, { recursive: true, force: true });
     chmodSync(path.join(repo, ".claude", "worktrees"), 0o755);
     rmSync(repo, { recursive: true, force: true });
@@ -202,6 +224,86 @@ describe("cleanup run against a real repository", () => {
     expect(output()).toContain("1 worktree(s) out of scope for run run-mine — not touched.");
     expect(existsSync(directory)).toBe(true);
     expect(output()).toContain("Run run-mine marked closed.");
+  });
+
+  test("a --run sweep keeps orphaned scaffolds, whose run is unknown", async () => {
+    await git("branch", "worktree-agent-orphan", "main");
+
+    await runCleanup(["--run", "run-mine"]);
+
+    expect(await branchNames()).toContain("worktree-agent-orphan");
+  });
+
+  test("a run sweep leaves another spec's merged clean worktree and branch alone", async () => {
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ landing: { mode: "pr" }, ticket: { branchPrefix: "cla" } }),
+    );
+    await git("commit", "-q", "-am", "land by pull request");
+    await git("update-ref", "refs/remotes/origin/main", "main");
+    await git("branch", "spec/10", "main");
+    const other = path.join(repo, ".claude", "worktrees", "emet20w1101010-integration");
+    await git("worktree", "add", "-q", "-b", "spec/20", other, "main");
+    const tip = await git("rev-parse", "main");
+    writeFileSync(
+      path.join(fakeBin, "gh"),
+      `#!/bin/sh\necho '[{"number": 7, "headRefOid": "${tip}"}]'\n`,
+    );
+    chmodSync(path.join(fakeBin, "gh"), 0o755);
+
+    await runCleanup(["--run", "emet10w1101010"]);
+
+    expect(existsSync(other)).toBe(true);
+    const branches = await branchNames();
+    expect(branches).toContain("spec/20");
+    expect(branches).not.toContain("spec/10");
+    expect(journaled("branches")).toEqual(["spec/10"]);
+
+    await runCleanup([]);
+
+    expect(existsSync(other)).toBe(false);
+    expect(await branchNames()).not.toContain("spec/20");
+    expect(journaled("paths")).toEqual([other]);
+  });
+
+  test("a sweep journals an owned worktree's path, branch and archived records", async () => {
+    const directory = await addOwnedWorktree("agent-dead", "cla-42-dead", "run-dead", "CLA-42");
+    writeFileSync(path.join(repo, ".git", "info", "exclude"), ".emet/\n");
+    mkdirSync(path.join(directory, ".emet"));
+    writeFileSync(path.join(directory, ".emet", "handoff.md"), "note");
+
+    await runCleanup([]);
+
+    expect(existsSync(directory)).toBe(false);
+    expect(journaled("paths")).toEqual([directory]);
+    expect(journaled("branches")).toEqual(["cla-42-dead"]);
+    const [archive] = journaled("archives");
+    expect(readFileSync(path.join(String(archive), ".emet", "handoff.md"), "utf8")).toBe("note");
+  });
+
+  test.each([
+    { mode: "run", argv: ["--run", "run-dead"] },
+    { mode: "bare", argv: [] },
+    { mode: "all", argv: ["--all", "--force"] },
+  ])("a $mode sweep keeps and reports a worktree a live session works in", async ({ argv }) => {
+    const directory = await addOwnedWorktree("agent-dead", "cla-42-dead", "run-dead", "CLA-42");
+    listSessionsIn([directory]);
+
+    await runCleanup([...argv, "--dry-run"]);
+    await runCleanup([...argv]);
+
+    expect(existsSync(directory)).toBe(true);
+    expect(await branchNames()).toContain("cla-42-dead");
+    expect(output()).toContain(`${directory} — working directory of a live session`);
+    expect(output()).not.toContain(`would remove ${directory}`);
+    expect(await git("worktree", "list", "--porcelain")).toContain("locked emet run=run-dead");
+    expect(journaled("paths")).toEqual([]);
+  });
+
+  test("a dry run journals nothing", async () => {
+    await git("branch", "worktree-agent-orphan", "main");
+    await runCleanup(["--dry-run"]);
+    expect(readJournalSegments().events).toEqual([]);
   });
 
   test("a usage error exits 2 and prints the message", async () => {

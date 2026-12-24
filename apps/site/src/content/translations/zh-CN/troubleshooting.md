@@ -2,7 +2,7 @@
 title: 故障排除
 description: 按你看到的现象归类 emet doctor 和 emet preflight 的失败，并给出各自的原因与修复方法。
 seoTitle: emet doctor 与 preflight 故障排除
-sourceHash: 459018815038cdc0
+sourceHash: c82ec8e2c28c92a7
 ---
 
 按你看到的现象归类 `emet doctor` 和 `emet preflight` 的失败，并给出各自的原因与修复方法。术语遵循 [GLOSSARY.md](../GLOSSARY.md)。各项检查如何配合，参见[架构](concepts/architecture.md)。
@@ -23,6 +23,12 @@ sourceHash: 459018815038cdc0
 - [锁定的工作树比预期的少](#锁定的工作树比预期的少)
 - [一个工单被多个工作树或分支认领](#一个工单被多个工作树或分支认领)
 - [requiredCommands not on PATH](#requiredcommands-not-on-path)
+- [worker 工作树中的 E2E 命令被拒绝](#worker-工作树中的-e2e-命令被拒绝)
+- [DONE 结果被拒绝](#done-结果被拒绝)
+- [cleanup 保留已合并的工作树](#cleanup-保留已合并的工作树)
+- [推送 spec 分支失败](#推送-spec-分支失败)
+- [提升让其 pull request 保持打开](#提升让其-pull-request-保持打开)
+- [doctor 对主机发出警告](#doctor-对主机发出警告)
 - [Codex 宿主](#codex-宿主)
 - [检查](#检查)
 - [另请参阅](#另请参阅)
@@ -130,6 +136,7 @@ sourceHash: 459018815038cdc0
 
 1. 运行 `git worktree list --porcelain` 并查看已锁定的条目。
 2. 运行 `emet lock-reason` 查看预期的原因格式，并用它重新锁定工作者的工作树。
+3. 当 worker 仍在启动时，运行 `emet preflight --run <id> --post-dispatch --wait`。
 
 ## 一个工单被多个工作树或分支认领
 
@@ -153,6 +160,73 @@ sourceHash: 459018815038cdc0
 
 1. 安装所指明的二进制文件。
 2. 或者，如果不再需要，则从 `preflight.requiredCommands` 中移除它们。
+
+## worker 工作树中的 E2E 命令被拒绝
+
+**症状：** `emet guard: … runs E2E, which is denied inside a worker worktree`。
+
+**原因：** guard 在 worker 工作树中拒绝 `playwright test` 和 `e2e` 包脚本。E2E 在波次集成时每个波次运行一次。
+
+**修复：**
+
+1. 在 worker 中，将 E2E 运行报告为待执行。
+2. 让协调器在集成该波次时运行它。
+
+## DONE 结果被拒绝
+
+**症状：** `emet results: DONE refused, fix the handoff note first`。
+
+**原因：** 工作树的交接笔记未通过 `handoff --check`。
+
+**修复：**
+
+1. 运行 `emet handoff --check`；它会列出问题并打印待填写的模板。
+2. 修正笔记，然后重新运行 `emet results --write`。
+
+## cleanup 保留已合并的工作树
+
+**症状：** `Kept N worktree(s) a session may be working in`，附带 `working directory of a live session` 或 `live sessions could not be read`。
+
+**原因：** `emet cleanup` 从不删除活动会话正在使用的工作树；在 Claude Code 上无法读取会话列表时，不删除任何工作树。
+
+**修复：**
+
+1. 结束该会话，或将其移出工作树。
+2. 当列表无法读取时，确认 `claude agents --json` 可用。
+3. 重新运行 `emet cleanup`。
+
+## 推送 spec 分支失败
+
+**症状：** `pushing spec/<id> failed: …`，随后是 `the merge is local in spec/<id>`。
+
+**原因：** 合并到 spec 分支已成功，只有推送失败。
+
+**修复：**
+
+1. 修复推送报告的问题。
+2. 运行消息中指明的命令。
+
+## 提升让其 pull request 保持打开
+
+**症状：** `emet promote` 以 1 退出，或 `emet insights --audit` 列出一个未合并的提升。
+
+**原因：** 某个检查失败或超时，或某次 `gh` 调用抛出异常。
+
+**修复：**
+
+1. 查看 `emet promote` 输出中的 `failedChecks` 和 `error`。
+2. 解决原因后重新运行 `emet promote --spec <id>`；它会复用打开的 pull request。
+
+## doctor 对主机发出警告
+
+**症状：** `emet doctor` 中的 `Host (warning only)` 块：`no swap`、`tmpfs <mount> can grow to …` 或 `the kernel OOM killer has killed …`。
+
+**原因：** 这些状况都会导致 worker 因内存不足被杀掉。
+
+**修复：**
+
+1. 添加 swap，或缩小指明的 tmpfs；两者都需要 root。
+2. 发生 OOM kill 后，调低 [`concurrency.maxLiveWorkers`](reference/configuration.md#concurrency)。
 
 ## Codex 宿主
 

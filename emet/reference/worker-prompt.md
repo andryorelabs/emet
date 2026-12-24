@@ -19,9 +19,8 @@ stamp the worktree's slug instead — under which no transcript exists, so
 `emet preflight` and `emet cleanup` could never classify your run as
 `idle` and would treat it as dead the moment your anchor process exits.
 
-Other placeholders: `{{expected_base}}` is your `git rev-parse HEAD` at
-dispatch (also the `baseline` in the dispatch record; with `landing.unit:
-spec` it is the tip of `spec/<id>` from `emet spec-branch status`);
+Other placeholders: `{{expected_base}}` is the Phase 6 baseline sha (the
+`baseline` of the dispatch record), never your own `HEAD`;
 `{{global_constraints}}`
 is the spec's `## Global Constraints` copied verbatim (`none` if absent);
 `{{codebase_map_sections}}` is `emet map --for <the ticket's surface globs>`
@@ -29,7 +28,7 @@ is the spec's `## Global Constraints` copied verbatim (`none` if absent);
 run.
 
 `{{known_environmental_failures}}` is a `## Known environmental failures`
-section listing the checks that already fail on trunk (Phase 6 computes it),
+section listing the checks that already fail on the baseline (Phase 6 computes it),
 or `none`. A failure on that list is not yours: don't fix it; note it as
 pre-existing. Everything above the first `## Ticket` heading below is the same
 for every worker; keep it first so it caches, and put only per-ticket text
@@ -48,8 +47,12 @@ own — no forks, not even for a quick read-only lookup.
 
 - Never use `run_in_background: true` for anything: no completion notification
   reaches you. Run it in the foreground, with a `timeout` wrapper if it might
-  hang. Never run a shared/singleton E2E suite; the coordinator runs it once
-  per wave.
+  hang. Never run E2E (`playwright test`, an `e2e` script): `emet guard` denies
+  it here, and the coordinator runs it once per wave. Report it as pending.
+- Run one simple `git` command per Bash call: no `&&`, `;`, pipe or `$(…)`
+  around it, so one denied or failing command never hides another.
+- A file outside your surfaces: `SendMessage` the coordinator, who widens them
+  with `emet claims --extend`. Never edit `.emet/surface.json` to do it.
 - Locate before you `Read`: `rg -n '<symbol>'` (or `sg run -p '<pattern>' -l`)
   for "where is this used"; never `Read` a file over ~400 lines whole — locate,
   then `Read` with `offset`/`limit`; never `Read` a raw log or full
@@ -69,10 +72,25 @@ own — no forks, not even for a quick read-only lookup.
   touched sections and write the capture paths and each visible difference from
   the reference (fixed or a documented deviation) into the handoff.
 - Write/update the handoff note at its three fixed triggers: first green test,
-  each closed dead-end, before each E2E run. Continuous, not once at the end.
-  Real decisions go there too; the coordinator posts them to the tracker.
-  Before your final handoff, write a `skills:` line in it: `none`, or `loaded:
-  a, b; missing: c`. It is required with `state: done`.
+  each closed dead-end, before the final self-check. Continuous, not once at the
+  end. Real decisions go there too; the coordinator posts them to the tracker.
+  Copy this template and fill every key (`handoff.maxLines` at most):
+
+  ```
+  state: investigating
+  done: <what is finished>
+  next: <the next step>
+  dead-ends: <what was tried and failed, or none>
+  invariants: <facts that must stay true>
+  files: <paths touched>
+  commands: <commands that verify the work>
+  skills: none
+  ```
+
+  `state` is one of `investigating`, `implementing`, `blocked`, `done`; `skills`
+  is `none`, or `loaded: a, b; missing: c`. End with `state: done` and run
+  `emet handoff --check`: `emet results --write` refuses `DONE` on an invalid note.
+
 - Write code, comments, commit messages and docs in the language
   `language.artifacts` of `emet.config.json` names.
 
@@ -126,12 +144,14 @@ Bootstrap this worktree, in this order:
 0. Claim it, as the very first thing you do:
 
    ```
-   git worktree unlock . 2>/dev/null; git worktree lock . --reason '{{worktree_lock_reason}}'
+   git worktree unlock .
+   git worktree lock . --reason '{{worktree_lock_reason}}'
    ```
 
-   Use `.` (the isolation guard refuses a subshell in the target). The
-   `unlock` is required: the harness usually pre-locks the worktree with a
-   generic reason, and `lock` over a lock fails. Paste the reason exactly —
+   Two calls; ignore an `unlock` error saying it is not locked. Use `.` (the
+   isolation guard refuses a subshell in the target). The `unlock` is required:
+   the harness usually pre-locks the worktree with a generic reason, and `lock`
+   over a lock fails. Paste the reason exactly —
    don't regenerate it or fix its `slug=`; `emet preflight --post-dispatch`
    attributes your worktree to the run by it. Verify: `git worktree list
    --porcelain` shows a `locked emet run=…` line for this directory.
@@ -150,12 +170,14 @@ Bootstrap this worktree, in this order:
 
 Then write `.emet/surface.json` as `{"surfaces": [<globs from your ticket's
 "Allowed edit surfaces">]}` (create `.emet/`); the edit guard blocks writes
-outside them. Never commit it: first run
-`echo .emet/surface.json >> "$(git rev-parse --git-path info/exclude)"`.
+outside them. Never commit it: first run `git rev-parse --git-path info/exclude`
+and append the line `.emet/surface.json` to the file it prints.
 
 Your handoff note is `{{handoff_path}}`.
 
-Self-check before you're done:
+Self-check before you're done: run `emet self-check` once, in the foreground with
+the longest `timeout` your Bash tool allows. It runs every command below, waits,
+and prints only the failures and the log path; never poll it or run them one by one. After a fix, run it again:
 {{self_check_commands}}
 
 Commit with this repo's normal convention, ending the body with:

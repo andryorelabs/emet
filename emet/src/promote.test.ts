@@ -35,6 +35,7 @@ function configWith(afterSpec: AfterSpecSetting) {
 }
 
 interface Harness {
+  waits: { pr: number; notBefore: string | undefined }[];
   deps: PromoteDeps;
   calls: string[][];
   recorded: PromoteOutcome[];
@@ -49,12 +50,20 @@ function harness(options: {
   syncCi?: CiOutcome["state"];
   syncNoChecks?: boolean;
   syncMergeError?: string;
+  openPromotePr?: number;
+  openSyncPr?: number;
+  failedChecks?: string[];
 }): Harness {
   const calls: string[][] = [];
   const recorded: PromoteOutcome[] = [];
+  const waits: Harness["waits"] = [];
   let created = 0;
   const gh: GhRunner = (args) => {
     calls.push([...args]);
+    if (args[0] === "pr" && args[1] === "list") {
+      const isPromote = args[args.indexOf("--head") + 1] === "develop";
+      return Promise.resolve(`${(isPromote ? options.openPromotePr : options.openSyncPr) ?? ""}\n`);
+    }
     if (args[0] === "pr" && args[1] === "create") {
       created += 1;
       return Promise.resolve(`https://github.com/o/r/pull/${created === 1 ? 10 : 11}\n`);
@@ -70,12 +79,13 @@ function harness(options: {
     mode: options.mode ?? "promote",
     mergeMethod: options.mergeMethod ?? "squash",
     gh,
-    waitForCi: (pr) => {
+    waitForCi: (pr, notBefore) => {
+      waits.push({ pr, notBefore });
       calls.push(["wait", String(pr)]);
       const isSync = pr === 11;
       return Promise.resolve({
         state: (isSync ? options.syncCi : undefined) ?? options.ci ?? "pass",
-        failedChecks: [],
+        failedChecks: options.failedChecks ?? [],
         flakeReruns: 0,
         noChecks: isSync && options.syncNoChecks === true,
       });
@@ -83,7 +93,7 @@ function harness(options: {
     record: (outcome) => recorded.push({ ...outcome }),
     readChangedPaths: () => Promise.resolve([]),
   };
-  return { deps, calls, recorded };
+  return { deps, calls, recorded, waits };
 }
 
 describe("planAfterSpec", () => {
@@ -308,9 +318,72 @@ describe("promoteDevelop", () => {
     expect(calls.some((call) => call[0] === "pr" && call[1] === "merge")).toBe(false);
   });
 
-  test("rejects when gh prints no pull request URL", async () => {
+  test("reuses the open promotion pull request instead of creating one", async () => {
+    const { deps, calls } = harness({ openPromotePr: 42 });
+    const outcome = await promoteDevelop({ dryRun: false }, deps);
+    expect(outcome).toMatchObject({ prNumber: 42, merged: true });
+    expect(calls.some((call) => call[1] === "create")).toBe(false);
+    expect(calls).toContainEqual(["pr", "merge", "42", "--merge"]);
+  });
+
+  test("looks only for an open pull request of this repository between the two branches", async () => {
+    const { deps, calls } = harness({});
+    await promoteDevelop({ dryRun: false }, deps);
+    const list = calls.find((call) => call[1] === "list")?.join(" ") ?? "";
+    expect(list).toContain("--head develop --base main --state open");
+    expect(list).toContain("isCrossRepository | not");
+  });
+
+  test("a reused pull request counts only checks started from the resume on", async () => {
+    const { deps, waits } = harness({ openPromotePr: 42 });
+    const startedMs = Date.now();
+    await promoteDevelop({ dryRun: false }, deps);
+    expect(waits).toHaveLength(1);
+    expect(Date.parse(waits[0]?.notBefore ?? "")).toBeGreaterThanOrEqual(startedMs);
+  });
+
+  test("a new pull request leaves the cutoff to its creation time", async () => {
+    const { deps, waits } = harness({});
+    await promoteDevelop({ dryRun: false }, deps);
+    expect(waits).toEqual([{ pr: 10, notBefore: undefined }]);
+  });
+
+  test("records the failed checks of a promotion that did not pass", async () => {
+    const { deps, recorded } = harness({ ci: "fail", failedChecks: ["test (macos)"] });
+    const outcome = await promoteDevelop({ dryRun: false }, deps);
+    expect(outcome.failedChecks).toEqual(["test (macos)"]);
+    expect(recorded[0]).toMatchObject({ merged: false, failedChecks: ["test (macos)"] });
+  });
+
+  test.each(["list", "create", "merge"])(
+    "records the error of a failed gh pr %s and rejects",
+    async (failing) => {
+      const { deps, recorded } = harness({});
+      const gh = deps.gh;
+      deps.gh = (args) =>
+        args[1] === failing ? Promise.reject(new Error("gh is down")) : gh(args);
+      let message = "";
+      try {
+        await promoteDevelop({ dryRun: false }, deps);
+      } catch (error: unknown) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message).toBe("gh is down");
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]).toMatchObject({ merged: false, error: "gh is down" });
+    },
+  );
+
+  test("reuses the open sync pull request", async () => {
+    const { deps, calls } = harness({ files: 2, openSyncPr: 43 });
+    const outcome = await promoteDevelop({ dryRun: false }, deps);
+    expect(outcome).toMatchObject({ prNumber: 10, syncPrNumber: 43, syncMerged: true });
+    expect(calls.filter((call) => call[1] === "create")).toHaveLength(1);
+  });
+
+  test.each(["list", "create"])("rejects when gh pr %s prints no number", async (unreadable) => {
     const { deps } = harness({});
-    deps.gh = () => Promise.resolve("nope");
+    deps.gh = (args) => Promise.resolve(args[1] === unreadable ? "nope" : "");
     let message = "";
     try {
       await promoteDevelop({ dryRun: false }, deps);
@@ -320,6 +393,30 @@ describe("promoteDevelop", () => {
     expect(message).toContain("pull request number");
   });
 });
+
+function waitWithRollup(check: Record<string, unknown>, notBefore?: string) {
+  const calls: string[][] = [];
+  let nowMs = Date.parse("2026-01-01T00:00:00Z");
+  const startedMs = nowMs;
+  const deps = buildPromoteDeps({
+    mode: "promote",
+    repoRoot: "/repo",
+    specId: "629",
+    gh: (args) => {
+      calls.push([...args]);
+      return Promise.resolve(
+        JSON.stringify({ createdAt: "2025-12-31T00:00:00Z", statusCheckRollup: [check] }),
+      );
+    },
+    now: () => nowMs,
+    sleep: (ms) => {
+      nowMs += ms;
+      return Promise.resolve();
+    },
+  });
+  const outcome = deps.waitForCi(7, notBefore);
+  return { outcome, calls, elapsedMinutes: () => (nowMs - startedMs) / 60_000 };
+}
 
 describe("buildPromoteDeps", () => {
   test("waits for CI through gh and passes a pull request with no checks", async () => {
@@ -336,6 +433,36 @@ describe("buildPromoteDeps", () => {
     const outcome = await deps.waitForCi(7);
     expect(outcome.state).toBe("pass");
     expect(calls[0]).toContain("statusCheckRollup");
+  });
+
+  test("waits 120 minutes for a check that never finishes", async () => {
+    const wait = waitWithRollup({ name: "e2e", status: "IN_PROGRESS" });
+    expect((await wait.outcome).state).toBe("timeout");
+    expect(wait.elapsedMinutes()).toBe(120);
+  });
+
+  test("reruns failed checks once", async () => {
+    const wait = waitWithRollup({
+      name: "e2e",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      detailsUrl: "https://github.com/o/r/actions/runs/99/job/1",
+    });
+    await wait.outcome;
+    const reruns = wait.calls.filter((call) => call[1] === "rerun");
+    expect(reruns).toEqual([["run", "rerun", "99", "--failed"]]);
+  });
+
+  test("holds a pass on checks older than notBefore for the grace period", async () => {
+    const green = {
+      name: "test",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2025-12-31T12:00:00Z",
+    };
+    const resumed = waitWithRollup(green, "2026-01-01T00:00:00Z");
+    expect((await resumed.outcome).state).toBe("pass");
+    expect(resumed.elapsedMinutes()).toBe(2);
   });
 
   test("records a promote event with the spec, mode and result", () => {
@@ -358,7 +485,9 @@ describe("buildPromoteDeps", () => {
       syncMerged: false,
       syncReason: null,
       deployCheck: { run: true, reason: "merged" },
-      ciState: "pass",
+      ciState: "fail",
+      failedChecks: ["test"],
+      error: "gh is down",
     });
     expect(events).toEqual([
       {
@@ -376,7 +505,9 @@ describe("buildPromoteDeps", () => {
           syncPrNumber: null,
           syncMerged: false,
           syncReason: null,
-          ciState: "pass",
+          ciState: "fail",
+          failedChecks: ["test"],
+          error: "gh is down",
         },
       },
     ]);
