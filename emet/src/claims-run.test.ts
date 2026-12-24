@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -11,7 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { run } from "./claims";
+import { listReservations, releaseTicket, run } from "./claims";
 import { DEFAULT_FORGE_CONFIG } from "./config";
 import { currentExitCode } from "./exit-code";
 import { isObject } from "./narrow";
@@ -63,6 +64,7 @@ function startLiveAnchor(): number {
 
 async function runClaims(
   argv: string[],
+  timing?: Parameters<typeof run>[1],
 ): Promise<{ logs: string[]; errors: string[]; code: number }> {
   const logs: string[] = [];
   const errors: string[] = [];
@@ -72,7 +74,7 @@ async function runClaims(
   console.error = (line: unknown) => void errors.push(String(line));
   process.exitCode = 0;
   try {
-    await run(argv);
+    await run(argv, timing);
     return { logs, errors, code: currentExitCode() };
   } finally {
     console.log = originalLog;
@@ -196,5 +198,147 @@ describe("claims run()", () => {
   test("--prune with nothing to release reports zero", async () => {
     const result = await runClaims(["--prune"]);
     expect(result.logs).toEqual(["emet:claims — released 0 dead reservation(s)."]);
+  });
+});
+
+function git(...args: string[]): void {
+  const identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  const result = Bun.spawnSync(["git", "-C", repo, ...identity, ...args]);
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+}
+
+function readJson(filePath: string): unknown {
+  return JSON.parse(readFileSync(filePath, "utf8"));
+}
+
+function writeRecord(runId: string, ticket: string, content: string): string {
+  const directory = path.join(repo, ".git", ".emet", "runs", runId, "dispatch");
+  mkdirSync(directory, { recursive: true });
+  const record = path.join(directory, `${ticket}.json`);
+  writeFileSync(record, content);
+  return record;
+}
+
+/** A worker worktree locked for `ticket`, holding the `surface.json` its bootstrap writes. */
+function addWorkerWorktree(runId: string, ticket: string, globs: string[]): string {
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  const worktree = path.join(repo, ".claude", "worktrees", `agent-${ticket}`);
+  git("worktree", "add", "-q", "-b", `worktree-agent-${ticket}`, worktree);
+  const reason = `emet run=${runId} ticket=${ticket} anchor=1 at=2026-01-01T00:00:00Z`;
+  git("worktree", "lock", "--reason", reason, worktree);
+  mkdirSync(path.join(worktree, ".emet"), { recursive: true });
+  const surface = path.join(worktree, ".emet", "surface.json");
+  writeFileSync(surface, JSON.stringify({ surfaces: globs }));
+  return surface;
+}
+
+async function listedSurfaces(): Promise<unknown> {
+  const reservations = await listReservations(path.join(repo, ".git", "emet"));
+  return reservations.map((entry) => entry.surfaces);
+}
+
+function extendArgs(ticket: string, globs: string, extra: string[] = []) {
+  return ["--extend", ticket, "--surfaces", globs, ...extra];
+}
+
+describe("claims --extend", () => {
+  test("widens the claim, the dispatch record and surface.json together", async () => {
+    await runClaims(reserveArgs("AO-1", "r1", IMPOSSIBLE_PID, ["--surfaces", "src/a.ts"]));
+    const record = writeRecord("r1", "AO-1", '{"baseline":"abc","surfaces":["src/a.ts"]}');
+    const surface = addWorkerWorktree("r1", "AO-1", ["src/a.ts"]);
+
+    const result = await runClaims(extendArgs("AO-1", "src/b.ts,src/a.ts"));
+
+    expect(result.errors).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(await listedSurfaces()).toEqual([["src/a.ts", "src/b.ts"]]);
+    expect(readJson(record)).toEqual({ baseline: "abc", surfaces: ["src/a.ts", "src/b.ts"] });
+    expect(readJson(surface)).toEqual({ surfaces: ["src/a.ts", "src/b.ts"] });
+  });
+
+  test("widens the claim alone before the ticket is dispatched", async () => {
+    await runClaims(reserveArgs("AO-1", "r1", IMPOSSIBLE_PID));
+    const result = await runClaims(extendArgs("AO-1", "src/b.ts"));
+    expect(result.code).toBe(0);
+    expect(result.logs[0]).toContain("no dispatch record");
+    expect(result.logs[0]).toContain("no worker worktree");
+    expect(await listedSurfaces()).toEqual([["src/b.ts"]]);
+  });
+
+  test("an unreadable dispatch record leaves the claim unchanged", async () => {
+    await runClaims(reserveArgs("AO-1", "r1", IMPOSSIBLE_PID, ["--surfaces", "src/a.ts"]));
+    writeRecord("r1", "AO-1", "{");
+    const result = await runClaims(extendArgs("AO-1", "src/b.ts"));
+    expect(result.code).toBe(1);
+    expect(await listedSurfaces()).toEqual([["src/a.ts"]]);
+  });
+
+  test("refuses a ticket without a claim and a claim of another run", async () => {
+    const missing = await runClaims(extendArgs("AO-1", "src/b.ts"));
+    expect(missing.code).toBe(1);
+    expect(missing.errors[0]).toContain("AO-1 is not reserved");
+
+    await runClaims(reserveArgs("AO-1", "r1", IMPOSSIBLE_PID));
+    const foreign = await runClaims(extendArgs("AO-1", "src/b.ts", ["--run", "r2"]));
+    expect(foreign.code).toBe(1);
+    expect(foreign.errors[0]).toContain("reserved by run r1, not r2");
+  });
+
+  test("refuses surfaces another live run holds and changes nothing", async () => {
+    const livePid = startLiveAnchor();
+    await runClaims(reserveArgs("AO-1", "r1", livePid, ["--surfaces", "src/a.ts"]));
+    await runClaims(reserveArgs("AO-2", "r2", livePid, ["--surfaces", "src/b.ts"]));
+    const result = await runClaims(extendArgs("AO-1", "src/b.ts"));
+    expect(result.code).toBe(1);
+    expect(result.errors[0]).toContain("AO-2");
+    expect(await listedSurfaces()).toContainEqual(["src/a.ts"]);
+  });
+
+  test("needs --surfaces", async () => {
+    const result = await runClaims(["--extend", "AO-1"]);
+    expect(result.code).toBe(1);
+    expect(result.errors[0]).toContain("--surfaces requires a value");
+  });
+});
+
+describe("claims --wait", () => {
+  const timing = { pollMs: 10, timeoutMs: 5000 };
+
+  test("reserves once the holder releases", async () => {
+    const livePid = startLiveAnchor();
+    await runClaims(reserveArgs("AO-1", "r1", livePid));
+    const release = Bun.sleep(100).then(() =>
+      releaseTicket("AO-1", "r1", { forgeDirectory: path.join(repo, ".git", "emet") }),
+    );
+    const result = await runClaims(reserveArgs("AO-1", "r2", livePid, ["--wait"]), timing);
+    await release;
+    expect(result.code).toBe(0);
+    expect(result.logs).toEqual(["emet:claims — reserved AO-1 for run r2."]);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("waiting");
+  });
+
+  test("extends once the overlapping claim is released", async () => {
+    const livePid = startLiveAnchor();
+    await runClaims(reserveArgs("AO-1", "r1", livePid, ["--surfaces", "src/a.ts"]));
+    await runClaims(reserveArgs("AO-2", "r2", livePid, ["--surfaces", "src/b.ts"]));
+    const release = Bun.sleep(100).then(() =>
+      releaseTicket("AO-2", "r2", { forgeDirectory: path.join(repo, ".git", "emet") }),
+    );
+    const result = await runClaims(extendArgs("AO-1", "src/b.ts", ["--wait"]), timing);
+    await release;
+    expect(result.code).toBe(0);
+    expect(await listedSurfaces()).toEqual([["src/a.ts", "src/b.ts"]]);
+  });
+
+  test("gives up with exit 124", async () => {
+    const livePid = startLiveAnchor();
+    await runClaims(reserveArgs("AO-1", "r1", livePid));
+    const result = await runClaims(reserveArgs("AO-1", "r2", livePid, ["--wait"]), {
+      pollMs: 10,
+      timeoutMs: 30,
+    });
+    expect(result.code).toBe(124);
+    expect(result.errors.at(-1)).toContain("timed out");
   });
 });
