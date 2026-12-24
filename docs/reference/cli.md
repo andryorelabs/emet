@@ -523,6 +523,10 @@ Worker done: `emet results --run <id> --write/--read <ticket>`. Workers write a 
 
 After each worker: `emet verify <ticket> --run <id>` checks that commits exist beyond the dispatch baseline, every changed path is inside the ticket's edit surfaces, the handoff note passes `handoff --check`, and `commands.workerScopedSuite` passes. Review and merge refuse a ticket without a pass record.
 
+### `emet self-check`
+
+`emet self-check [--json]` runs every [`commands.selfCheck`](configuration.md#commands) entry once and waits for it. It prints only the failures, with the last lines of each, and the path of the full log, `.emet/self-check.log`. It exits `0` when all pass, `1` when any fails and `2` when nothing ran.
+
 ### `emet review-package`
 
 Review input: `emet review-package <base> <head> --out <file>` bundles the diff for the reviewer, who receives it as a file path. Exits 3 if the range is empty or not a descendant of base.

@@ -48,7 +48,7 @@ const USAGE = `usage: emet spec-branch <ensure|integrate|status|sync|land|abando
   ensure     --spec <id>                                  create spec/<id> from trunk
   integrate  --spec <id> --wave <n> [--branch <ref>] --tickets a,b
                                                           merge the wave branch into spec/<id>
-  status     --spec <id>                                  print the branch, tip, waves and behindTrunk as JSON
+  status     --spec <id>                                  print the branch, tip, waves and behindTrunk as JSON, or exists:false
   sync       --spec <id>                                  merge trunk into spec/<id>
   land       --spec <id> [--partial]                      land spec/<id> on trunk
   abandon    --spec <id> --force                          tag and delete spec/<id>`;
@@ -379,7 +379,8 @@ async function status(context: SpecBranchContext): Promise<number> {
   const { root, spec, trunk } = context;
   const state = await readSpecBranchState(root, spec);
   if (state === null) {
-    throw new SpecBranchRefusedError(`${specBranchName(spec)} does not exist`);
+    console.log(JSON.stringify({ spec, branch: specBranchName(spec), exists: false, waves: [] }));
+    return exitCodes.success;
   }
   const behind = await requireGit(root, "rev-list", "--count", `${state.branch}..${trunk}`);
   console.log(JSON.stringify({ ...state, behindTrunk: Number(behind) }));

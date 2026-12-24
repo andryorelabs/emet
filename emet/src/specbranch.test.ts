@@ -184,8 +184,15 @@ describe("integrate and status", () => {
     expect(git(repo, "rev-parse", "spec/7")).toBe(before);
   });
 
-  test("status on a missing branch exits 1", async () => {
-    expect((await runCapturing(["status", "--spec", "9"])).code).toBe(1);
+  test("status on a missing branch answers exists:false and exits 0", async () => {
+    const result = await runCapturing(["status", "--spec", "9"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toEqual({
+      spec: "9",
+      branch: "spec/9",
+      exists: false,
+      waves: [],
+    });
   });
 });
 

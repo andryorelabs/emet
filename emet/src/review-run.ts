@@ -84,10 +84,11 @@ export function findingsSchema(): Record<string, unknown> {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["s", "verdict", "test"],
+          required: ["s", "verdict", "test", "evidence"],
           properties: {
             s: { type: "string" },
             verdict: { type: "string", enum: VERDICT_VALUES },
+            evidence: { type: ["string", "null"] },
             test: {
               type: ["object", "null"],
               additionalProperties: false,
@@ -160,7 +161,7 @@ export function buildReviewerPrompt(args: ReviewRunArgs): string {
   ];
   if (args.coverageOut !== undefined) {
     sections.push(
-      `Add s ("S<n>", or null) when a finding is about one requirement and userOption ("S<n>", or null) when it contradicts a user-option requirement. Also answer coverage: one { s, verdict (${VERDICT_VALUES.join("|")}), test: { file, name } or null } per requirement, with test naming the test that proves a met.`,
+      `Add s ("S<n>", or null) when a finding is about one requirement and userOption ("S<n>", or null) when it contradicts a user-option requirement. Also answer coverage: one { s, verdict (${VERDICT_VALUES.join("|")}), test: { file, name } or null, evidence } per requirement, with test naming the test that proves a met. When no test can, set evidence to the path or path:line that proves it, else null.`,
     );
   }
   if (args.browserVerify) sections.push(BROWSER_AXIS_PROMPT.replace("{{run_id}}", args.run));

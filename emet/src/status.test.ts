@@ -1268,6 +1268,13 @@ describe("run", () => {
       await run(["--spec", "5"], withEntries([specEntry("a")]));
       expect(parsedReport()).toMatchObject({ state: "needs-decision" });
     });
+
+    test("answers exists:false for a missing spec branch and exits 0", async () => {
+      makeRepo({ version: 1, landing: { unit: "spec" } });
+      await run(["--spec", "5"], withEntries([specEntry("a")]));
+      expect(parsedReport()).toMatchObject({ specBranch: { branch: "spec/5", exists: false } });
+      expect(currentExitCode()).toBe(0);
+    });
   });
 
   test("the newest pull request of a reused branch wins", () => {

@@ -8,7 +8,8 @@
  * empty, `head` is not a descendant of `base`, or the package exceeds
  * `review.maxPackageBytes` after exclusions (problem `oversized`), so a
  * reviewer is never handed a package that cannot be the worker's actual
- * output or that is too large to read.
+ * output or that is too large to read. A deleted file shows its header only,
+ * never its body. `--per-ticket` writes one package per `Refs:` ticket.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ import { resolveRunDir } from "./names";
 import { optionalProperty } from "./optional";
 import { present } from "./present";
 
-const USAGE = `usage: emet review-package <base> <head> [--out <file>]`;
+const USAGE = `usage: emet review-package <base> <head> [--out <file>]\n       emet review-package <base> <head> --per-ticket [--out <directory>]`;
 
 const EXIT_BAD_RANGE = commandOutcomes["review-package"].badRange;
 
@@ -119,16 +120,28 @@ export function extractLockfilePackageNames(diff: string): readonly string[] {
   return [...names].toSorted();
 }
 
-export async function buildReviewPackage(
+interface Range {
+  readonly cwd: string;
+  readonly range: string;
+  readonly commits: readonly Commit[];
+}
+
+interface Commit {
+  readonly sha: string;
+  readonly line: string;
+  readonly tickets: readonly string[];
+  readonly isMerge: boolean;
+}
+
+type Failure = Extract<ReviewPackage, { ok: false }>;
+
+async function resolveRange(
   base: string,
   head: string,
-  startDirectory: string = process.cwd(),
-  options: ReviewPackageOptions = {},
-): Promise<ReviewPackage> {
+  startDirectory: string,
+): Promise<Range | Failure> {
   const toplevel = await runGit(["rev-parse", "--show-toplevel"], startDirectory);
   const cwd = toplevel.exitCode === 0 ? toplevel.stdout.trim() || startDirectory : startDirectory;
-  const contextLines = options.contextLines ?? DEFAULT_CONTEXT_LINES;
-  const maxPackageBytes = options.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES;
   const range = `${base}..${head}`;
   for (const ref of [base, head]) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- git and gh calls stay sequential to keep output and side effects ordered
@@ -145,34 +158,85 @@ export async function buildReviewPackage(
       detail: `${head} is not a descendant of ${base}`,
     };
   }
-  const commits = await runGit(["log", "--reverse", "--format=%h %s", range], cwd);
-  const commitLines = commits.stdout.split("\n").filter((line) => line.length > 0);
-  if (commitLines.length === 0) {
+  const log = await runGit(
+    ["log", "--reverse", "--format=%H%x1f%P%x1f%h %s%x1f%B%x1e", range],
+    cwd,
+  );
+  const commits = log.stdout
+    .split("\u001E")
+    .map((record) => record.replace(/^\n/, ""))
+    .filter((record) => record.length > 0)
+    .map(parseCommit);
+  if (commits.length === 0) {
     return { ok: false, problem: "empty", detail: `no commits in ${range}` };
   }
-  const changed = await runGit(["diff", "-z", "--name-only", range], cwd);
-  const changedPaths = changed.stdout.split("\0").filter((entry) => entry.length > 0);
+  return { cwd, range, commits };
+}
+
+function parseCommit(record: string): Commit {
+  const [sha = "", parents = "", line = "", body = ""] = record.split("\u001F");
+  const tickets = [...body.matchAll(/^Refs:(.+)$/gm)]
+    .flatMap((match) => present(match[1]).split(/[\s,]+/))
+    .map((ticket) => ticket.replace(/^#/, ""))
+    .filter((ticket) => ticket.length > 0);
+  return { sha, line, tickets: [...new Set(tickets)], isMerge: parents.includes(" ") };
+}
+
+/** The stdout of one git call per source, empty ones dropped, in source order. */
+async function collect(
+  cwd: string,
+  sources: readonly (readonly string[])[],
+  flags: readonly string[],
+  paths: readonly string[],
+): Promise<string[]> {
+  const outputs: string[] = [];
+  for (const source of sources) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- git calls stay sequential to keep the output in commit order
+    const result = await runGit([...source, ...flags, ...paths], cwd);
+    const output = result.stdout.replace(/^\n+/, "");
+    if (output.length > 0) outputs.push(output);
+  }
+  return outputs;
+}
+
+async function renderPackage(
+  cwd: string,
+  title: string,
+  commitLines: readonly string[],
+  sources: readonly (readonly string[])[],
+  options: ReviewPackageOptions,
+): Promise<ReviewPackage> {
+  const contextLines = options.contextLines ?? DEFAULT_CONTEXT_LINES;
+  const maxPackageBytes = options.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES;
+  const changed = await collect(cwd, sources, ["-z", "--name-only"], []);
+  const changedPaths = [
+    ...new Set(changed.flatMap((output) => output.split("\0")).filter((entry) => entry.length > 0)),
+  ];
   const generated = new Set(await findGeneratedPaths(changedPaths, cwd));
   const excluded = changedPaths.filter(
     (entry) => generated.has(entry) || LOCKFILE_PATTERN.test(entry),
   );
   const keep = ["--", ".", ...pathspecs(excluded, "exclude,literal")];
-  const stat = await runGit(["diff", "--stat", range, ...keep], cwd);
-  const diff = await runGit(["diff", `-U${contextLines}`, range, ...keep], cwd);
+  const stat = await collect(cwd, sources, ["--stat"], keep);
+  const diff = await collect(cwd, sources, ["--irreversible-delete", `-U${contextLines}`], keep);
   const numstat =
     excluded.length === 0
-      ? { exitCode: 0, stdout: "" }
-      : await runGit(["diff", "--numstat", range, "--", ...pathspecs(excluded, "literal")], cwd);
+      ? []
+      : await collect(cwd, sources, ["--numstat"], ["--", ...pathspecs(excluded, "literal")]);
   const lockfiles = excluded.filter((entry) => LOCKFILE_PATTERN.test(entry));
   const lockfileDiff =
     lockfiles.length === 0
-      ? { exitCode: 0, stdout: "" }
-      : await runGit(["diff", "-U0", range, "--", ...pathspecs(lockfiles, "literal")], cwd);
-  const packageNames = extractLockfilePackageNames(lockfileDiff.stdout);
+      ? []
+      : await collect(cwd, sources, ["-U0"], ["--", ...pathspecs(lockfiles, "literal")]);
+  const packageNames = extractLockfilePackageNames(lockfileDiff.join("\n"));
   const numstatSection =
     excluded.length === 0
       ? []
-      : ["", "## Numstat (generated files and lockfiles, no diff body)", numstat.stdout.trimEnd()];
+      : [
+          "",
+          "## Numstat (generated files and lockfiles, no diff body)",
+          numstat.join("").trimEnd(),
+        ];
   const packageSection =
     packageNames.length === 0
       ? []
@@ -185,43 +249,123 @@ export async function buildReviewPackage(
               : ""),
         ];
   const content = [
-    `# Review package ${range}`,
+    `# Review package ${title}`,
     "",
     "## Commits",
     commitLines.join("\n"),
     "",
     "## Stat",
-    stat.stdout.trimEnd(),
+    stat.join("").trimEnd(),
     ...numstatSection,
     ...packageSection,
     "",
     `## Diff (-U${contextLines})`,
-    diff.stdout,
+    diff.join(""),
   ].join("\n");
   const size = Buffer.byteLength(content);
   if (size > maxPackageBytes) {
     return {
       ok: false,
       problem: "oversized",
-      detail: `package is ${size} bytes after exclusions, over review.maxPackageBytes ${maxPackageBytes}; build one package per ticket commit range`,
+      detail: `package ${title} is ${size} bytes after exclusions, over review.maxPackageBytes ${maxPackageBytes}; try --per-ticket or a narrower range`,
     };
   }
   return { ok: true, content, commitCount: commitLines.length };
+}
+
+export async function buildReviewPackage(
+  base: string,
+  head: string,
+  startDirectory: string = process.cwd(),
+  options: ReviewPackageOptions = {},
+): Promise<ReviewPackage> {
+  const resolved = await resolveRange(base, head, startDirectory);
+  if ("ok" in resolved) return resolved;
+  const { cwd, range, commits } = resolved;
+  return renderPackage(
+    cwd,
+    range,
+    commits.map((commit) => commit.line),
+    [["diff", range]],
+    options,
+  );
+}
+
+export type TicketPackages =
+  | {
+      readonly ok: true;
+      readonly packages: readonly { readonly ticket: string; readonly content: string }[];
+    }
+  | Failure;
+
+const UNREFERENCED = "unreferenced";
+
+/** Merges that add nothing of their own would only repeat other commits. */
+async function authoredCommits(cwd: string, commits: readonly Commit[]): Promise<Commit[]> {
+  const authored: Commit[] = [];
+  for (const commit of commits) {
+    const own = commit.isMerge
+      ? // oxlint-disable-next-line eslint/no-await-in-loop -- git calls stay sequential to keep commit order
+        await collect(cwd, [["show", "--format=", commit.sha]], [], [])
+      : [commit.sha];
+    if (own.length > 0) authored.push(commit);
+  }
+  return authored;
+}
+
+/**
+ * One package per ticket named by a `Refs:` line in the range's commit bodies,
+ * built from that ticket's commits only; commits naming none are grouped as
+ * `unreferenced`, so nothing in the range goes unreviewed.
+ */
+export async function buildTicketPackages(
+  base: string,
+  head: string,
+  startDirectory: string = process.cwd(),
+  options: ReviewPackageOptions = {},
+): Promise<TicketPackages> {
+  const resolved = await resolveRange(base, head, startDirectory);
+  if ("ok" in resolved) return resolved;
+  const { cwd, range, commits } = resolved;
+  const groups = new Map<string, Commit[]>();
+  for (const commit of await authoredCommits(cwd, commits)) {
+    for (const ticket of commit.tickets.length > 0 ? commit.tickets : [UNREFERENCED]) {
+      groups.set(ticket, [...(groups.get(ticket) ?? []), commit]);
+    }
+  }
+  const packages: { ticket: string; content: string }[] = [];
+  for (const [ticket, group] of groups) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- git calls stay sequential to keep output ordered
+    const built = await renderPackage(
+      cwd,
+      `${ticket} (${range})`,
+      group.map((commit) => commit.line),
+      group.map((commit) => ["show", "--format=", commit.sha]),
+      options,
+    );
+    if (!built.ok) return built;
+    packages.push({ ticket, content: built.content });
+  }
+  return { ok: true, packages };
 }
 
 function parseArguments(argv: readonly string[]): {
   base?: string;
   head?: string;
   out?: string;
+  perTicket: boolean;
   bad: boolean;
 } {
   const positional: string[] = [];
   let out: string | undefined;
+  let perTicket = false;
   let bad = false;
   for (let index = 0; index < argv.length; index++) {
     if (argv[index] === "--out") {
       out = argv[++index];
       if (!out) bad = true;
+    } else if (argv[index] === "--per-ticket") {
+      perTicket = true;
     } else {
       positional.push(present(argv[index]));
     }
@@ -230,12 +374,28 @@ function parseArguments(argv: readonly string[]): {
     ...optionalProperty("base", positional[0]),
     ...optionalProperty("head", positional[1]),
     ...optionalProperty("out", out),
+    perTicket,
     bad,
   };
 }
 
+function fileSafe(name: string): string {
+  return name.replace(/[^\w.-]/g, "_");
+}
+
+function refuse(failure: Failure): void {
+  console.error(`emet review-package: ${failure.problem} — ${failure.detail}`);
+  process.exitCode = EXIT_BAD_RANGE;
+}
+
+function writePackage(target: string, content: string): void {
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, content);
+  console.log(target);
+}
+
 export async function run(argv: string[]): Promise<void> {
-  const { base, head, out, bad } = parseArguments(argv);
+  const { base, head, out, perTicket, bad } = parseArguments(argv);
   if (!base || !head || bad) {
     console.error(USAGE);
     process.exitCode = 2;
@@ -243,22 +403,31 @@ export async function run(argv: string[]): Promise<void> {
   }
   const repoRoot = (await resolveRepoRoot()) ?? process.cwd();
   const { config } = await loadForgeConfigWithDefaults(repoRoot);
-  const result = await buildReviewPackage(base, head, process.cwd(), {
+  const options = {
     contextLines: config.review.contextLines ?? DEFAULT_CONTEXT_LINES,
     maxPackageBytes: config.review.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES,
-  });
+  };
+  if (perTicket) {
+    const result = await buildTicketPackages(base, head, process.cwd(), options);
+    if (!result.ok) {
+      refuse(result);
+      return;
+    }
+    const directory = path.resolve(out ?? resolveRunDir(process.cwd()).path);
+    for (const { ticket, content } of result.packages) {
+      writePackage(path.join(directory, `review-package-${fileSafe(ticket)}.md`), content);
+    }
+    return;
+  }
+  const result = await buildReviewPackage(base, head, process.cwd(), options);
   if (!result.ok) {
-    console.error(`emet review-package: ${result.problem} — ${result.detail}`);
-    process.exitCode = EXIT_BAD_RANGE;
+    refuse(result);
     return;
   }
   const target = path.resolve(
-    out ??
-      `${resolveRunDir(process.cwd()).path}/review-package-${head.replace(/[^\w.-]/g, "_")}.md`,
+    out ?? `${resolveRunDir(process.cwd()).path}/review-package-${fileSafe(head)}.md`,
   );
-  mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, result.content);
-  console.log(target);
+  writePackage(target, result.content);
 }
 
 if (import.meta.main) {
