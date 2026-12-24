@@ -416,6 +416,28 @@ describe("preflight run (worktree entries)", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  test("warns, without failing, about another run's detached worktree", async () => {
+    const directory = path.join(fixture.repo, ".claude", "worktrees", "agent-theirs");
+    runGit(fixture.repo, "worktree", "add", "-q", "--detach", directory, "main");
+    const reason = fixture.lockReason("run-other", "CLA-13", IMPOSSIBLE_PID);
+    runGit(fixture.repo, "worktree", "lock", "--reason", reason, directory);
+    await run(["--run", "run-me"]);
+    expect(process.exitCode).toBe(0);
+    expect(fixture.logs.join("\n")).toContain(
+      "agent-theirs: detached, no branch — owned by run run-other",
+    );
+  });
+
+  test("still fails on this run's own detached worktree", async () => {
+    const directory = path.join(fixture.repo, ".claude", "worktrees", "agent-own");
+    runGit(fixture.repo, "worktree", "add", "-q", "--detach", directory, "main");
+    const reason = fixture.lockReason("run-me", "CLA-14", IMPOSSIBLE_PID);
+    runGit(fixture.repo, "worktree", "lock", "--reason", reason, directory);
+    await run(["--run", "run-me"]);
+    expect(process.exitCode).toBe(1);
+    expect(fixture.errors.join("\n")).toContain("agent-own: detached, no branch");
+  });
+
   test("fails on this run's own live leftover and names the cleanup command", async () => {
     const anchor = fixture.claudePid();
     fixture.addWorktree(
@@ -590,6 +612,31 @@ describe("preflight run --post-dispatch", () => {
     expect(process.exitCode).toBe(0);
     expect(fixture.errors.join("\n")).not.toContain("re-dispatch");
   });
+
+  test("--wait passes once a worker that had not checked out its branch does", async () => {
+    const anchor = fixture.claudePid();
+    const directory = fixture.addWorktree(
+      "slow",
+      "worktree-agent-slow",
+      fixture.lockReason("run-me", "CLA-8", anchor),
+    );
+    const checkout = Bun.sleep(1000).then(() =>
+      runGit(directory, "checkout", "-q", "-b", "ticket-8-slow"),
+    );
+    await run(["--post-dispatch", "--wait", "--run", "run-me", "--expect", "1"]);
+    await checkout;
+    expect(fixture.errors).toEqual([]);
+    expect(process.exitCode).toBe(0);
+    expect(fixture.logs.join("\n")).toContain("1 of run run-me's worktree(s) checked");
+  });
+
+  test("--wait fails at once on a mismatch that no bootstrap step would fix", async () => {
+    const anchor = fixture.claudePid();
+    fixture.addWorktree("wrong", "ticket-9-wrong", fixture.lockReason("run-me", "CLA-6", anchor));
+    await run(["--post-dispatch", "--wait", "--run", "run-me"]);
+    expect(process.exitCode).toBe(1);
+    expect(fixture.errors.join("\n")).toContain("but its own lock names ticket CLA-6");
+  });
 });
 
 describe("preflight run (spec branch Phase 5 records)", () => {
@@ -638,6 +685,44 @@ describe("preflight run (spec branch Phase 5 records)", () => {
     expect(process.exitCode).toBe(1);
     expect(fixture.errors.join("\n")).toContain(
       "Phase 5 records differ from spec/42: docs/adr/0002-y.md — commit them through a wave or discard them.",
+    );
+  });
+
+  function integrateAdrOnSpecBranch(): void {
+    runGit(fixture.repo, "switch", "-q", "-c", "spec/42");
+    runGit(fixture.repo, "switch", "-q", "-c", "spec/42-w1");
+    commitAdr("0001-x.md");
+    runGit(fixture.repo, "switch", "-q", "spec/42");
+    runGit(fixture.repo, "merge", "-q", "--no-ff", "-m", "integrate", "spec/42-w1");
+  }
+
+  test("accepts earlier waves' records at the spec tip from another checkout", async () => {
+    useLandingUnit("spec");
+    integrateAdrOnSpecBranch();
+    runGit(fixture.repo, "switch", "-q", "-c", "coordinator");
+    await run(["--run", "emet42w2135700"]);
+    expect(fixture.errors.join("\n")).not.toContain("Phase 5 records");
+  });
+
+  test("reports only the record that differs from the spec tip in another checkout", async () => {
+    useLandingUnit("spec");
+    integrateAdrOnSpecBranch();
+    runGit(fixture.repo, "switch", "-q", "-c", "coordinator");
+    writeFileSync(path.join(fixture.repo, "docs", "adr", "0002-y.md"), "adr");
+    await run(["--run", "emet42w2135700"]);
+    expect(fixture.errors.join("\n")).toContain(
+      "Phase 5 records are not on main: docs/adr/0002-y.md —",
+    );
+  });
+
+  test("reports a record committed directly on spec/42 from another checkout", async () => {
+    useLandingUnit("spec");
+    runGit(fixture.repo, "switch", "-q", "-c", "spec/42");
+    commitAdr("0001-x.md");
+    runGit(fixture.repo, "switch", "-q", "-c", "coordinator");
+    await run(["--run", "emet42w2135700"]);
+    expect(fixture.errors.join("\n")).toContain(
+      "Phase 5 records were committed directly on spec/42: docs/adr/0001-x.md",
     );
   });
 
