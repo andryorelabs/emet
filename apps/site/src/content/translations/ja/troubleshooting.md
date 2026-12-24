@@ -2,7 +2,7 @@
 title: トラブルシューティング
 description: emet doctor と emet preflight の失敗を、見える症状ごとに分類し、それぞれの原因と対処を説明します。
 seoTitle: emet doctor と preflight のトラブルシューティング
-sourceHash: 459018815038cdc0
+sourceHash: c82ec8e2c28c92a7
 ---
 
 `emet doctor` と `emet preflight` の失敗を、見える症状ごとに分類し、それぞれの原因と対処を示します。用語は [GLOSSARY.md](../GLOSSARY.md) に従います。各チェックがどう組み合わさっているかは、[アーキテクチャ](concepts/architecture.md)を参照してください。
@@ -23,6 +23,12 @@ sourceHash: 459018815038cdc0
 - [ロックされたワークツリーが期待より少ない](#ロックされたワークツリーが期待より少ない)
 - [チケットが複数のワークツリーまたはブランチでクレームされている](#チケットが複数のワークツリーまたはブランチでクレームされている)
 - [requiredCommands not on PATH](#requiredcommands-not-on-path)
+- [ワーカーのワークツリーで E2E コマンドが拒否される](#ワーカーのワークツリーで-e2e-コマンドが拒否される)
+- [DONE の結果が拒否される](#done-の結果が拒否される)
+- [cleanup がマージ済みのワークツリーを残す](#cleanup-がマージ済みのワークツリーを残す)
+- [spec ブランチのプッシュに失敗した](#spec-ブランチのプッシュに失敗した)
+- [プロモーションのプルリクエストが開いたままになる](#プロモーションのプルリクエストが開いたままになる)
+- [doctor がホストについて警告する](#doctor-がホストについて警告する)
 - [Codex ホスト](#codex-ホスト)
 - [確認](#確認)
 - [関連項目](#関連項目)
@@ -130,6 +136,7 @@ sourceHash: 459018815038cdc0
 
 1. `git worktree list --porcelain` を実行し、ロックされたエントリーを確認します。
 2. `emet lock-reason` を実行して期待される理由の形式を確認し、その形式でワーカーのワークツリーを再ロックします。
+3. ワーカーがまだブートストラップ中の場合は、`emet preflight --run <id> --post-dispatch --wait` を実行します。
 
 ## チケットが複数のワークツリーまたはブランチでクレームされている
 
@@ -153,6 +160,73 @@ sourceHash: 459018815038cdc0
 
 1. 指定されたバイナリをインストールします。
 2. または、不要になった場合は `preflight.requiredCommands` から削除します。
+
+## ワーカーのワークツリーで E2E コマンドが拒否される
+
+**症状:** `emet guard: … runs E2E, which is denied inside a worker worktree`。
+
+**原因:** guard はワーカーのワークツリーで `playwright test` と `e2e` パッケージスクリプトを拒否します。E2E はウェーブ統合時にウェーブごとに 1 回実行されます。
+
+**対処:**
+
+1. ワーカーでは、E2E の実行を保留として報告します。
+2. ウェーブを統合するときに、コーディネーターに実行させます。
+
+## DONE の結果が拒否される
+
+**症状:** `emet results: DONE refused, fix the handoff note first`。
+
+**原因:** ワークツリーの引き継ぎノートが `handoff --check` に通りません。
+
+**対処:**
+
+1. `emet handoff --check` を実行します。問題点と記入するテンプレートが表示されます。
+2. ノートを直してから、`emet results --write` を再実行します。
+
+## cleanup がマージ済みのワークツリーを残す
+
+**症状:** `Kept N worktree(s) a session may be working in` と、`working directory of a live session` または `live sessions could not be read`。
+
+**原因:** `emet cleanup` は、稼働中のセッションが作業しているワークツリーを削除しません。Claude Code でセッション一覧が読めない場合は、どのワークツリーも削除しません。
+
+**対処:**
+
+1. セッションを終了するか、ワークツリーの外に移します。
+2. 一覧が読めない場合は、`claude agents --json` が動作することを確認します。
+3. `emet cleanup` を再実行します。
+
+## spec ブランチのプッシュに失敗した
+
+**症状:** `pushing spec/<id> failed: …` に続いて `the merge is local in spec/<id>`。
+
+**原因:** spec ブランチへのマージは成功し、プッシュだけが失敗しました。
+
+**対処:**
+
+1. プッシュが報告する問題を直します。
+2. メッセージに示されたコマンドを実行します。
+
+## プロモーションのプルリクエストが開いたままになる
+
+**症状:** `emet promote` が終了コード 1 になるか、`emet insights --audit` に未マージのプロモーションが表示されます。
+
+**原因:** チェックが失敗またはタイムアウトしたか、`gh` の呼び出しが例外を投げました。
+
+**対処:**
+
+1. `emet promote` の出力の `failedChecks` と `error` を確認します。
+2. 原因を直して `emet promote --spec <id>` を再実行します。開いているプルリクエストが再利用されます。
+
+## doctor がホストについて警告する
+
+**症状:** `emet doctor` の `Host (warning only)` ブロック: `no swap`、`tmpfs <mount> can grow to …`、`the kernel OOM killer has killed …`。
+
+**原因:** いずれもメモリ不足でワーカーが強制終了される原因です。
+
+**対処:**
+
+1. スワップを追加するか、示された tmpfs を縮小します。どちらも root が必要です。
+2. OOM kill が起きた後は、[`concurrency.maxLiveWorkers`](reference/configuration.md#concurrency) を下げます。
 
 ## Codex ホスト
 

@@ -2,7 +2,7 @@
 title: Устранение неполадок
 description: Сбои emet doctor и emet preflight, сгруппированные по тому, что вы видите, каждый с причиной и шагами исправления.
 seoTitle: Устранение неполадок emet doctor и preflight
-sourceHash: 459018815038cdc0
+sourceHash: c82ec8e2c28c92a7
 ---
 
 Исправьте сбои `emet doctor` и `emet preflight`, сгруппированные по тому, что вы видите, каждый с причиной и шагами исправления. Термины соответствуют [GLOSSARY.md](../GLOSSARY.md). О том, как проверки связаны между собой, см. [архитектуру](concepts/architecture.md).
@@ -23,6 +23,12 @@ sourceHash: 459018815038cdc0
 - [Ожидались заблокированные worktree, найдено меньше](#ожидались-заблокированные-worktree-найдено-меньше)
 - [Тикет захвачен несколькими worktree или ветками](#тикет-захвачен-несколькими-worktree-или-ветками)
 - [requiredCommands not on PATH](#requiredcommands-not-on-path)
+- [Команда E2E запрещена в worktree воркера](#команда-e2e-запрещена-в-worktree-воркера)
+- [Результат DONE отклонён](#результат-done-отклонён)
+- [Cleanup сохраняет уже слитый worktree](#cleanup-сохраняет-уже-слитый-worktree)
+- [Не удалось отправить ветку spec](#не-удалось-отправить-ветку-spec)
+- [Продвижение оставило pull request открытым](#продвижение-оставило-pull-request-открытым)
+- [Doctor предупреждает о хосте](#doctor-предупреждает-о-хосте)
 - [Хост Codex](#хост-codex)
 - [Проверка](#проверка)
 - [См. также](#см-также)
@@ -130,6 +136,7 @@ sourceHash: 459018815038cdc0
 
 1. Выполните `git worktree list --porcelain` и посмотрите на заблокированные записи.
 2. Выполните `emet lock-reason`, чтобы узнать ожидаемый формат причины, и заблокируйте worktree воркера заново с этой причиной.
+3. Пока воркеры ещё выполняют bootstrap, запустите `emet preflight --run <id> --post-dispatch --wait`.
 
 ## Тикет захвачен несколькими worktree или ветками
 
@@ -153,6 +160,73 @@ sourceHash: 459018815038cdc0
 
 1. Установите названные бинарные файлы.
 2. Или удалите их из `preflight.requiredCommands`, если они больше не нужны.
+
+## Команда E2E запрещена в worktree воркера
+
+**Симптом:** `emet guard: … runs E2E, which is denied inside a worker worktree`.
+
+**Причина:** Guard запрещает `playwright test` и скрипты пакета `e2e` в worktree воркеров. E2E запускается один раз на волну при её интеграции.
+
+**Исправление:**
+
+1. В воркере отметьте запуск E2E как отложенный.
+2. Пусть координатор выполнит его при интеграции волны.
+
+## Результат DONE отклонён
+
+**Симптом:** `emet results: DONE refused, fix the handoff note first`.
+
+**Причина:** Заметка передачи worktree не проходит `handoff --check`.
+
+**Исправление:**
+
+1. Выполните `emet handoff --check`; команда перечислит проблемы и выведет шаблон для заполнения.
+2. Исправьте заметку и снова выполните `emet results --write`.
+
+## Cleanup сохраняет уже слитый worktree
+
+**Симптом:** `Kept N worktree(s) a session may be working in` с `working directory of a live session` или `live sessions could not be read`.
+
+**Причина:** `emet cleanup` никогда не удаляет worktree, в котором работает активная сессия, а в Claude Code — ни один worktree, если не может прочитать список сессий.
+
+**Исправление:**
+
+1. Завершите сессию или выведите её из worktree.
+2. Если список не читается, проверьте, что `claude agents --json` работает.
+3. Снова выполните `emet cleanup`.
+
+## Не удалось отправить ветку spec
+
+**Симптом:** `pushing spec/<id> failed: …`, затем `the merge is local in spec/<id>`.
+
+**Причина:** Merge в ветку spec прошёл, не удался только push.
+
+**Исправление:**
+
+1. Исправьте то, о чём сообщает push.
+2. Выполните команду, названную в сообщении.
+
+## Продвижение оставило pull request открытым
+
+**Симптом:** `emet promote` завершается с 1, или `emet insights --audit` показывает неслитое продвижение.
+
+**Причина:** Проверка упала или истекло время, либо вызов `gh` выбросил ошибку.
+
+**Исправление:**
+
+1. Прочитайте `failedChecks` и `error` в выводе `emet promote`.
+2. Устраните причину и снова выполните `emet promote --spec <id>`; открытый pull request будет использован повторно.
+
+## Doctor предупреждает о хосте
+
+**Симптом:** Блок `Host (warning only)` в `emet doctor`: `no swap`, `tmpfs <mount> can grow to …` или `the kernel OOM killer has killed …`.
+
+**Причина:** Каждое из этих условий приводит к тому, что воркеров убивают из-за нехватки памяти.
+
+**Исправление:**
+
+1. Добавьте swap или уменьшите названный tmpfs; для обоих действий нужен root.
+2. После убийств по OOM уменьшите [`concurrency.maxLiveWorkers`](reference/configuration.md#concurrency).
 
 ## Хост Codex
 
