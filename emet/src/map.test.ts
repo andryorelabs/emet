@@ -275,6 +275,30 @@ describe("run", () => {
     expect(written).not.toContain("docs/");
   });
 
+  test("--refresh leaves the map untouched when only the stamp would differ", async () => {
+    const root = realpathSync(await fixtureRepo());
+    process.chdir(root);
+    await run([]);
+    const mapFile = path.join(root, "docs/agents/codebase.md");
+    const before = readFileSync(mapFile, "utf8");
+    await sh(
+      root,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "chore: nothing",
+    );
+
+    await run(["--refresh"]);
+    expect(readFileSync(mapFile, "utf8")).toBe(before);
+    expect(logs.at(-1)).toBe("unchanged docs/agents/codebase.md (only the commit stamp differs)");
+  });
+
   test("--for without globs exits 2 and --for without a map exits 1", async () => {
     const root = realpathSync(await fixtureRepo());
     process.chdir(root);

@@ -403,8 +403,22 @@ export interface SlotsRunDeps {
  * emet slots --list
  * ```
  */
+const RELEASE_CONFLICTS = ["--acquire", "--release-index", "--list", "--force"] as const;
+
+/**
+ * `--release` frees every slot it matches, so a flag it would silently ignore
+ * (another mode, `--force`, or a valueless `--ticket`) is refused instead.
+ */
+function assertReleaseFlags(argv: readonly string[]): void {
+  if (!argv.includes("--release")) return;
+  const conflict = RELEASE_CONFLICTS.find((flag) => argv.includes(flag));
+  if (conflict) throw new Error(`emet:slots — --release cannot be combined with ${conflict}`);
+  if (argv.includes("--ticket")) requireFlagValue(argv, "--ticket");
+}
+
 async function main(config: ForgeConfig, deps: SlotsRunDeps): Promise<void> {
   const argv = process.argv.slice(2);
+  assertReleaseFlags(argv);
 
   if (argv.includes("--acquire")) {
     const runId = requireFlagValue(argv, "--run");

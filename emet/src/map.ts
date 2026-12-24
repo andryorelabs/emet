@@ -21,7 +21,8 @@ const USAGE = `usage: emet map [--refresh]
        emet map --stale [--max <commits>]
        emet map --for <glob>[,<glob>...]
 
-  (no flag) / --refresh   regenerate the map at map.path, stamped with HEAD
+  (no flag) / --refresh   regenerate the map at map.path, stamped with HEAD; an
+                          unchanged map is left as is
   --stale                 exit 1 when the map is missing, or HEAD is more than
                           --max (default ${defaultMaxCommits()}) commits past the stamp
                           touching mapped areas
@@ -228,6 +229,15 @@ export function parseStamp(content: string): string | null {
   return STAMP_PATTERN.exec(content)?.[1] ?? null;
 }
 
+function withoutStamp(content: string): string {
+  return content.replace(STAMP_PATTERN, "");
+}
+
+async function differsBeyondStamp(mapFile: string, content: string): Promise<boolean> {
+  if (!existsSync(mapFile)) return true;
+  return withoutStamp(await readFile(mapFile, "utf8")) !== withoutStamp(content);
+}
+
 function bulletGlob(line: string): string | null {
   const match = /^- `([^`]+)`/.exec(line);
   if (!match) return null;
@@ -416,6 +426,10 @@ export async function run(argv: string[]): Promise<void> {
   }
 
   const content = await generateMap(root);
+  if (!(await differsBeyondStamp(mapFile, content))) {
+    console.log(`unchanged ${mapRelativePath} (only the commit stamp differs)`);
+    return;
+  }
   await mkdir(path.dirname(mapFile), { recursive: true });
   await writeFile(mapFile, content);
   console.log(`wrote ${mapRelativePath} (commit ${parseStamp(content)?.slice(0, 7)})`);

@@ -116,7 +116,9 @@ export interface StatusReport {
   readonly state: OverallState;
   readonly spec: string | null;
   readonly sessions: readonly SessionReport[];
-  readonly specBranch?: { branch: string; tip: string; integratedWaves: number[] };
+  readonly specBranch?:
+    | { branch: string; tip: string; integratedWaves: number[] }
+    | { branch: string; exists: false };
   readonly waves: readonly WaveReport[];
 }
 
@@ -142,7 +144,7 @@ JSON shape:
     "spec": "<id>" | null,
     "sessions": [{ "sessionId": string, "state": "working"|"needs-decision"|"idle",
       "blocked": boolean, "since": "<ISO timestamp>", "runId": string | null }],
-    "specBranch"?: { "branch": string, "tip": string, "integratedWaves": number[] },
+    "specBranch"?: { "branch": string, "tip": string, "integratedWaves": number[] } | { "branch": string, "exists": false },
     "waves": [{
       "runId": string, "spec": string | null, "wave": number | null,
       "runVerdict": "live" | "idle" | "dead",
@@ -803,6 +805,19 @@ async function fetchPullRequests(): Promise<Map<string, PullRequestStatus>> {
   return parsePullRequests(output.stdout.toString());
 }
 
+async function describeSpecBranch(
+  repoRoot: string,
+  spec: string,
+): Promise<NonNullable<StatusReport["specBranch"]>> {
+  const state = await readSpecBranchState(repoRoot, spec);
+  if (state === null) return { branch: specBranchName(spec), exists: false };
+  return {
+    branch: state.branch,
+    tip: state.tip,
+    integratedWaves: state.waves.map((entry) => entry.wave),
+  };
+}
+
 function readSpecFlag(argv: readonly string[]): string | null {
   const index = argv.indexOf("--spec");
   const value = index === -1 ? undefined : argv[index + 1];
@@ -941,19 +956,10 @@ export async function run(argv: string[], overrides: Partial<StatusDeps> = {}): 
     const expectsSpecBranch =
       config.landing.unit === "spec" &&
       baseReport.waves.every((wave) => resolveLandingUnit(config, wave.runId, repoRoot) === "spec");
-    const branchState =
-      expectsSpecBranch && spec !== null ? await readSpecBranchState(repoRoot, spec) : null;
     const report: StatusReport =
-      branchState === null
-        ? baseReport
-        : {
-            ...baseReport,
-            specBranch: {
-              branch: branchState.branch,
-              tip: branchState.tip,
-              integratedWaves: branchState.waves.map((entry) => entry.wave),
-            },
-          };
+      expectsSpecBranch && spec !== null
+        ? { ...baseReport, specBranch: await describeSpecBranch(repoRoot, spec) }
+        : baseReport;
     if (argv.includes("--brief")) {
       for (const line of briefLines(report)) console.log(line);
       return;
