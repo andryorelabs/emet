@@ -722,36 +722,40 @@ async function isAncestor(repoRoot: string, commit: string, reference: string): 
   return result.exitCode === 0;
 }
 
-const WAVE_TRAILERS =
-  "%H%x1f%(trailers:key=Emet-Wave,valueonly,separator=%x2c)%x1f%(trailers:key=Emet-Tickets,valueonly,separator=%x2c)";
+const WAVE_COMMIT_FORMAT =
+  "%H%x1f%s%x1f%(trailers:key=Emet-Wave,valueonly,separator=%x2c)%x1f%(trailers:key=Emet-Tickets,valueonly,separator=%x2c)";
 
 /**
- * The integration commits on the first-parent line of a spec branch. Trunk is
- * not excluded, so they are still found after the branch is merged into it.
+ * Finds in the history of `reference` the commit that integrated a wave with all
+ * its tickets into its spec branch. The subject names the spec, because trunk
+ * holds the integration commits of every spec merged into it. A reference that
+ * does not exist holds none.
  */
-async function readIntegrationCommits(
+async function findIntegrationCommit(
   repoRoot: string,
-  branch: string,
-): Promise<{ sha: string; wave: number; tickets: string[] }[]> {
+  reference: string,
+  wanted: { spec: string; wave: number | null; tickets: readonly string[] },
+): Promise<string | undefined> {
   const log =
-    await Bun.$`git -C ${repoRoot} log --first-parent --grep=${"^Emet-Wave: "} --format=${WAVE_TRAILERS} refs/heads/${branch}`
+    await Bun.$`git -C ${repoRoot} log --grep=${"^Emet-Wave: "} --format=${WAVE_COMMIT_FORMAT} ${reference} --`
       .nothrow()
       .quiet();
-  if (log.exitCode !== 0) return [];
-  return log.stdout
-    .toString()
-    .split("\n")
-    .flatMap((line) => {
-      const [sha = "", wave = "", tickets = ""] = line.split("\u001F");
-      if (!/^\d+$/.test(wave)) return [];
-      return [{ sha, wave: Number(wave), tickets: tickets.split(",").map((item) => item.trim()) }];
-    });
+  if (log.exitCode !== 0) return undefined;
+  const lines = log.stdout.toString().split("\n");
+  for (const line of lines) {
+    const [sha, subject = "", wave = "", ticketList = ""] = line.split("\u001F");
+    const tickets = new Set(ticketList.split(",").map((ticket) => ticket.trim()));
+    if (!subject.endsWith(` of ${wanted.spec}`) || wave !== String(wanted.wave)) continue;
+    if (wanted.tickets.every((ticket) => tickets.has(ticket))) return sha;
+  }
+  return undefined;
 }
 
 /**
  * Whether a wave is integrated in `spec/<id>` with all its tickets and that
  * integration is landed: contained in trunk, or in the head of the merged spec
- * pull request, which also proves a squash. Missing evidence reads as not landed.
+ * pull request, which also proves a squash. The local spec branch is not read,
+ * since `cleanup` deletes it once landed. Missing evidence reads as not landed.
  */
 async function isLandedWave(
   repoRoot: string,
@@ -759,23 +763,20 @@ async function isLandedWave(
   wave: WaveInput,
   pullRequests: ReadonlyMap<string, PullRequestStatus>,
 ): Promise<boolean> {
-  const identity = parseRunIdentity(wave.runId);
-  if (identity.spec === null) return false;
-  const branch = specBranchName(identity.spec);
+  const { spec, wave: number } = parseRunIdentity(wave.runId);
+  if (spec === null) return false;
   const remoteTrunk = specTrunkReference(config);
   const trunk = (await isAncestor(repoRoot, remoteTrunk, remoteTrunk))
     ? remoteTrunk
     : config.repo.trunk;
-  const headSha = pullRequests.get(branch)?.headSha;
-  const commits = await readIntegrationCommits(repoRoot, branch);
-  const integration = commits.find(
-    (commit) =>
-      commit.wave === identity.wave &&
-      wave.workers.every((worker) => commit.tickets.includes(worker.ticket)),
+  const headSha = pullRequests.get(specBranchName(spec))?.headSha;
+  const wanted = { spec, wave: number, tickets: wave.workers.map((worker) => worker.ticket) };
+  const found = await Promise.all(
+    [trunk, ...(headSha === undefined ? [] : [headSha])].map((reference) =>
+      findIntegrationCommit(repoRoot, reference, wanted),
+    ),
   );
-  if (integration === undefined) return false;
-  if (await isAncestor(repoRoot, integration.sha, trunk)) return true;
-  return headSha !== undefined && (await isAncestor(repoRoot, integration.sha, headSha));
+  return found.some((sha) => sha !== undefined);
 }
 
 async function markLandedWaves(
