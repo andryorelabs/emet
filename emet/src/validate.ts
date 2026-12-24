@@ -10,16 +10,19 @@ import {
 } from "./config";
 import { analyzeTicketGraph } from "./dependencies";
 import { reportCaught } from "./errors";
-import { isObject } from "./narrow";
+import { errorMessage, isObject } from "./narrow";
 import { present } from "./present";
 import { findSurfaceOverlaps, globsOverlap } from "./surfaces";
 import { resolveTrackerRoot } from "./tracker-files";
 
-const USAGE = `usage: emet validate --file <plan.json | -> | --spec <id> --tickets <tickets.json | ->
+const USAGE = `usage: emet validate --file <plan.json | ->
+       emet validate --file <spec.md | -> --tickets <tickets.json | ->
+       emet validate --spec <id> --tickets <tickets.json | ->
 
 plan.json: { "spec": "<markdown with S# items>", "sizing"?: { "inlineMaxLines": n },
              "tickets": [{ "id", "covers": ["S1"], "surfaces": ["glob"], "wave"?: n,
-                           "blockedBy"?: ["id"], "newSurfaceLines"?: n, "estimatedPeakTokens"?: n, "folded"?: bool }] }`;
+                           "blockedBy"?: ["id"], "newSurfaceLines"?: n, "estimatedPeakTokens"?: n, "folded"?: bool }] }
+tickets.json: the "tickets" array, or { "tickets": [...] }`;
 
 export interface PlanTicket {
   readonly id: string;
@@ -227,35 +230,39 @@ function stringsField(value: unknown, label: string, id: string): string[] {
   return value;
 }
 
-function parseTickets(raw: unknown): PlanTicket[] {
+function parseTicket(entry: unknown, index: number): PlanTicket {
+  const candidate: Record<string, unknown> = isObject(entry) ? entry : {};
+  if (typeof candidate.id !== "string")
+    throw new Error(`emet validate: ticket ${index} needs an "id"`);
+  const id = candidate.id;
+  const newSurfaceLines =
+    typeof candidate.newSurfaceLines === "number" ? candidate.newSurfaceLines : undefined;
+  const estimatedPeakTokens =
+    typeof candidate.estimatedPeakTokens === "number" ? candidate.estimatedPeakTokens : undefined;
+  const bodyLines =
+    typeof candidate.bodyLines === "number"
+      ? candidate.bodyLines
+      : typeof candidate.body === "string"
+        ? candidate.body.split("\n").length
+        : undefined;
+  return {
+    id,
+    covers: stringsField(candidate.covers, "covers", id),
+    surfaces: stringsField(candidate.surfaces, "surfaces", id),
+    wave: typeof candidate.wave === "number" ? candidate.wave : 1,
+    blockedBy: stringsField(candidate.blockedBy, "blockedBy", id),
+    ...(newSurfaceLines === undefined ? {} : { newSurfaceLines }),
+    ...(estimatedPeakTokens === undefined ? {} : { estimatedPeakTokens }),
+    ...(bodyLines === undefined ? {} : { bodyLines }),
+    folded: candidate.folded === true,
+  };
+}
+
+/** Reads a tickets array, bare or wrapped as `{"tickets": [...]}`; throws on a malformed entry. */
+export function parseTickets(input: unknown): PlanTicket[] {
+  const raw = isObject(input) && Array.isArray(input.tickets) ? input.tickets : input;
   if (!Array.isArray(raw)) throw new Error('emet validate: "tickets" must be an array');
-  return raw.map((entry, index) => {
-    const candidate: Record<string, unknown> = isObject(entry) ? entry : {};
-    if (typeof candidate.id !== "string")
-      throw new Error(`emet validate: ticket ${index} needs an "id"`);
-    const id = candidate.id;
-    const newSurfaceLines =
-      typeof candidate.newSurfaceLines === "number" ? candidate.newSurfaceLines : undefined;
-    const estimatedPeakTokens =
-      typeof candidate.estimatedPeakTokens === "number" ? candidate.estimatedPeakTokens : undefined;
-    const bodyLines =
-      typeof candidate.bodyLines === "number"
-        ? candidate.bodyLines
-        : typeof candidate.body === "string"
-          ? candidate.body.split("\n").length
-          : undefined;
-    return {
-      id,
-      covers: stringsField(candidate.covers, "covers", id),
-      surfaces: stringsField(candidate.surfaces, "surfaces", id),
-      wave: typeof candidate.wave === "number" ? candidate.wave : 1,
-      blockedBy: stringsField(candidate.blockedBy, "blockedBy", id),
-      ...(newSurfaceLines === undefined ? {} : { newSurfaceLines }),
-      ...(estimatedPeakTokens === undefined ? {} : { estimatedPeakTokens }),
-      ...(bodyLines === undefined ? {} : { bodyLines }),
-      folded: candidate.folded === true,
-    };
-  });
+  return raw.map((entry, index) => parseTicket(entry, index));
 }
 
 function flagValue(argv: readonly string[], flag: string): string | undefined {
@@ -275,6 +282,17 @@ async function fetchSpecBody(specId: string, ghCommand: string): Promise<string>
   const [body, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
   if (code !== 0) throw new Error(`emet validate: could not read spec issue ${specId}`);
   return body;
+}
+
+function parsePlanJson(source: string): unknown {
+  try {
+    return JSON.parse(source);
+  } catch (error) {
+    throw new Error(
+      `emet validate: plan is not JSON (${errorMessage(error)}); a markdown spec needs --tickets`,
+      { cause: error },
+    );
+  }
 }
 
 async function loadRepoConfig(): Promise<ForgeConfig> {
@@ -309,8 +327,12 @@ export async function run(argv: string[], deps: ValidateDeps = {}): Promise<void
     let rawTickets: unknown;
     let inlineMaxLines: number | undefined;
     const config = await loadRepoConfig();
-    if (file !== undefined) {
-      const plan: unknown = JSON.parse(await readSource(file));
+    if (file !== undefined && ticketsSource !== undefined) {
+      specMarkdown = await readSource(file);
+      rawTickets = JSON.parse(await readSource(ticketsSource));
+      inlineMaxLines = config.sizing.inlineMaxLines;
+    } else if (file !== undefined) {
+      const plan = parsePlanJson(await readSource(file));
       const spec = isObject(plan) ? plan.spec : undefined;
       if (!isObject(plan) || typeof spec !== "string")
         throw new Error('emet validate: plan needs a "spec" string');

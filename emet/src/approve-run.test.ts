@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -10,10 +18,28 @@ import { resolveRunArtifactPath } from "./runs";
 let root: string;
 let specPath: string;
 
+const SPEC = "## Specs\n- **S1**: thing.\n  Scenario: WHEN x THEN y\n";
+const TICKETS = [{ id: "A", covers: ["S1"], surfaces: ["src/a.ts"] }];
+
+function writeTickets(tickets: unknown): string {
+  const file = path.join(root, "tickets.json");
+  writeFileSync(file, JSON.stringify(tickets));
+  return file;
+}
+
+function approveArgs(spec: string, tickets: string): string[] {
+  return ["--run", "r1", "--root", root, "--spec", spec, "--tickets", tickets];
+}
+
+async function approvalExists(): Promise<boolean> {
+  const { writePath } = await resolveRunArtifactPath("r1", "approval.json", { repoRoot: root });
+  return existsSync(writePath);
+}
+
 beforeEach(() => {
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "approve-run-")));
   specPath = path.join(root, "spec.md");
-  writeFileSync(specPath, "spec");
+  writeFileSync(specPath, SPEC);
 });
 
 afterEach(() => {
@@ -67,18 +93,7 @@ describe("approve run()", () => {
   });
 
   test("approve then --check passes, and fails once the spec changes", async () => {
-    const ticketsPath = path.join(root, "tickets.json");
-    writeFileSync(ticketsPath, "[]");
-    const approved = await runApprove([
-      "--run",
-      "r1",
-      "--root",
-      root,
-      "--spec",
-      specPath,
-      "--tickets",
-      ticketsPath,
-    ]);
+    const approved = await runApprove(approveArgs(specPath, writeTickets(TICKETS)));
     expect(approved.code).toBe(0);
     const record: unknown = JSON.parse(approved.logs[0] ?? "");
     expect(record).toMatchObject({ specPath });
@@ -96,6 +111,58 @@ describe("approve run()", () => {
       ok: false,
       reasons: [expect.stringContaining("spec changed since approval")],
     });
+  });
+
+  test("tickets without covers exit 1 and write nothing", async () => {
+    const tickets = writeTickets([{ id: "A", title: "a", body: "b" }]);
+    const result = await runApprove(approveArgs(specPath, tickets));
+    expect(result.code).toBe(1);
+    expect(result.logs).toEqual([]);
+    expect(result.errors.join("\n")).toContain("A covers no S#");
+    expect(await approvalExists()).toBe(false);
+  });
+
+  test("a {tickets} wrapper is accepted", async () => {
+    const result = await runApprove(approveArgs(specPath, writeTickets({ tickets: TICKETS })));
+    expect(result.code).toBe(0);
+  });
+
+  test("validation warnings are printed and do not block approval", async () => {
+    const tickets = writeTickets([{ ...TICKETS[0], newSurfaceLines: 1 }]);
+    const result = await runApprove(approveArgs(specPath, tickets));
+    expect(result.code).toBe(0);
+    expect(result.errors.join("\n")).toContain("warn: A adds ~1 lines");
+  });
+
+  test("the repo's coupled surfaces are enforced", async () => {
+    writeFileSync(
+      path.join(root, "emet.config.json"),
+      JSON.stringify({
+        validate: { coupledSurfaces: [{ source: "src/**", dependents: "site/**" }] },
+      }),
+    );
+    writeFileSync(specPath, `${SPEC}- **S2**: b. Scenario: WHEN x THEN y\n`);
+    const tickets = writeTickets([
+      ...TICKETS,
+      { id: "B", covers: ["S2"], surfaces: ["site/a.md"], wave: 2 },
+    ]);
+    const result = await runApprove(approveArgs(specPath, tickets));
+    expect(result.code).toBe(1);
+    expect(await approvalExists()).toBe(false);
+  });
+
+  test.each([
+    ["--spec", "12", "tickets"],
+    ["--tickets", "spec", "13,14"],
+  ])("a non-file %s argument exits 1 naming it", async (flag, spec, tickets) => {
+    const argv = approveArgs(
+      spec === "spec" ? specPath : spec,
+      tickets === "tickets" ? writeTickets(TICKETS) : tickets,
+    );
+    const result = await runApprove(argv);
+    expect(result.code).toBe(1);
+    expect(result.errors[0]).toContain(`${flag} takes a file path`);
+    expect(await approvalExists()).toBe(false);
   });
 
   test("a missing spec file is reported and exits 1", async () => {
