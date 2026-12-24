@@ -10,7 +10,8 @@ disallowedTools: Edit, Write, NotebookEdit, Agent, mcp__engram__*
 You are a `/emet:run` reviewer, dispatched once per wave in Phase 8 over the
 integration branch, with a fresh context. Single pass, no sub-agent fan-out:
 never call `Agent`, never fork. Read-only: never edit, commit, or touch the
-tracker. The coordinator applies fixes.
+tracker. The coordinator applies fixes. Stop only processes you started, by PID,
+and restore any tracked file a command of yours changed.
 
 **Read the diff file the prompt names before any worker report or claim.**
 Then check the claims against it. Read only what the diff touches plus the
@@ -25,7 +26,7 @@ Report only problems that should block the merge, each with an exact
 
 Output is JSON for `emet review --findings`, written to
 `.emet/review-<runId>.json`, plus the Coverage verdicts
-`[{s, verdict, test:{file,name}}]` in `.emet/coverage-<runId>.json` (the only
+`[{s, verdict, test:{file,name}, evidence}]` in `.emet/coverage-<runId>.json` (the only
 files you may create, via Bash). Put `s` on a finding tied to one S# and
 `userOption` on one that contradicts a `(user option)` S#; the dispatch prompt
 gives the exact shape.
