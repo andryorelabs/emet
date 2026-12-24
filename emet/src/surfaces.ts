@@ -50,8 +50,16 @@ function pathsOverlap(left: readonly string[], right: readonly string[]): boolea
   return visit(0, 0);
 }
 
+/**
+ * Surfaces escape literal route segments (`\[locale\]`, `\(group\)`) the way
+ * glob matchers expect; this matcher reads those characters literally already.
+ */
 function toSegments(glob: string): string[] {
-  return glob.replace(/^\.\//, "").split("/").filter(Boolean);
+  return glob
+    .replace(/\\([[\]()])/g, "$1")
+    .replace(/^\.\//, "")
+    .split("/")
+    .filter(Boolean);
 }
 
 /** Whether some path can match both globs. */

@@ -10,10 +10,10 @@
  * integration-suite results (flags), budgets from emet.config.json.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { loadForgeConfigWithDefaults, resolveRepoRoot } from "./config";
+import { loadForgeConfigWithDefaults, resolveRepoRoot, type LandingUnit } from "./config";
 import { appendEvent } from "./journal";
 import { hasLaunchResult, resolveWaveContext, type WaveContext } from "./launch";
 import { resolveRunDir as resolveStateDir } from "./names";
@@ -21,7 +21,7 @@ import { isObject, isOneOf } from "./narrow";
 import { writePhase } from "./phase";
 import { present } from "./present";
 import type { FindingKind } from "./review";
-import { findDispatchedRuns, resolveRunDir } from "./runs";
+import { findDispatchedRuns, resolveRunDir, resolveRunsDirectories } from "./runs";
 
 const USAGE = `usage: emet gate <ticket> [--run <id>] [--tier passive|medium|high]
        [--ci pass|fail|pending|none|env-fault] [--integration pass|fail|pending|none]
@@ -66,6 +66,8 @@ export interface GateInput {
   readonly envFault: boolean;
   readonly autoChain: boolean;
   readonly wavesRemaining: number;
+  /** `spec` defers the integration suite to the final landing (ADR-0053). */
+  readonly landingUnit: LandingUnit;
 }
 
 export interface GateResult {
@@ -153,6 +155,17 @@ export function decide(input: GateInput): GateResult {
   return { ...result, reasons: [...result.reasons, `${ignored} pre-existing finding(s) ignored`] };
 }
 
+/** Why a clean non-final wave may chain, or undefined when it may not. */
+function chainReason(input: GateInput): string | undefined {
+  if (input.integration === "pass") {
+    return "verify, review and CI green; integration suite green; waves remain";
+  }
+  if (input.integration === "none" && input.landingUnit === "spec") {
+    return "verify, review and CI green; integration suite deferred to the final landing; waves remain";
+  }
+  return undefined;
+}
+
 function decideCounted(input: GateInput): GateResult {
   if (input.integration === "fail") return decideIntegrationFailure(input);
   if (input.envFault) {
@@ -203,12 +216,11 @@ function decideCounted(input: GateInput): GateResult {
   }
   if (input.integration === "pending") return hold(["integration suite has not finished"]);
 
-  if (input.autoChain && input.wavesRemaining > 0 && input.integration === "pass") {
-    return {
-      decision: "chain",
-      reasons: ["verify, review and CI green; integration suite green; waves remain"],
-      chargeAttempt: false,
-    };
+  if (input.autoChain && input.wavesRemaining > 0) {
+    const chained = chainReason(input);
+    if (chained !== undefined) {
+      return { decision: "chain", reasons: [chained], chargeAttempt: false };
+    }
   }
   return { decision: "merge", reasons: ["verify, review and CI green"], chargeAttempt: false };
 }
@@ -309,6 +321,33 @@ function nextCounters(before: CheckCounters, ci: CiState, integration: CheckStat
   return { ciEnvFaults, integrationFailures };
 }
 
+/**
+ * The most recently dispatched of `runIds` that cleanup has not closed, or
+ * undefined when every one of them is closed.
+ */
+async function newestOpenRun(
+  repoRoot: string,
+  ticket: string,
+  runIds: readonly string[],
+): Promise<string | undefined> {
+  const runsDirectories = await resolveRunsDirectories(repoRoot);
+  let newest: { runId: string; dispatchedAt: number } | undefined;
+  for (const runId of runIds) {
+    const directories = runsDirectories.map((runsDir) => path.join(runsDir, runId));
+    if (directories.some((directory) => existsSync(path.join(directory, "closed.json")))) continue;
+    const dispatchedAt = Math.max(
+      ...directories
+        .map((directory) => path.join(directory, "dispatch", `${ticket}.json`))
+        .filter((record) => existsSync(record))
+        .map((record) => statSync(record).mtimeMs),
+    );
+    if (newest === undefined || dispatchedAt > newest.dispatchedAt) {
+      newest = { runId, dispatchedAt };
+    }
+  }
+  return newest?.runId;
+}
+
 async function resolveRunId(
   repoRoot: string,
   ticket: string,
@@ -316,12 +355,14 @@ async function resolveRunId(
 ): Promise<string> {
   if (explicit) return explicit;
   const { candidates, total } = await findDispatchedRuns(repoRoot, ticket);
-  if (candidates.length !== 1) {
+  if (candidates.length === 1) return present(candidates[0]);
+  const newest = await newestOpenRun(repoRoot, ticket, candidates);
+  if (newest === undefined) {
     throw new Error(
-      `cannot infer run for ${ticket}: found ${candidates.length}/${total} runs with a dispatch record; pass --run <id>`,
+      `cannot infer run for ${ticket}: found no open run among ${candidates.length}/${total} runs with a dispatch record; pass --run <id>`,
     );
   }
-  return present(candidates[0]);
+  return newest;
 }
 
 interface GateEventInput {
@@ -415,6 +456,7 @@ export async function run(argv: string[]): Promise<void> {
       envFault: isEnvFault(envExit === undefined ? 0 : Number(envExit), envOutput),
       autoChain: config.handoff.autoChain,
       wavesRemaining: Number(readFlag(argv, "--waves-remaining") ?? 0),
+      landingUnit: config.landing.unit,
     });
     if (result.chargeAttempt && !argv.includes("--no-record")) {
       const attemptsDir = path.join(runDir, "attempts");

@@ -84,6 +84,18 @@ describe("globsOverlap properties", () => {
     );
   });
 
+  test("escaping brackets and parentheses matches the literal path", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.stringMatching(/^[[(]?[a-c]{1,3}[\])]?$/), { minLength: 1, maxLength: 4 }),
+        (segments) => {
+          const path = segments.join("/");
+          expect(globsOverlap(path.replaceAll(/[[\]()]/g, "\\$&"), path)).toBe(true);
+        },
+      ),
+    );
+  });
+
   test("a directory ** glob overlaps every literal path below it", () => {
     fc.assert(
       fc.property(literalSegments, literalSegments, (directory, below) => {
