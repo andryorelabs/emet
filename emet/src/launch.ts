@@ -17,7 +17,7 @@ import {
   type HandoffLauncher,
 } from "./config";
 import { reportCaught } from "./errors";
-import { appendEvent, readJournalSegments } from "./journal";
+import { appendEvent, readJournalSegments, type JournalEvent } from "./journal";
 import { BINARY, LEGACY_PRODUCT, PRODUCT } from "./names";
 import { errorMessage, isObject } from "./narrow";
 import { optionalProperty } from "./optional";
@@ -73,6 +73,7 @@ interface AgentRow {
 }
 
 const LAUNCH_TIMEOUT_MS = 15_000;
+const MAX_STDERR_LENGTH = 200;
 
 export const defaultRunner: CommandRunner = async (command, options) => {
   try {
@@ -123,13 +124,14 @@ function findBlockingSessions(rows: readonly AgentRow[], specId: string, wave: n
  * Whether to try opening an Orca tab. `orca` forces the attempt, `bg` never
  * does, and `auto` asks the Orca runtime itself — `TERM_PROGRAM` is absent
  * in `claude --bg` sessions, so it cannot be the gate. `auto` also needs a
- * usable desktop window: a reachable runtime without one has nowhere to
- * render a tab.
+ * desktop window: a reachable runtime without one has nowhere to render a
+ * tab. A `blocked` window is what a headless host reports, where creating a
+ * terminal can still work, so it is attempted and a failure stays quiet.
  */
 async function shouldOpenOrcaTab(
   launcher: HandoffLauncher,
   runner: CommandRunner,
-): Promise<{ readonly attempt: boolean; readonly reason: string }> {
+): Promise<{ readonly attempt: boolean; readonly reason: string; readonly quiet?: boolean }> {
   if (launcher === "bg") {
     return { attempt: false, reason: 'handoff.launcher is "bg"' };
   }
@@ -151,6 +153,9 @@ async function shouldOpenOrcaTab(
     if (reachable !== true) return { attempt: false, reason: "orca runtime not reachable" };
     const app = isObject(result) ? result.app : undefined;
     const windowStatus = isObject(app) ? app.desktopWindowStatus : undefined;
+    if (windowStatus === "blocked") {
+      return { attempt: true, reason: "orca desktop window is blocked", quiet: true };
+    }
     return windowStatus === "available"
       ? { attempt: true, reason: "orca runtime reachable with a desktop window" }
       : {
@@ -245,7 +250,8 @@ async function createOrcaTab(
     handle: null,
   });
   if (result.exitCode !== 0) {
-    return failed(`orca terminal create failed (exit ${result.exitCode}): ${result.stderr.trim()}`);
+    const detail = result.stderr.trim().slice(0, MAX_STDERR_LENGTH);
+    return failed(`orca terminal create failed (exit ${result.exitCode}): ${detail}`);
   }
   let parsed: unknown;
   try {
@@ -331,19 +337,51 @@ export function resolveWaveContext(repoRoot: string, runId?: string): WaveContex
   };
 }
 
+function gitCommonDirectory(repo: string): string | undefined {
+  const result = Bun.spawnSync([
+    "git",
+    "-C",
+    repo,
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  const directory = result.stdout.toString().trim();
+  return result.exitCode === 0 && directory !== "" ? directory : undefined;
+}
+
+/**
+ * Returns a lookup from a journaled repo path to an identity shared by every
+ * worktree of that repository: the recorded `repoId`, else the git common
+ * directory, else the path itself. Each path asks git once.
+ */
+export function repoIdentities(): (repo: string, recorded?: unknown) => string {
+  const known = new Map<string, string>();
+  return (repo, recorded) => {
+    if (typeof recorded === "string") return recorded;
+    const identity = known.get(repo) ?? gitCommonDirectory(repo) ?? repo;
+    known.set(repo, identity);
+    return identity;
+  };
+}
+
 /**
  * Whether the journal holds a `launch.result` for the spec (and the wave, when
  * known). A journal that cannot be read counts as no launch.
  */
 export function hasLaunchResult(context: WaveContext): boolean {
   if (context.spec === null) return false;
+  const identity = repoIdentities();
+  const isSameRepo = (event: JournalEvent): boolean =>
+    context.repo === undefined ||
+    identity(event.repo, event.data.repoId) === identity(context.repo);
   return readJournalSegments().events.some(
     (event) =>
       event.kind === "launch.result" &&
       event.data.outcome !== "failed" &&
-      (context.repo === undefined || event.repo === context.repo) &&
       event.data.spec === context.spec &&
-      (context.wave === null || event.data.wave === context.wave),
+      (context.wave === null || event.data.wave === context.wave) &&
+      isSameRepo(event),
   );
 }
 
@@ -354,11 +392,13 @@ export function recordLaunchResult(
   via: "launch" | "chain",
   verified: boolean,
 ): void {
+  const repoId = gitCommonDirectory(request.repoRoot);
   appendEvent({
     kind: "launch.result",
     repo: request.repoRoot,
     origin: "auto",
     data: {
+      ...optionalProperty("repoId", repoId),
       spec: request.specId,
       wave: request.wave,
       name: outcome.name,
@@ -428,7 +468,7 @@ export async function launchWave(
         worktree: null,
         surface: null,
       };
-  if (decision.attempt && !orcaTab.opened) {
+  if (decision.attempt && !orcaTab.opened && decision.quiet !== true) {
     console.error(`${BINARY} launch: no visible Orca tab for ${name}: ${orcaTab.reason}`);
   }
 
