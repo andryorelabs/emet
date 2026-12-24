@@ -45,6 +45,8 @@ import {
   findCodexHookTrustWarnings,
   codexConfigTomlPath,
   findGlossaryWarnings,
+  findHostWarnings,
+  formatHostWarnings,
   findInstallDrift,
   findLegacyNameWarnings,
   filesystemTypeOf,
@@ -1744,5 +1746,73 @@ describe("findCodexRoleWarnings", () => {
     expect(findCodexRoleWarnings(DEFAULT_FORGE_CONFIG, "/nonexistent/models_cache.json")).toEqual(
       [],
     );
+  });
+});
+
+describe("host warnings", () => {
+  const gib = 1024 ** 3;
+  const healthy = {
+    meminfoText: "MemTotal:       16777216 kB\nSwapTotal:       2097148 kB\n",
+    vmstatText: "oom_kill 0\n",
+    mountsText: "tmpfs /tmp tmpfs rw 0 0\n",
+    filesystemBytes: () => gib,
+  };
+
+  test("a healthy host has no warnings", () => {
+    expect(findHostWarnings(healthy)).toEqual([]);
+  });
+
+  test("no swap warns", () => {
+    const warnings = findHostWarnings({
+      ...healthy,
+      meminfoText: "MemTotal: 16777216 kB\nSwapTotal: 0 kB\n",
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("no swap");
+  });
+
+  test("a tmpfs of 40% of RAM or more warns once per mount point, /dev/shm excepted", () => {
+    const sizes: Record<string, number> = {
+      "/tmp": 8 * gib,
+      "/run": 1.6 * gib,
+      "/dev/shm": 8 * gib,
+      "/mnt/my disk": 6.4 * gib,
+    };
+    const warnings = findHostWarnings({
+      ...healthy,
+      mountsText: [
+        "tmpfs /tmp tmpfs rw 0 0",
+        "tmpfs /tmp tmpfs rw 0 0",
+        "tmpfs /run tmpfs rw 0 0",
+        "tmpfs /dev/shm tmpfs rw 0 0",
+        "tmpfs /mnt/my\\040disk tmpfs rw 0 0",
+        "/dev/sda1 / ext4 rw 0 0",
+      ].join("\n"),
+      filesystemBytes: (mountPoint) => sizes[mountPoint] ?? null,
+    });
+    expect(warnings).toEqual([
+      "tmpfs /tmp can grow to 8.0 GiB of 16.0 GiB RAM; files written there take memory from workers",
+      "tmpfs /mnt/my disk can grow to 6.4 GiB of 16.0 GiB RAM; files written there take memory from workers",
+    ]);
+  });
+
+  test("kernel OOM kills since boot warn with their count", () => {
+    const warnings = findHostWarnings({ ...healthy, vmstatText: "pgfault 9\noom_kill 17\n" });
+    expect(warnings).toEqual(["the kernel OOM killer has killed 17 process(es) since boot"]);
+  });
+
+  test("unreadable sources, as on macOS, and an unsizable tmpfs warn about nothing", () => {
+    const unreadable = { meminfoText: null, vmstatText: null, mountsText: null };
+    expect(findHostWarnings({ ...healthy, ...unreadable })).toEqual([]);
+    expect(findHostWarnings({ ...healthy, filesystemBytes: () => null })).toEqual([]);
+  });
+
+  test("the host block is empty without warnings and lists each one otherwise", () => {
+    expect(formatHostWarnings([])).toBe("");
+    expect(formatHostWarnings(["a", "b"])).toBe("\nHost (warning only):\n  - a\n  - b");
+  });
+
+  test("the real host is readable without root", () => {
+    expect(Array.isArray(findHostWarnings())).toBe(true);
   });
 });
