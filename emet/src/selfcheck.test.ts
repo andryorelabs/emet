@@ -51,6 +51,18 @@ afterEach(() => {
 });
 
 describe("emet self-check", () => {
+  test("in a worker worktree it skips the commands that run E2E", async () => {
+    repo = path.join(repo, ".claude", "worktrees", "agent-a1b2c3");
+    await Bun.$`git init --quiet ${repo}`;
+    process.chdir(repo);
+    configure({ selfCheck: ["echo ran >> count", "echo e2e >> count; bun run test:e2e"] });
+
+    expect(await run([])).toBe(0);
+
+    expect(readFileSync(path.join(repo, "count"), "utf8")).toBe("ran\n");
+    expect(printed()).toContain("skipped, E2E runs at wave integration: echo e2e >> count");
+  });
+
   test("a passing run prints only the log path and keeps the output in the log", async () => {
     configure({ selfCheck: ["echo quiet-output"] });
 

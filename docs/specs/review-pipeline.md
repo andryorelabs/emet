@@ -89,11 +89,11 @@ WHEN coverage names a leaf title inside `describe` THEN no VG finding opens.
 
 Source: #1141 S16
 
-`emet map --refresh` does not rewrite when only the stamp changes; `review-package` omits deleted file bodies and can split per ticket.
+`emet map --refresh` does not rewrite when only the stamp changes, unless the map is stale; `review-package` omits deleted file bodies and can split per ticket.
 
 #### Scenario: Map and review package skip noise
 
-WHEN nothing but the stamp differs THEN the codebase map is untouched.
+WHEN nothing but the stamp differs and the map is not stale THEN the codebase map is untouched.
 
 ### Requirement: Metrics report wall time by cause
 

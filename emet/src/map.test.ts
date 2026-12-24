@@ -299,6 +299,19 @@ describe("run", () => {
     expect(logs.at(-1)).toBe("unchanged docs/agents/codebase.md (only the commit stamp differs)");
   });
 
+  test("--refresh restamps an otherwise unchanged map that has gone stale", async () => {
+    const root = realpathSync(await fixtureRepo());
+    process.chdir(root);
+    await run([]);
+    const mapFile = path.join(root, "docs/agents/codebase.md");
+    const before = readFileSync(mapFile, "utf8");
+    const stale = before.replace(/[0-9a-f]{40}/, "0".repeat(40));
+    writeFileSync(mapFile, stale);
+
+    await run(["--refresh"]);
+    expect(readFileSync(mapFile, "utf8")).toBe(before);
+  });
+
   test("--for without globs exits 2 and --for without a map exits 1", async () => {
     const root = realpathSync(await fixtureRepo());
     process.chdir(root);

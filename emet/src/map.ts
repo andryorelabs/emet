@@ -426,7 +426,8 @@ export async function run(argv: string[]): Promise<void> {
   }
 
   const content = await generateMap(root);
-  if (!(await differsBeyondStamp(mapFile, content))) {
+  const restampOnly = !(await differsBeyondStamp(mapFile, content));
+  if (restampOnly && !(await checkStale(root, mapRelativePath, defaultMaxCommits())).stale) {
     console.log(`unchanged ${mapRelativePath} (only the commit stamp differs)`);
     return;
   }
