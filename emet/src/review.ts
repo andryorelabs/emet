@@ -673,14 +673,26 @@ function readLedgerFile(file: string): Ledger {
   return parseLedger(parsed);
 }
 
-function loadLedger(roots: LedgerRoots, ticket: string): Ledger {
-  const file = roots.all
+function existingLedgerFile(roots: LedgerRoots, ticket: string): string | undefined {
+  return roots.all
     .map((root) => path.join(ledgerDirectory(root), `${ticket}.json`))
     .find((candidate) => existsSync(candidate));
+}
+
+/** The ticket's ledger file as `emet review` reads it: the shared one first. */
+export async function findLedgerFile(
+  repoRoot: string,
+  ticket: string,
+): Promise<string | undefined> {
+  return existingLedgerFile(await resolveLedgerRoots(repoRoot), ticket);
+}
+
+function loadLedger(roots: LedgerRoots, ticket: string): Ledger {
+  const file = existingLedgerFile(roots, ticket);
   return file === undefined ? emptyLedger(ticket) : readLedgerFile(file);
 }
 
-/** Writes the shared ledger and its copy at the old location, which `emet gate` reads. */
+/** Writes the shared ledger and its copy at the old location, kept for older installs. */
 function saveLedger(roots: LedgerRoots, ledger: Ledger): void {
   const text = `${JSON.stringify(ledger, null, 2)}\n`;
   for (const root of roots.all) {

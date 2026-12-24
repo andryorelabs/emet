@@ -392,6 +392,8 @@ export interface SlotsRunDeps {
   readonly classifyRunOptions?: Parameters<typeof classifyRun>[3];
 }
 
+const RELEASE_CONFLICTS = ["--acquire", "--release-index", "--list", "--force"] as const;
+
 /**
  * CLI entry point — the only supported calling convention (see the
  * file-level doc comment for why an inline `bun -e` snippet is not).
@@ -403,7 +405,6 @@ export interface SlotsRunDeps {
  * emet slots --list
  * ```
  */
-const RELEASE_CONFLICTS = ["--acquire", "--release-index", "--list", "--force"] as const;
 
 /**
  * `--release` frees every slot it matches, so a flag it would silently ignore

@@ -17,11 +17,11 @@ import { loadForgeConfigWithDefaults, resolveRepoRoot, type LandingUnit } from "
 import { appendEvent } from "./journal";
 import { resolveLandingUnit } from "./landing-unit";
 import { hasLaunchResult, resolveWaveContext, type WaveContext } from "./launch";
-import { resolveConfigPath, resolveRunDir as resolveStateDir } from "./names";
+import { resolveConfigPath } from "./names";
 import { isObject, isOneOf } from "./narrow";
 import { writePhase } from "./phase";
 import { present } from "./present";
-import type { FindingKind } from "./review";
+import { findLedgerFile, type FindingKind } from "./review";
 import { findDispatchedRuns, resolveRunDir, resolveRunsDirectories } from "./runs";
 
 const USAGE = `usage: emet gate <ticket> [--run <id>] [--tier passive|medium|high]
@@ -446,9 +446,8 @@ export async function run(argv: string[]): Promise<void> {
     const runDir = await resolveRunDir(repoRoot, runId);
 
     const verify = readVerifyRecord(path.join(runDir, "verify", `${ticket}.json`));
-    const ledger = readReviewLedger(
-      path.join(resolveStateDir(repoRoot).path, "review", `${ticket}.json`),
-    );
+    const ledgerFile = await findLedgerFile(repoRoot, ticket);
+    const ledger = ledgerFile === undefined ? undefined : readReviewLedger(ledgerFile);
     const stored = readAttemptRecord(path.join(runDir, "attempts", `${ticket}.json`));
 
     const tier = readFlag(argv, "--tier") ?? "medium";

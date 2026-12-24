@@ -270,6 +270,18 @@ describe("gate run()", () => {
     });
   });
 
+  test("an open blocker in the shared ledger beats a clean copy in the checkout", async () => {
+    Bun.spawnSync(["git", "init", "-q", root]);
+    writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
+    writeJson(path.join(root, ".emet", "review", "CLA-1.json"), { rounds: 1, findings: [] });
+    writeJson(path.join(root, ".git", ".emet", "review", "CLA-1.json"), {
+      rounds: 1,
+      findings: [{ status: "open", severity: "blocker" }],
+    });
+    const result = await runGate(["CLA-1", "--run", "r1", "--ci", "pass"]);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ decision: "hold" });
+  });
+
   test("a ledger without a findings array counts as no findings", async () => {
     writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
     writeJson(path.join(root, ".emet", "review", "CLA-1.json"), { rounds: "x" });
