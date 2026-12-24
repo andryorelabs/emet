@@ -5,6 +5,19 @@ command uses. Team/workspace specifics (team key, project name) live in this
 repo's own `docs/agents/issue-tracker.md`, not here — this file is the same
 for every Linear-tracker repo.
 
+**Fallback.** When the Linear MCP server is missing, fails, or lacks an
+operation, and a `linear-gql` command is on `PATH` (not shipped with emet; it
+reads `LINEAR_API_KEY`), run the same operation through it. Never print the key.
+
+```
+linear-gql 'query($id: String!) { issue(id: $id) { id title description state { name type } } }' '{"id":"<PREFIX>-24"}'
+linear-gql 'query($team: String!) { workflowStates(filter: { team: { key: { eq: $team } } }) { nodes { id name type } } }' '{"team":"<PREFIX>"}'
+linear-gql 'mutation($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }' '{"id":"<PREFIX>-24","state":"<state id>"}'
+```
+
+A state is set by id, so read `workflowStates` first. With neither available,
+stop and report the pending tracker writes; never skip them silently.
+
 - **spec.create**: `save_issue({ team: "<team key>", title: "Spec: <feature>",
   description: <spec body>, project: "<project>" })`. No `state` set — leave
   it in the team's default state; a spec issue is a container, not itself

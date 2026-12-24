@@ -18,8 +18,11 @@ names it otherwise.
    `emet assess --base` and `emet review-package`, so the range holds only this
    wave.
 2. A wave needs no CI: pass `--ci` to `emet gate` from `commands.selfCheck`
-   run on the integration branch (on red, up to `pr.maxCiFixAttempts` fix
-   rounds). With `--waves-remaining` above 0 a clean wave answers `chain`.
+   run on the integration branch with `emet self-check`. On red, first compare
+   the failure with trunk: one that also fails on the baseline is not yours, so
+   report it and spend no attempt; otherwise up to `pr.maxCiFixAttempts` fix
+   rounds. With `--waves-remaining` above 0 a clean wave answers `chain`, also
+   with `--integration none` when the suite is deferred to the final landing.
 3. Only when the gate allows it, merge the wave's integration branch with
    `emet spec-branch integrate --spec <spec-id> --wave <n> --branch
    <integration> --tickets <id,…>`. It merges with `--no-ff` into
@@ -36,7 +39,8 @@ names it otherwise.
 
 **Final landing** (the last wave integrated, or `--partial`): first `emet
 spec-branch sync --spec <spec-id>`, then `commands.selfCheck` on the spec
-branch, then `emet gate <ticket> --ci <state> …` per ticket. Call `emet
+branch, then `emet gate <ticket> --ci <state> --integration <result> …` per
+ticket (`none` holds here when `commands.fullSuite` is configured). Call `emet
 spec-branch land --spec <spec-id> [--partial]` only when every ticket answers
 `merge` or `chain` and `pr.autoMerge` is on: `land` merges, so nothing is
 gated after it.
