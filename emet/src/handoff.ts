@@ -5,13 +5,18 @@
  * successor session never has to re-investigate from scratch.
  *
  * Format (plain `key: value` sections, no YAML dependency): a line matching
- * `^(state|done|next|dead-ends|invariants|files|commands|skills):` starts a
- * section; everything until the next section header belongs to it.
+ * `^(state|done|next|dead-ends|invariants|files|commands|skills):`, or a
+ * `## Key` heading naming one of them, starts a section; everything until the
+ * next section header belongs to it. `state` reads only its first line.
  *
  * Usage:
- *   emet handoff --check <path>    # exit 1 with reasons on any violation
+ *   emet handoff --check [path]    # exit 1 with reasons on any violation;
+ *                                  # no path picks the only .emet/handoff-*.md
  *   emet handoff --render <path>   # print a Linear-comment-ready body
  */
+
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 import {
   DEFAULT_FORGE_CONFIG,
@@ -20,6 +25,7 @@ import {
   type ForgeConfig,
 } from "./config";
 import { reportCaught } from "./errors";
+import { resolveRunDir as resolveStateDir } from "./names";
 import { present } from "./present";
 
 const REQUIRED_SECTIONS = [
@@ -47,6 +53,24 @@ const VALID_STATES = ["investigating", "implementing", "blocked", "done"];
  */
 const MAX_LINES = 60;
 const MAX_CHARS = 8000;
+
+const HEADING_PATTERN = /^##+\s*([a-z-]+)\s*(?::\s*(.*))?$/i;
+
+const PLAIN_PATTERN = /^([a-z-]+):\s?(.*)$/i;
+
+/** The literal note a worker fills in; it passes `--check` as written. */
+export function handoffTemplate(): string {
+  return [
+    "state: investigating",
+    "done: <what is finished>",
+    "next: <the next step>",
+    "dead-ends: <what was tried and failed, or none>",
+    "invariants: <facts that must stay true>",
+    "files: <paths touched>",
+    "commands: <commands that verify the work>",
+    "skills: none",
+  ].join("\n");
+}
 
 interface SkillsLists {
   readonly loaded: readonly string[];
@@ -91,13 +115,13 @@ function parseSections(content: string): Sections {
   let currentLines: string[] = [];
 
   const flush = () => {
-    if (currentKey) {
-      sections.set(currentKey, currentLines.join("\n").trim());
-    }
+    if (!currentKey) return;
+    const value = currentLines.join("\n").trim();
+    if (value.length > 0 || !sections.has(currentKey)) sections.set(currentKey, value);
   };
 
-  for (const line of content.split("\n")) {
-    const match = /^([a-z-]+):\s?(.*)$/i.exec(line);
+  for (const line of content.split(/\r?\n/)) {
+    const match = HEADING_PATTERN.exec(line) ?? PLAIN_PATTERN.exec(line);
     const key = match?.[1]?.toLowerCase();
     if (key && (SECTION_KEYS as readonly string[]).includes(key)) {
       flush();
@@ -115,7 +139,7 @@ function parseSections(content: string): Sections {
 
 function checkHandoff(
   content: string,
-  path: string,
+  notePath: string,
   maxLines: number = MAX_LINES,
   maxChars: number = MAX_CHARS,
   expectedSkills: readonly string[] = [],
@@ -125,12 +149,12 @@ function checkHandoff(
 
   if (lineCount > maxLines) {
     problems.push(
-      `${path}: ${lineCount} lines exceeds the ${maxLines}-line budget — trim it, this is a checkpoint, not a log`,
+      `${notePath}: ${lineCount} lines exceeds the ${maxLines}-line budget — trim it, this is a checkpoint, not a log`,
     );
   }
   if (content.length > maxChars) {
     problems.push(
-      `${path}: ${content.length} chars exceeds the ~${maxChars}-char (~2k token) budget`,
+      `${notePath}: ${content.length} chars exceeds the ~${maxChars}-char (~2k token) budget`,
     );
   }
 
@@ -138,19 +162,19 @@ function checkHandoff(
 
   for (const key of REQUIRED_SECTIONS) {
     if (!sections.has(key) || present(sections.get(key)).length === 0) {
-      problems.push(`${path}: missing or empty required section "${key}:"`);
+      problems.push(`${notePath}: missing or empty required section "${key}:"`);
     }
   }
 
-  const state = sections.get("state")?.trim();
+  const state = sections.get("state")?.split("\n")[0]?.trim();
   if (state && !VALID_STATES.includes(state)) {
-    problems.push(`${path}: "state: ${state}" is not one of ${VALID_STATES.join(" | ")}`);
+    problems.push(`${notePath}: "state: ${state}" is not one of ${VALID_STATES.join(" | ")}`);
   }
 
   const deadEnds = sections.get("dead-ends")?.trim() ?? "";
   if (state && state !== "done" && deadEnds.length === 0) {
     problems.push(
-      `${path}: state is "${state}" but "dead-ends:" is empty — a still-open ticket that has tried and failed anything must record it here, that's the field that pays for this whole mechanism`,
+      `${notePath}: state is "${state}" but "dead-ends:" is empty — a still-open ticket that has tried and failed anything must record it here, that's the field that pays for this whole mechanism`,
     );
   }
 
@@ -158,17 +182,17 @@ function checkHandoff(
   const skills = skillsRaw.length > 0 ? parseSkillsValue(skillsRaw) : undefined;
   if (skillsRaw.length > 0 && !skills) {
     problems.push(
-      `${path}: "skills: ${skillsRaw.replace(/\s+/g, " ")}" must be "none" or "loaded: a, b; missing: c"`,
+      `${notePath}: "skills: ${skillsRaw.replace(/\s+/g, " ")}" must be "none" or "loaded: a, b; missing: c"`,
     );
   } else if (state === "done" && !skills) {
     problems.push(
-      `${path}: state is "done" so "skills:" is required — write it as \`${SKILLS_FORMAT}\` (loaded: skills you used; missing: ones you could not load)`,
+      `${notePath}: state is "done" so "skills:" is required — write it as \`${SKILLS_FORMAT}\` (loaded: skills you used; missing: ones you could not load)`,
     );
   }
   for (const expected of expectedSkills) {
     if (!skills?.loaded.includes(expected) && !skills?.missing.includes(expected)) {
       problems.push(
-        `${path}: expected skill "${expected}" is in neither the loaded nor the missing list of "skills:"`,
+        `${notePath}: expected skill "${expected}" is in neither the loaded nor the missing list of "skills:"`,
       );
     }
   }
@@ -186,25 +210,87 @@ function checkHandoff(
  * write-time; this only has to extract whatever's there for the rendered
  * heading.
  */
-function ticketReferenceFromPath(path: string): string {
-  const match = /handoff-(.+)\.md$/i.exec(path);
+function ticketReferenceFromPath(notePath: string): string {
+  const match = /handoff-(.+)\.md$/i.exec(notePath);
   return match?.[1] ?? "ticket";
 }
 
-async function main(config: ForgeConfig): Promise<void> {
+function printCheckFailure(problems: readonly string[]): void {
+  console.error(`Fill in this template:\n${handoffTemplate()}\n`);
+  console.error("emet:handoff --check failed:");
+  for (const problem of problems) {
+    console.error(`  - ${problem}`);
+  }
+}
+
+/** The single `.emet/handoff-*.md` under `root`, or the reason there is no single one. */
+function findOnlyNote(root: string): { path: string } | { problem: string } {
+  const directory = resolveStateDir(root).path;
+  const names = existsSync(directory)
+    ? [...new Bun.Glob("handoff-*.md").scanSync({ cwd: directory })].toSorted()
+    : [];
+  const [only, ...others] = names;
+  if (only === undefined) return { problem: "no .emet/handoff-*.md found, pass a path" };
+  if (others.length > 0) {
+    return { problem: `several handoff notes, pass a path: ${names.join(", ")}` };
+  }
+  return { path: path.join(directory, only) };
+}
+
+async function loadConfig(repoRoot: string | null | undefined): Promise<ForgeConfig> {
+  const { config, note } = repoRoot
+    ? await loadForgeConfigWithDefaults(repoRoot)
+    : { config: DEFAULT_FORGE_CONFIG, note: undefined };
+  if (note) console.error(note);
+  return config;
+}
+
+/**
+ * Prints why the current worktree's note for `ticket` is invalid and returns
+ * `false`; `true` when it is valid or there is no note here to judge.
+ */
+export async function reportTicketNote(ticket: string): Promise<boolean> {
+  const repoRoot = await resolveRepoRoot();
+  const directory = resolveStateDir(repoRoot ?? process.cwd()).path;
+  const notePath = path.join(directory, `handoff-${ticket}.md`);
+  const file = Bun.file(notePath);
+  if (!(await file.exists())) return true;
+  const { handoff } = await loadConfig(repoRoot);
+  const { problems } = checkHandoff(
+    await file.text(),
+    notePath,
+    handoff.maxLines,
+    handoff.maxChars,
+  );
+  if (problems.length > 0) printCheckFailure(problems);
+  return problems.length === 0;
+}
+
+async function main(config: ForgeConfig, root: string): Promise<void> {
   const cliArguments = process.argv.slice(2);
   const mode = cliArguments[0];
-  const targetPath = cliArguments[1];
+  let targetPath = cliArguments[1]?.startsWith("--") ? undefined : cliArguments[1];
+
+  if (mode === "--check" && !targetPath) {
+    const found = findOnlyNote(root);
+    if ("problem" in found) {
+      printCheckFailure([found.problem]);
+      process.exitCode = 1;
+      return;
+    }
+    targetPath = found.path;
+  }
 
   if (!targetPath || (mode !== "--check" && mode !== "--render")) {
-    console.error("usage: emet handoff --check <path> [--expect-skills a,b] | --render <path>");
+    console.error("usage: emet handoff --check [path] [--expect-skills a,b] | --render <path>");
     process.exitCode = 1;
     return;
   }
 
   const file = Bun.file(targetPath);
   if (!(await file.exists())) {
-    console.error(`${targetPath}: not found`);
+    if (mode === "--check") printCheckFailure([`${targetPath}: not found`]);
+    else console.error(`${targetPath}: not found`);
     process.exitCode = 1;
     return;
   }
@@ -220,10 +306,7 @@ async function main(config: ForgeConfig): Promise<void> {
       expectFlag === -1 ? [] : parseExpectedSkills(cliArguments[expectFlag + 1]),
     );
     if (problems.length > 0) {
-      console.error("emet:handoff --check failed:");
-      for (const problem of problems) {
-        console.error(`  - ${problem}`);
-      }
+      printCheckFailure(problems);
       process.exitCode = 1;
       return;
     }
@@ -250,11 +333,7 @@ export async function run(argv: string[]): Promise<void> {
   process.argv = [...process.argv.slice(0, 2), ...argv];
   try {
     const repoRoot = await resolveRepoRoot();
-    const { config, note } = repoRoot
-      ? await loadForgeConfigWithDefaults(repoRoot)
-      : { config: DEFAULT_FORGE_CONFIG, note: undefined };
-    if (note) console.error(note);
-    await main(config);
+    await main(await loadConfig(repoRoot), repoRoot ?? process.cwd());
   } catch (error: unknown) {
     process.exitCode = reportCaught(error, 1);
   }

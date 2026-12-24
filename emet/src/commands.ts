@@ -446,7 +446,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     group: "work",
     hidden: true,
     flags: [
-      val("--check", "handoff note to validate"),
+      bool("--check", "validate a handoff note; without a path, the only .emet/handoff-*.md"),
       val("--render", "handoff note to print for the tracker"),
       val("--expect-skills", "comma-separated skills the note must report"),
     ],
