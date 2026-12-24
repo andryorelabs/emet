@@ -2,8 +2,30 @@
 title: Что нового
 description: Примечания к выпускам emet: что изменилось в каждой версии.
 seoTitle: "Что нового в emet: примечания к выпускам"
-sourceHash: 610e4318cc16e6f1
+sourceHash: cfa8527b2676d6dd
 ---
+
+## 0.26.0
+
+2026-12-24
+
+### Добавлено
+
+- `emet self-check` один раз запускает `commands.selfCheck`, дожидается завершения и выводит только ошибки и путь к логу.
+- `emet metrics` показывает время по worker, волне и spec с разбивкой по причинам, а `emet insights --audit` перечисляет сбои, несмёрженные продвижения, ручные запуски и ожидания.
+- `emet claims --extend` и `--wait`, `emet preflight --post-dispatch --wait` и `emet review --rulings` по run или spec.
+- `emet doctor` предупреждает об отсутствии swap, большом tmpfs и завершении процессов ядром из-за нехватки памяти.
+
+### Изменено
+
+- E2E запускается только при интеграции волны: guard запрещает его в worktree воркеров.
+- При `landing.unit: spec` чистая непоследняя волна с отложенной интеграцией запускает следующую.
+
+### Исправлено
+
+- `emet cleanup` не выходит за пределы своего run, сохраняет worktree с активной сессией и архивирует записи `.emet/`.
+- `promote` и `spec-branch land` ждут проверок самого pull request, а `promote` повторно использует открытый pull request.
+- Воркеры получают шаблон handoff, а `memory save`, экранированные glob, `approve`, `validate` и ветки spec, занятые другим worktree, работают как описано.
 
 ## 0.25.0
 

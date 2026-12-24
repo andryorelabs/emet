@@ -2,8 +2,30 @@
 title: 새로운 소식
 description: emet 릴리스 노트. 각 버전에서 무엇이 바뀌었는지 정리합니다.
 seoTitle: "emet 새로운 소식: 릴리스 노트"
-sourceHash: 610e4318cc16e6f1
+sourceHash: cfa8527b2676d6dd
 ---
+
+## 0.26.0
+
+2026-12-24
+
+### 추가
+
+- `emet self-check`는 `commands.selfCheck`를 한 번 실행하고 끝날 때까지 기다린 뒤 실패와 로그 경로만 출력합니다.
+- `emet metrics`는 worker, wave, spec별 소요 시간을 원인별로 보고하고, `emet insights --audit`는 실패, 병합되지 않은 승격, 수동 실행, 대기를 나열합니다.
+- `emet claims --extend`와 `--wait`, `emet preflight --post-dispatch --wait`, run 또는 spec 단위의 `emet review --rulings`.
+- `emet doctor`는 swap 없음, 큰 tmpfs, 커널 OOM kill을 경고합니다.
+
+### 변경
+
+- E2E는 wave를 통합할 때만 실행됩니다. worker worktree 안에서는 guard가 거부합니다.
+- `landing.unit: spec`에서는 통합을 미룬, 마지막이 아닌 깨끗한 wave가 다음 wave로 이어집니다.
+
+### 수정
+
+- `emet cleanup`은 자신의 run 범위를 벗어나지 않고, 실행 중인 세션이 있는 worktree를 유지하며 `.emet/` 기록을 보관합니다.
+- `promote`와 `spec-branch land`는 풀 리퀘스트 자체의 체크를 기다리고, `promote`는 열린 풀 리퀘스트를 재사용합니다.
+- worker는 handoff 템플릿을 받으며, `memory save`, 이스케이프한 glob, `approve`, `validate`, 다른 worktree가 점유한 spec 브랜치가 문서대로 동작합니다.
 
 ## 0.25.0
 
