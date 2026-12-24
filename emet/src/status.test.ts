@@ -771,7 +771,7 @@ function integratedSpecBranch(repo: string): string {
     "-p",
     "spec/5-w1",
     "-m",
-    "integrate",
+    "chore: 🔀 integrate wave 1 of 5",
     "-m",
     "Emet-Wave: 1\nEmet-Tickets: a,b",
   );
@@ -1231,6 +1231,35 @@ describe("run", () => {
       integratedSpecBranch(repo);
       const pullRequests = mergedSpecPullRequest(gitAt(repo, "rev-parse", head));
       await run(["--spec", "5"], withEntries([specEntry(ticket, waveNumber)], pullRequests));
+      expect(parsedReport()).toMatchObject({ state: "needs-decision" });
+    });
+
+    test("stays clean after cleanup deleted the spec branch of a squash-merged spec", async () => {
+      makeRepo({ version: 1, landing: { unit: "spec" } });
+      const tip = integratedSpecBranch(repo);
+      gitAt(repo, "branch", "-D", "spec/5");
+      await run(["--spec", "5"], withEntries([specEntry("a")], mergedSpecPullRequest(tip)));
+      expect(parsedReport()).toMatchObject({ state: "idle", waves: [{ landed: true }] });
+    });
+
+    test("stays clean from trunk alone after cleanup deleted the spec branch", async () => {
+      makeRepo({ version: 1, landing: { unit: "spec" } });
+      integratedSpecBranch(repo);
+      gitAt(repo, "merge", "-q", "--no-ff", "-m", "land", "spec/5");
+      gitAt(repo, "branch", "-D", "spec/5");
+      await run(["--spec", "5"], withEntries([specEntry("a")]));
+      expect(parsedReport()).toMatchObject({ state: "idle", waves: [{ landed: true }] });
+    });
+
+    test("the same wave and tickets of another spec in trunk prove nothing", async () => {
+      makeRepo({ version: 1, landing: { unit: "spec" } });
+      integratedSpecBranch(repo);
+      gitAt(repo, "merge", "-q", "--no-ff", "-m", "land", "spec/5");
+      const other = {
+        ...specEntry("a"),
+        lockedReason: "emet run=emet6w1172506 ticket=a anchor=1 at=2026-01-01T00:00:00Z",
+      };
+      await run(["--spec", "6"], withEntries([other]));
       expect(parsedReport()).toMatchObject({ state: "needs-decision" });
     });
 

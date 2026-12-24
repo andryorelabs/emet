@@ -137,6 +137,12 @@ function parseSections(content: string): Sections {
   return sections;
 }
 
+/** The first line of a note's `state` section, `undefined` when it is missing or empty. */
+export function readNoteState(content: string): string | undefined {
+  const state = parseSections(content).get("state")?.split("\n")[0]?.trim();
+  return state === "" ? undefined : state;
+}
+
 function checkHandoff(
   content: string,
   notePath: string,
@@ -166,7 +172,7 @@ function checkHandoff(
     }
   }
 
-  const state = sections.get("state")?.split("\n")[0]?.trim();
+  const state = readNoteState(content);
   if (state && !VALID_STATES.includes(state)) {
     problems.push(`${notePath}: "state: ${state}" is not one of ${VALID_STATES.join(" | ")}`);
   }
