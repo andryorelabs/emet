@@ -224,6 +224,19 @@ describe("gate run()", () => {
     expect(JSON.parse(perWave.logs[0] ?? "")).toMatchObject({ decision: "merge" });
   });
 
+  test("the final landing holds without the full suite result, except in a quick run", async () => {
+    writeJson(path.join(root, "emet.config.json"), {
+      commands: { fullSuite: { run: "bun run test" } },
+    });
+    writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
+    const args = ["CLA-1", "--run", "r1", "--ci", "pass"];
+    const perSpec = await runGate(args);
+    expect(JSON.parse(perSpec.logs[0] ?? "")).toMatchObject({ decision: "hold" });
+    writeJson(path.join(runDirectory, "approval.json"), { mode: "quick" });
+    const quick = await runGate(args);
+    expect(JSON.parse(quick.logs[0] ?? "")).toMatchObject({ decision: "merge" });
+  });
+
   test("an unsafe run id is rejected", async () => {
     const result = await runGate(["CLA-1", "--run", "../evil"]);
     expect(result.exitCode).toBe(2);

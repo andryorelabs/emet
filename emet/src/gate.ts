@@ -15,8 +15,9 @@ import path from "node:path";
 
 import { loadForgeConfigWithDefaults, resolveRepoRoot, type LandingUnit } from "./config";
 import { appendEvent } from "./journal";
+import { resolveLandingUnit } from "./landing-unit";
 import { hasLaunchResult, resolveWaveContext, type WaveContext } from "./launch";
-import { resolveRunDir as resolveStateDir } from "./names";
+import { resolveConfigPath, resolveRunDir as resolveStateDir } from "./names";
 import { isObject, isOneOf } from "./narrow";
 import { writePhase } from "./phase";
 import { present } from "./present";
@@ -68,6 +69,8 @@ export interface GateInput {
   readonly wavesRemaining: number;
   /** `spec` defers the integration suite to the final landing (ADR-0053). */
   readonly landingUnit: LandingUnit;
+  /** Whether `commands.fullSuite` names a command whose result the final landing needs. */
+  readonly fullSuiteConfigured: boolean;
 }
 
 export interface GateResult {
@@ -155,6 +158,15 @@ export function decide(input: GateInput): GateResult {
   return { ...result, reasons: [...result.reasons, `${ignored} pre-existing finding(s) ignored`] };
 }
 
+function isMissingFinalIntegration(input: GateInput): boolean {
+  return (
+    input.landingUnit === "spec" &&
+    input.wavesRemaining === 0 &&
+    input.integration === "none" &&
+    input.fullSuiteConfigured
+  );
+}
+
 /** Why a clean non-final wave may chain, or undefined when it may not. */
 function chainReason(input: GateInput): string | undefined {
   if (input.integration === "pass") {
@@ -215,6 +227,11 @@ function decideCounted(input: GateInput): GateResult {
     return hold([input.ci === "none" ? "no CI result yet" : `CI is ${input.ci}`]);
   }
   if (input.integration === "pending") return hold(["integration suite has not finished"]);
+  if (isMissingFinalIntegration(input)) {
+    return hold([
+      "final landing: the integration result is missing; run commands.fullSuite and pass --integration",
+    ]);
+  }
 
   if (input.autoChain && input.wavesRemaining > 0) {
     const chained = chainReason(input);
@@ -278,6 +295,14 @@ function readReviewLedger(
         : [],
     ),
   };
+}
+
+/** `commands` is prose config that `loadForgeConfig` does not type, so it is read raw. */
+function hasFullSuite(repoRoot: string): boolean {
+  const resolved = resolveConfigPath(repoRoot);
+  const raw = resolved === undefined ? undefined : readJsonIfPresent(resolved.path);
+  if (!isObject(raw) || !isObject(raw.commands) || !isObject(raw.commands.fullSuite)) return false;
+  return typeof raw.commands.fullSuite.run === "string" && raw.commands.fullSuite.run !== "";
 }
 
 export function parseState(value: string | undefined, flag: string): CheckState {
@@ -456,7 +481,8 @@ export async function run(argv: string[]): Promise<void> {
       envFault: isEnvFault(envExit === undefined ? 0 : Number(envExit), envOutput),
       autoChain: config.handoff.autoChain,
       wavesRemaining: Number(readFlag(argv, "--waves-remaining") ?? 0),
-      landingUnit: config.landing.unit,
+      landingUnit: resolveLandingUnit(config, runId, repoRoot),
+      fullSuiteConfigured: hasFullSuite(repoRoot),
     });
     if (result.chargeAttempt && !argv.includes("--no-record")) {
       const attemptsDir = path.join(runDir, "attempts");
