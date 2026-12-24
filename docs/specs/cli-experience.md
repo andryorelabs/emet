@@ -140,3 +140,43 @@ The CLI reference, install, first run and configuration reference explain the ne
 
 - **WHEN** `docs/reference/configuration.md` lacks a catalog key
 - **THEN** `bun run test` fails
+
+### Requirement: Approve and validate reject invalid tickets
+
+Source: #1141 S11
+
+`emet approve` rejects a tickets file that `validate` would reject or a non-file argument; `validate` accepts a markdown spec with `--tickets` and works for Linear repos from a spec file.
+
+#### Scenario: Approve and validate reject invalid tickets
+
+WHEN tickets lack `covers` THEN `approve` exits non-zero and writes nothing.
+
+### Requirement: The journal supports an audit report
+
+Source: #1141 S18
+
+The journal records `command.end` (command, exit code, error code, duration, run, spec) and `emet insights --audit` reports failures, unmerged promotes, manual launches and waits; gate origin is correct across worktrees.
+
+#### Scenario: The journal supports an audit report
+
+WHEN a command exits non-zero THEN `insights --audit` lists it.
+
+### Requirement: Help matches command behaviour
+
+Source: #1141 S21
+
+Help text matches behaviour (`approve`, `validate`, `chain --wave`) and declares the new flags.
+
+#### Scenario: Help matches command behaviour
+
+WHEN `emet help approve` runs THEN its example uses file paths.
+
+### Requirement: The CLI reference documents the audit fixes
+
+Source: #1141 S23
+
+The CLI reference and its translations document the new behaviour.
+
+#### Scenario: The CLI reference documents the audit fixes
+
+WHEN the docs tests run THEN reference and translations agree.

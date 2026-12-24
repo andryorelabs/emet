@@ -2,7 +2,7 @@
 title: Architektur
 description: Eine Code-Karte von emet/src und wie die /emet-Prompts sie steuern.
 seoTitle: emet-Architektur
-sourceHash: 5259dac7793365cc
+sourceHash: 1ce266750570290c
 ---
 
 Eine Code-Karte von `emet/src` und wie die `/emet`-Prompts sie steuern. Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md); die Entscheidungen hinter der Form stehen in [docs/adr](../adr/README.md). Bei Problemen siehe [Fehlerbehebung](../troubleshooting.md).
@@ -68,7 +68,7 @@ Neben jedem Modul liegt eine `*.test.ts`. `tools/architecture-map.test.ts` schl�
 
 **Review und Landing**
 
-- `verify.ts`, `reviewpackage.ts`, `review.ts` (das Befund-Ledger), `review-run.ts` (der Codex-Reviewer), `assess.ts` (der Risikoklassifikator), `gate.ts`, `land.ts` und `ci.ts` pr체fen, reviewen und landen eine Welle. `deploycheck.ts` f체hrt die Pr체fung nach dem Deploy aus.
+- `verify.ts`, `reviewpackage.ts`, `review.ts` (das Befund-Ledger), `review-run.ts` (der Codex-Reviewer), `assess.ts` (der Risikoklassifikator), `gate.ts`, `land.ts` und `ci.ts` pr체fen, reviewen und landen eine Welle. `deploycheck.ts` f체hrt die Pr체fung nach dem Deploy aus. `selfcheck.ts` f체hrt f체r einen Worker die eigenen Pr체fungen des Repositorys aus.
 
 **Journal, Aufmerksamkeit und Berichte**
 

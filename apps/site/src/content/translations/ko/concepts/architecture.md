@@ -2,7 +2,7 @@
 title: 아키텍처
 description: emet/src의 코드 맵과 /emet 프롬프트가 이를 어떻게 구동하는지 설명합니다.
 seoTitle: emet 아키텍처
-sourceHash: 5259dac7793365cc
+sourceHash: 1ce266750570290c
 ---
 
 `emet/src`의 코드 맵과 `/emet` 프롬프트가 이를 어떻게 구동하는지 설명합니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따르며, 이 구조의 배경이 된 결정은 [docs/adr](../adr/README.md)에 있습니다. 문제가 생기면 [문제 해결](../troubleshooting.md)을 참고하세요.
@@ -68,7 +68,7 @@ sourceHash: 5259dac7793365cc
 
 **리뷰와 랜딩**
 
-- `verify.ts`, `reviewpackage.ts`, `review.ts`(지적 원장), `review-run.ts`(Codex 리뷰어), `assess.ts`(위험 분류기), `gate.ts`, `land.ts`, `ci.ts`는 웨이브를 점검하고, 리뷰하고, 랜딩합니다. `deploycheck.ts`는 배포 후 점검을 실행합니다.
+- `verify.ts`, `reviewpackage.ts`, `review.ts`(지적 원장), `review-run.ts`(Codex 리뷰어), `assess.ts`(위험 분류기), `gate.ts`, `land.ts`, `ci.ts`는 웨이브를 점검하고, 리뷰하고, 랜딩합니다. `deploycheck.ts`는 배포 후 점검을 실행합니다. `selfcheck.ts`는 워커를 위해 저장소 자체의 검사를 실행합니다.
 
 **저널, 어텐션, 보고**
 

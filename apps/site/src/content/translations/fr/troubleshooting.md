@@ -2,7 +2,7 @@
 title: Dépannage
 description: Échecs de emet doctor et emet preflight, regroupés selon ce que vous voyez, chacun avec sa cause et un correctif.
 seoTitle: Dépannage de emet doctor et preflight
-sourceHash: 459018815038cdc0
+sourceHash: c82ec8e2c28c92a7
 ---
 
 Échecs de `emet doctor` et `emet preflight`, regroupés selon ce que vous voyez, chacun avec sa cause et un correctif. Les termes suivent [GLOSSARY.md](../GLOSSARY.md). Pour comprendre comment les vérifications s'articulent, voir l'[architecture](concepts/architecture.md).
@@ -23,6 +23,12 @@ Un dépôt qui n'a encore que `forge.config.json`, `.forge/` ou des variables `F
 - [Worktrees verrouillés attendus, moins trouvés](#worktrees-verrouillés-attendus-moins-trouvés)
 - [Un ticket est réservé par plusieurs worktrees ou branches](#un-ticket-est-réservé-par-plusieurs-worktrees-ou-branches)
 - [requiredCommands absent du PATH](#requiredcommands-absent-du-path)
+- [Une commande E2E est refusée dans un worktree de worker](#une-commande-e2e-est-refusée-dans-un-worktree-de-worker)
+- [Un résultat DONE est refusé](#un-résultat-done-est-refusé)
+- [Cleanup conserve un worktree fusionné](#cleanup-conserve-un-worktree-fusionné)
+- [Le push de la branche de spec a échoué](#le-push-de-la-branche-de-spec-a-échoué)
+- [La promotion a laissé sa pull request ouverte](#la-promotion-a-laissé-sa-pull-request-ouverte)
+- [Doctor avertit à propos de l'hôte](#doctor-avertit-à-propos-de-lhôte)
 - [Hôte Codex](#hôte-codex)
 - [Vérification](#vérification)
 - [Voir aussi](#voir-aussi)
@@ -130,6 +136,7 @@ Un dépôt qui n'a encore que `forge.config.json`, `.forge/` ou des variables `F
 
 1. Exécutez `git worktree list --porcelain` et examinez les entrées verrouillées.
 2. Exécutez `emet lock-reason` pour obtenir le format de raison attendu et reverrouillez avec lui le worktree d'un worker.
+3. Quand les workers sont encore en bootstrap, exécutez `emet preflight --run <id> --post-dispatch --wait`.
 
 ## Un ticket est réservé par plusieurs worktrees ou branches
 
@@ -153,6 +160,73 @@ Un dépôt qui n'a encore que `forge.config.json`, `.forge/` ou des variables `F
 
 1. Installez les binaires nommés.
 2. Ou retirez-les de `preflight.requiredCommands` s'ils ne sont plus nécessaires.
+
+## Une commande E2E est refusée dans un worktree de worker
+
+**Symptôme :** `emet guard: … runs E2E, which is denied inside a worker worktree`.
+
+**Cause :** Le guard refuse `playwright test` et les scripts `e2e` du paquet dans les worktrees de worker. L'E2E s'exécute une fois par vague, à son intégration.
+
+**Correctif :**
+
+1. Dans le worker, signalez l'exécution E2E comme en attente.
+2. Laissez le coordinateur l'exécuter à l'intégration de la vague.
+
+## Un résultat DONE est refusé
+
+**Symptôme :** `emet results: DONE refused, fix the handoff note first`.
+
+**Cause :** La note de passation du worktree ne passe pas `handoff --check`.
+
+**Correctif :**
+
+1. Exécutez `emet handoff --check` ; il liste les problèmes et affiche le modèle à remplir.
+2. Corrigez la note, puis relancez `emet results --write`.
+
+## Cleanup conserve un worktree fusionné
+
+**Symptôme :** `Kept N worktree(s) a session may be working in`, avec `working directory of a live session` ou `live sessions could not be read`.
+
+**Cause :** `emet cleanup` ne supprime jamais un worktree dans lequel travaille une session active, ni aucun worktree quand il ne peut pas lire la liste des sessions sur Claude Code.
+
+**Correctif :**
+
+1. Terminez la session ou sortez-la du worktree.
+2. Quand la liste est illisible, vérifiez que `claude agents --json` fonctionne.
+3. Relancez `emet cleanup`.
+
+## Le push de la branche de spec a échoué
+
+**Symptôme :** `pushing spec/<id> failed: …`, suivi de `the merge is local in spec/<id>`.
+
+**Cause :** Le merge dans la branche de spec a réussi et seul le push a échoué.
+
+**Correctif :**
+
+1. Corrigez ce que signale le push.
+2. Exécutez la commande nommée par le message.
+
+## La promotion a laissé sa pull request ouverte
+
+**Symptôme :** `emet promote` se termine avec 1, ou `emet insights --audit` liste une promotion non fusionnée.
+
+**Cause :** Une vérification a échoué ou expiré, ou un appel `gh` a levé une erreur.
+
+**Correctif :**
+
+1. Lisez `failedChecks` et `error` dans la sortie de `emet promote`.
+2. Corrigez la cause et relancez `emet promote --spec <id>` ; il réutilise la pull request ouverte.
+
+## Doctor avertit à propos de l'hôte
+
+**Symptôme :** Un bloc `Host (warning only)` dans `emet doctor` : `no swap`, `tmpfs <mount> can grow to …` ou `the kernel OOM killer has killed …`.
+
+**Cause :** Chacune de ces conditions fait tuer les workers par manque de mémoire.
+
+**Correctif :**
+
+1. Ajoutez du swap, ou réduisez le tmpfs nommé ; les deux nécessitent root.
+2. Après des arrêts OOM, abaissez [`concurrency.maxLiveWorkers`](reference/configuration.md#concurrency).
 
 ## Hôte Codex
 

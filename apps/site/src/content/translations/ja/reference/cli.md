@@ -2,7 +2,7 @@
 title: CLI リファレンス
 description: すべての emet サブコマンド、ゲートと記録の表、終了コード、環境変数を説明します。
 seoTitle: emet CLI リファレンス
-sourceHash: 4be7d1bb9fd9aad5
+sourceHash: 27148dde969daecd
 ---
 
 すべての `emet` サブコマンド、ゲートと記録、終了コード、環境変数です。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。[README](../../README.md) に戻る。すべてのコマンドは `--help` で使い方を表示します。
@@ -89,6 +89,7 @@ JSON を手で編集せずに `emet.config.json` を編集します。対話型�
 - `<path> ...`: 監査するリポジトリ。
 
 [`verify.browser`](configuration.md#verify) を設定しているリポジトリでは、任意の `agent-browser` に関する指摘も報告します。バイナリがない場合は `indeterminate`（インストール方法を示す `optional:` 行）になり、バイナリがあるのに `agent-browser doctor` が失敗する場合は警告として表示されます。どちらもエラーにはならず、終了コードも変わりません。`verify.browser` がないリポジトリには何も表示されません。
+`Host (warning only)` ブロックは、ワーカーが強制終了される原因となる状態を警告します。スワップがない、RAM の 40% 以上まで拡大できる tmpfs がある（`/dev/shm` は除く）、起動以降にカーネルの OOM kill が発生した、の 3 つです。終了コードは変えず、`/proc` が読めない環境では何も表示しません。
 
 #### フリートチェック
 
@@ -214,7 +215,10 @@ emet の更新後に、一度だけお知らせを表示します。
 リポジトリがディスパッチ可能であることを確認します。
 
 - `--run <id>`
-- `--post-dispatch`
+- `--post-dispatch`: ウェーブのディスパッチ直後にワークツリーを監査します。
+- `--wait`: `--post-dispatch` と併用し、ワーカーがワークツリーをロックしてチケットのブランチをチェックアウトするまで、3 秒ごとに最大 180 秒ポーリングします。ブートストラップでは直らない指摘があれば、待機はすぐに終了します。
+
+別の実行がロックしている detached 状態のワークツリーは警告にとどまります。`landing.unit: spec` の場合、以前のウェーブが `spec/<id>` の先端に置いた `GLOSSARY.md` と `docs/adr/` の記録は、どのチェックアウトからでも合格します。
 
 ### `emet skill-path`
 
@@ -228,8 +232,10 @@ CLI 自身のユニットテストを実行します。ソースからのイン�
 
 ### `emet claims`
 
-実行のためにチケットを予約します: `emet claims --reserve <ticket> --run <id> --anchor <pid>`。
+実行のためにチケットを予約します: `emet claims --reserve <ticket> --run <id> --anchor <pid> [--surfaces <glob,...>]`。サーフェスが別の実行のクレームと重なる場合、予約は拒否されます。
 
+- `--extend <ticket> --surfaces <glob,...>`: クレーム、ディスパッチ記録、ワーカーの `.emet/surface.json` に glob を 1 ステップで追加します。`--run <id>` を指定すると、`--force` がない限りクレームはその実行のものでなければなりません。
+- `--wait`: `--reserve` または `--extend` と併用し、妨げているクレームが解放されるまで再試行します。9 分後に `124` で終了します。
 - `--release <ticket>`: 予約を解放します。
 - `--list`: 予約を一覧表示します。
 - `--prune [--dry-run]`: 古い予約を削除します。
@@ -238,7 +244,7 @@ CLI 自身のユニットテストを実行します。ソースからのイン�
 
 `~/.local/state/emet/slots` にあるホスト全体のプールから、ワーカースロットを取得します: `emet slots --acquire --run <id> --anchor <pid> --ticket <ticket>`。
 
-- `--release --run <id>`: その実行のスロットを解放します。
+- `--release --run <id>`: その実行のスロットを解放します。`--acquire`、`--release-index`、`--list`、`--force`、値のない `--ticket` は拒否します。
 - `--release-index <index>`: スロットを 1 つ解放します。
 - `--list`: スロットを一覧表示します。
 
@@ -246,12 +252,16 @@ CLI 自身のユニットテストを実行します。ソースからのイン�
 
 `emet cleanup [--run <id> | --all] [--dry-run] [--force]`。引数なしの場合は、作業がランディング済みの、クローズされた、または終了した実行を回収します。マージ後に `emet cleanup --run <runId>` を実行すると、そのウェーブのブランチ、チケットの予約、ワーカースロットが解放されます。
 
-- `--run <id>`: この実行をクリーンアップします。
+- `--run <id>`: この実行とその spec のブランチとワークツリーだけを掃除します。
 - `--all`: リポジトリ全体のブランチを一掃します。
 - `--dry-run`
 - `--force`
 
-どのモードでも、PR がブランチの先端コミットでマージされたローカルブランチを、それを保持するクリーンでロックされていないエージェントのワークツリーとともに削除します。
+どのモードでも、PR がブランチの先端コミットでマージされたローカルブランチを、それを保持するクリーンでロックされていないエージェントのワークツリーとともに削除します。`--run` を指定した場合、対象はその実行または spec のブランチだけです。
+
+どのモードも、稼働中のセッションの作業ディレクトリであるワークツリーは削除せず、残して報告します。Claude Code ではセッション一覧が読めない場合、すべてのワークツリーを残します。
+
+ワークツリーを削除する前に、その `.emet/` を git 共通ディレクトリの `.emet/archive/` にコピーし、コピーに失敗した場合はワークツリーを残します。`cleanup` ジャーナルイベントには、削除したすべてのパスとブランチが記録されます。
 
 ### `emet lock-reason`
 
@@ -261,9 +271,11 @@ CLI 自身のユニットテストを実行します。ソースからのイン�
 
 `emet launch <spec-id> --wave <n>`: Claude Code では、ウェーブを `claude --bg` セッションとして開始し、`handoff.launcher` に従って Orca タブを開きます（Codex については [Codex ホスト](#codex-ホスト)を参照）。起動の全体（重複セッションのチェック、`claude --bg`、タブ）を行い、`{ name, id, attach, orcaTab: { opened, reason } }` を表示します。別のセッションで手動でウェーブを起動したいときは、素の `claude --bg` ではなく、これを使ってください。
 
+Orca がデスクトップウィンドウを `blocked` と報告した場合も、`orca terminal create` を試みます。失敗した場合は、メッセージなしでセッションがバックグラウンドに残ります。
+
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` は、渡されたゲートフラグで `emet gate` を実行し、判定が `chain` の場合にのみ次のウェーブを開始します。
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` は、渡されたゲートフラグで `emet gate` を実行し、判定が `chain` の場合にのみ次のウェーブを開始します。`--wave` は終了したウェーブではなく、起動するウェーブの番号です。
 
 起動する前に、準備状況（ホストのメモリの余裕、リポジトリと `/tmp` の空きディスクと inode、`orca` CLI）を確認し、起動後は子セッションが一覧にあることを確認します。それ以外の判定、準備に関するブロッキングの問題（`low-memory`、`low-disk`、`low-inodes`、`orca-unavailable`）、または同じスペックとウェーブの既存セッションがある場合は、理由を表示して何も起動せず、終了コード 1 で終了します。
 
@@ -271,8 +283,10 @@ CLI 自身のユニットテストを実行します。ソースからのイン�
 
 `emet status [--spec <id>] [--brief]` は、ウェーブごとの Working / Checking / Ready / Needs-decision を JSON とサマリー行で表示します。`emet status --help` に JSON の説明があります。
 
-- `--spec <id>`
+- `--spec <id>`: `landing.unit: spec` の場合は `specBranch` を追加します。存在しない spec ブランチは `exists: false` として報告し、終了コードは 0 です。
 - `--brief`: 代わりに最大 3 行を表示します。全体の状態、人を待っているもの（あれば）、次のアクションです。
+
+統合されてランディングしたウェーブは `landed: true` となり、実行が停止していても全体の状態には含まれません。
 
 JSON には `sessions: [{sessionId, state, blocked, since, runId}]` も含まれます。これは、このリポジトリの emet が所有する各セッションの、過去 24 時間以内の最新のアテンション状態で、`ended` のセッションは除かれます。`blocked` は `state` が `needs-decision` のとき true で、`since` はその状態になった時刻です。ブロックされたセッションが 1 つでもあれば、アクティブなウェーブがない場合でも、全体の `state` は `needs-decision` になります。サマリー行にはブロックされたセッションの数が示され、`--brief` は人を待っているものの行にそれらを一覧表示します。
 
@@ -286,6 +300,8 @@ JSON には `sessions: [{sessionId, state, blocked, since, runId}]` も含まれ
 
 - `emet memory search --json <query> [--limit <n>]`: 以前の実行からのレッスンを検索します。`match_mode: "any"` で検索し（`--limit` の既定は 5、最大 20）、トピックキーが `emet/<repo>/lessons/` で始まるノートだけを残して、`{available: true, results: [{id, topicKey, title, content}]}` を表示します。`content` は 2000 文字に切り詰められます。`<repo>` は、`git remote get-url <repo.remote>` の最後のパスセグメントから `.git` を除いたもので、なければメインワークツリーのベース名です。
 - `emet memory save --json --key <spec-<id>|quick-<runId>> --run <runId> --outcome <landed|chained|hold|stop|blocked>`: 標準入力から 1 〜 5 個のレッスンの箇条書き（それぞれ最大 300 文字の `- ` 行）を読み取り、トピックキー `emet/<repo>/lessons/<key>` のノートに `## <runId> — <outcome> (<date>)` セクションとして追記します。ノートがなければ新規作成します。20000 文字を超えたノートは、最も古いセクションから削除されます。`{available: true, saved: true, topicKey}` を表示します。
+
+spec の ID にはハイフンを含められます（`spec-AO-123`）。保存のたびに専用の Engram セッションを登録するため、リポジトリで複数のセッションが稼働していても動作します。
 
 どちらのサブコマンドも、リポジトリのルートで `engram mcp --tools=agent` を起動して Engram と通信します。Engram プラグインは不要です。Engram に `project` を渡すことはありません。
 
@@ -304,6 +320,9 @@ JSON には `sessions: [{sessionId, state, blocked, since, runId}]` も含まれ
 - `--all`
 - `--json`
 - `--mark-baseline`: ベースラインを追記します。`--all` を指定しない限り、以降のレポートはそれより後のイベントだけを対象にします。
+- `--audit`: 失敗したコマンド、プルリクエストが未マージのプロモーション、手動で起動したウェーブ、待ち時間を追加します。
+
+すべての `emet` コマンドは、コマンド、終了コード、エラーコード、所要時間、実行、spec を含む `command.end` イベントを追記します。終了コード 0 の `guard` 呼び出しは記録しません。
 
 ### `emet usage`
 
@@ -315,17 +334,27 @@ JSON には `sessions: [{sessionId, state, blocked, since, runId}]` も含まれ
 
 ### `emet handoff`
 
-`emet handoff --check <path> [--expect-skills a,b] | --render <path>` は、ワーカーの `.emet/handoff-<ticket>.md` ノートを検証または描画します。
+`emet handoff --check [path] [--expect-skills a,b] | --render <path>` は、ワーカーの `.emet/handoff-<ticket>.md` ノートを検証または描画します。
 
-- `--check <path>`: ノートを検証します。チェックに通り、`missing` リストが空でない場合は `missing skills: …` を表示します。
+- `--check [path]`: ノートを検証します。パスを省略すると唯一の `.emet/handoff-*.md` を使います。チェックに失敗すると、記入するテンプレートを表示します。チェックに通り、`missing` リストが空でない場合は `missing skills: …` を表示します。
 - `--expect-skills a,b`（check のみ）: `loaded` リストにも `missing` リストにもない、指定したスキルごとにチェックを失敗させます。
 - `--render <path>`: ノートを描画します。
+
+セクションは `key:` 行または `## Key` 見出しで始まり、`state` は最初の行だけを読みます。
 
 ノートには `skills:` セクションを含めることができ、`skills: none` または `skills: loaded: a, b; missing: c` と書きます。必須なのは `state` が `done` のときだけで、それ以外の値はチェックに失敗します。
 
 ### `emet metrics`
 
-`emet metrics [--run <id>]` は、セッションのトランスクリプトを読んで、チケット別、ウェーブ別、実行別のトークン、API 換算コスト、経過時間を報告します。また、チケットごとに見積もったコンテキスト予算と、各ワーカーが実際に使った量を比較します。そのサマリーは、実行の最終レポートの末尾に入ります。
+`emet metrics --run <id> | --spec <id> [--json]` は、セッションのトランスクリプトから、ワーカーごと、ウェーブごと、および実行または spec 全体のトークン、API 換算コスト、経過時間を報告します。チケットごとに見積もったコンテキスト予算と、各ワーカーが実際に使った量の比較も行います。その要約は実行の最終レポートの末尾に載ります。
+
+- `--run <id>`: 1 つの実行。
+- `--spec <id>`: spec のすべてのウェーブ実行。
+- `--json`: `spec`（指定した実行または spec の合計）、`wave`、`worker`、`missing`、`unavailable` を出力します。
+
+経過時間は原因別の `byCause` に分けられます。原因は、実装、レビュー、修正ラウンド、CI と E2E の待ち、クレームやスロットの待ち、人の待ち、アイドルです。この内訳には Claude Code のトランスクリプトが必要です。データのない数値は省略し、ゼロとして表示することはありません。
+
+トランスクリプトのないチケットは `missing` に列挙されます。`tickets.json` がない場合やトランスクリプトが 1 つもない場合、コマンドは終了コード `1` になります。
 
 ### `emet ask`
 
@@ -357,7 +386,7 @@ JSON には `sessions: [{sessionId, state, blocked, since, runId}]` も含まれ
 - `--no-promote`: ステップをスキップします。
 - `--hold`: マーカー `<run dir>/runs/<id>/no-promote` を書き込み、`{"held":true}` を表示します。それが存在する間は、`emet promote --spec <id>` は `skipped` のメモを付けて終了コード 0 で終了し、プルリクエストを開かないため、`--no-promote` はスペックのセッションをまたいで維持されます。
 
-`promote` モードでは、`chore: 🔖 promote develop` というタイトルの `develop` から `main` へのプルリクエストを開き、`emet ci --pr <n> --wait` で待ち、状態が `pass` の場合にのみマージコミットでマージします。その後、`main` に `develop` にない内容がある場合に限り（`develop...main` の比較が変更ファイルを 1 つ以上挙げる場合で、マージコミットだけは数えません）、`main` から `develop` への同期プルリクエストを開き、同じ方法でチェックを待ち、状態が `pass` の場合にのみ [`pr.mergeMethod`](configuration.md#pr) でマージします。`main` にマージコミットしかない場合、同期プルリクエストは開かれず、`syncReason` がその理由を示します。状態が `fail`、`timeout`、`env-fault` の同期プルリクエスト、またはマージが拒否された同期プルリクエストは開いたままになり、promote の結果が変わることはありません。
+`promote` モードでは、`chore: 🔖 promote develop` というタイトルの `develop` から `main` へのプルリクエストを開くか、すでに開いているものを再利用します。そのチェックを最大 120 分待ち、失敗したチェックをそれぞれ 1 回再実行し、状態が `pass` の場合にのみマージコミットでマージします。その後、`main` に `develop` にない内容がある場合に限り（`develop...main` の比較が変更ファイルを 1 つ以上挙げる場合で、マージコミットだけは数えません）、`main` から `develop` への同期プルリクエストを開き、同じ方法でチェックを待ち、状態が `pass` の場合にのみ [`pr.mergeMethod`](configuration.md#pr) でマージします。`main` にマージコミットしかない場合、同期プルリクエストは開かれず、`syncReason` がその理由を示します。状態が `fail`、`timeout`、`env-fault` の同期プルリクエスト、またはマージが拒否された同期プルリクエストは開いたままになり、promote の結果が変わることはありません。
 
 プルリクエスト番号、`merged`、`syncPrNumber`、`syncMerged`、`syncReason`、`rule`、`reason` を含む `promote` イベントを 1 件、ジャーナルに追記します。`afterSpec` はルールのリストにできます。その場合、`develop` をプロモートしたときに含まれるパスからモードが選ばれ（[`handoff.afterSpec`](configuration.md#handoff) を参照）、`git fetch` または `git diff` が失敗すると、プルリクエストを開く前にコマンドが終了コード 1 で終了します。
 
@@ -368,6 +397,8 @@ JSON には `sessions: [{sessionId, state, blocked, since, runId}]` も含まれ
 - `syncPrNumber`: 同期プルリクエストが開かれなかった場合は `null`。
 - `syncMerged` と `syncReason`: 同期プルリクエストが開いたままになった理由を述べる文。そうでなければ `null`。
 - `deployCheck: { run, reason }`: コーディネーターが `emet deploy-check` を実行すべきかどうかを示します。
+- `failedChecks`: プロモーションのプルリクエストで失敗したチェック。
+- `error`: プロモーションまたは同期を例外で止めたもの。`failedChecks` とともに `promote` ジャーナルイベントに記録します。
 
 `release` モードでは何もマージせず、リリースのプルリクエストは人に任せます。`afterSpec` が `none` の場合、`--no-promote` の場合、スペックが保留中の場合、またはスペックの最後のウェーブが開いたまま、またはフラグが立ったままの場合は、`skipped` のメモを付けて終了コード 0 で終了します。クリーンな最後のウェーブの後も実行されるため、結果には `deployCheck` の判定が含まれます（トランクが `main` の場合、デプロイチェックはモードに関係なく実行されます）。CI が `pass` でない場合は何もマージせず、終了コード 1 で終了します。
 
@@ -402,12 +433,14 @@ JSON には 2 つの判定も含まれます。
 
 `emet spec-branch ensure|integrate|status|sync|land|abandon --spec <id>` は、`landing.unit: spec` のスペックブランチ `spec/<id>` を管理します（[`landing`](configuration.md#landing) を参照）。いずれも JSON を表示します。
 
-- `ensure`: トランクからブランチを作成し（冪等）、`.emet/specs/<id>/branch.json` を書き込みます。別のスペックのブランチがチェックアウトされている場合は拒否します。
+- `ensure`: トランクからブランチを作成し（冪等）、`.emet/specs/<id>/branch.json` を書き込みます。現在のチェックアウトで別の spec のブランチがチェックアウトされている場合は拒否します。
 - `integrate --wave <n> --branch <integration> --tickets a,b`: ウェーブブランチを `--no-ff` とトレーラー `Emet-Wave` および `Emet-Tickets` 付きで `spec/<id>` にマージし、ウェーブを記録し、`spec.integrate` を追記します。`landing.pushSpecBranch` が true の場合は、PR を開かずにブランチをプッシュします。
-- `status`: `branch`、`tip`、統合済みのウェーブとチケット、`behindTrunk` を表示し、ウェーブが欠けている場合はトレーラーから `branch.json` を再構築します。
+- `status`: `branch`、`tip`、統合済みのウェーブとチケット、`behindTrunk` を表示します。ブランチが存在しない場合は `exists: false` を終了コード 0 で表示します。ウェーブが欠けている場合はトレーラーから `branch.json` を再構築します。
 - `sync`: トランクをブランチにマージします。リベースはせず、競合した場合は中止してパスを一覧表示し、ゼロ以外で終了します。
 - `land [--partial]`: 同期したうえで、`pr` モードではブランチをプッシュし、チケットごとに `Closes` の行を付けた PR を 1 つ開き、そのチェックを待って、`landing.specMergeMethod`（既定はマージコミットで、`pr.mergeMethod` は無視されます）でマージします。`merge` モードでは、`--no-ff` でローカルのトランクにマージし、プッシュは行いません。`spec.land` を追記します。
 - `abandon --force`: `abandoned/spec-<id>` にタグを付け、ブランチを削除し、`spec.abandon` を追記し、ローカルトラッカーの統合済みチケットを `ready-for-agent` に戻します。`--force` がない場合は拒否します。
+
+`integrate`、`sync`、`land` は、別のクリーンなワークツリーが `spec/<id>` を保持していても動作し、そのワークツリーは fast-forward されます。プッシュに失敗すると、マージはローカルにあることと再実行の方法がメッセージで示されます。
 
 `emet tracker frontier` は `branch.json` に載っているチケットをクローズ済みのブロッカーとして数え、`emet status` には `specBranch`（`branch`、`tip`、`integratedWaves`）が加わります。
 
@@ -421,7 +454,7 @@ JSON には 2 つの判定も含まれます。
 
 ### `emet map`
 
-`emet map [--refresh]` は、既存のコードベースの概要（スタック、構造、規約、テスト、ホットスポット）を `docs/agents/codebase.md`（`map.path`）に書き込み、作成元のコミット SHA を刻印します。同じコミットからは常に同じファイルが生成されます。
+`emet map [--refresh]` は、既存のコードベースの概要（スタック、構造、規約、テスト、ホットスポット）を `docs/agents/codebase.md`（`map.path`）に書き込み、作成元のコミット SHA を刻印します。同じコミットからは常に同じファイルが生成されます。スタンプだけが変わる場合、ファイルは書き換えません。
 
 - `--refresh`
 - `--stale`: HEAD が刻印より先に進んだ場合は終了コード 1 で終了し、その場合は `emet preflight` が警告します。
@@ -430,6 +463,8 @@ JSON には 2 つの判定も含まれます。
 ### `emet guard`
 
 Claude Code の `PreToolUse` フックです。標準入力のフックの JSON を読みます（Codex 形式は [Codex ホスト](#codex-ホスト)の項を参照）。`emet self install` が `~/.claude/settings.json` に組み込みます。無人実行で失敗の引き金になることが知られているいくつかの操作をブロックします（`emet/src/guard.ts` を参照）。
+
+ワーカーのワークツリー内では、`playwright test` と `bun run test:e2e` のような `e2e` パッケージスクリプトも拒否します。E2E はコーディネーターがウェーブ統合時にウェーブごとに 1 回実行します。
 
 ## ローカルトラッカー
 
@@ -443,7 +478,7 @@ Claude Code の `PreToolUse` フックです。標準入力のフックの JSON 
 
 #### `emet tracker close`
 
-`tracker.kind: "github"` の場合、`emet tracker close <ticket>... [--pr <n>]` は、各チケット（`CLA-<n>`、`#<n>`、または数字のみ）を `gh issue close --reason completed` でクローズし、その状態を確認して、`closed` または `already-closed` を報告します。
+`tracker.kind: "github"` の場合、`emet tracker close <ticket>... [--pr <n>]` は、各チケット（`CLA-<n>`、`#<n>`、または数字のみ）を `gh issue close --reason completed` でクローズし、その状態を確認して、`closed` または `already-closed` を報告します。`ticket.idPattern` に一致する ID も受け付けます。
 
 - `--pr <n>`: コメント "Landed in #<n>" を追加します。
 
@@ -461,6 +496,8 @@ Claude Code の `PreToolUse` フックです。標準入力のフックの JSON 
 
 - `--rerun-flakes`: 失敗した各チェックを `gh run rerun --failed` で 1 回再実行します。再実行で通ったチェックは Flake です。
 - `--timeout-minutes <m>`
+
+各チェックは最新の実行だけを数えるため、成功した実行に置き換えられたキャンセル済みの実行は失敗ではありません。`pass` は、プルリクエスト自体に作成されたチェックが終わるまで保留されます。チェックが 1 つも登録されない場合は 2 分間保留します。
 
 チェックのない PR は `noChecks: true` の `pass` です。終了コードは `0` が pass、`1` が fail または env-fault、`3` が timeout です。`env-fault` は、`STARTUP_FAILURE` で終わった、または長時間キューに留まったチェックを意味します。コードの失敗ではなく、CI が一度も実行されなかったということです。
 
@@ -493,11 +530,17 @@ Claude Code の `PreToolUse` フックです。標準入力のフックの JSON 
 
 ## ゲートと記録
 
-フェーズは、チケットがいつ完了したか、マージ可能か、再試行する価値があるかを、自分では判断しません。ディスク上の記録を読んで判定を表示する CLI コマンドを呼び出します。実行の記録は `.emet/runs/<run-id>/` に、レビュー台帳は `.emet/review/` にあり、ワーカーのワークツリーではなく、メインのチェックアウトにあります。以下のコマンドは、パイプラインの順に並べています。
+フェーズは、チケットが完了したか、マージできるか、再試行する価値があるかを自分では判断しません。ディスク上の記録を読んで判定を表示する CLI コマンドを呼び出します。実行の記録はワーカーのワークツリーではなく、メインのチェックアウトの `.emet/runs/<run-id>/` にあります。レビュー台帳は git 共通ディレクトリの `.emet/review/` にあるため、すべてのワークツリーで共有されます。以下のコマンドはパイプラインの順に並んでいます。
 
 ### `emet validate`
 
-承認の前に: `emet validate --spec <id> | --file <plan.json>` がプランの検証を実行します。
+承認の前に、`emet validate` が計画の検証を行います。次の 3 つの入力のいずれかを受け付けます。
+
+- `--file <plan.json>`: spec の本文とチケットを 1 つのファイルにまとめたもの。
+- `--file <spec.md> --tickets <tickets.json>`: markdown の spec ファイル。Linear のリポジトリでも使えます。
+- `--spec <id> --tickets <tickets.json>`: トラッカーから spec を読み込みます。
+
+次の点を確認します。
 
 - すべての `S#` が少なくとも 1 つのチケットでカバーされ、受け入れシナリオがあること。
 - すべてのチケットが少なくとも 1 つの `S#` をカバーしていること。
@@ -510,7 +553,7 @@ Claude Code の `PreToolUse` フックです。標準入力のフックの JSON 
 
 ### `emet approve`
 
-承認: `emet approve --run <id> --spec <file>` は、スペックとチケットリストのハッシュを含む `approval.json` を書き込みます。その後どちらかが変更された場合、ディスパッチは拒否されます（`--check`）。
+承認: `emet approve --run <id> --spec <file> [--tickets <file>]` は、spec とチケット一覧のハッシュを含む `approval.json` を書き込みます。どちらもファイルパスで、`--tickets` の既定値は実行の `tickets.json` です。`emet validate` が拒否する内容であれば何も書き込みません。その後いずれかが変わった場合、ディスパッチは拒否します（`--check`）。
 
 - `--quick`: `"mode": "quick"` も書き込み、その実行のランディング単位が `wave` になります。指定しない場合、このフィールドはなく、古い記録でも `--check` は通ります。
 
@@ -520,35 +563,48 @@ Claude Code の `PreToolUse` フックです。標準入力のフックの JSON 
 
 ### `emet results`
 
-ワーカーの完了: `emet results --run <id> --write/--read <ticket>`。ワーカーはローカルの結果ファイル（`DONE`、`DONE_WITH_CONCERNS`、`BLOCKED`、`NEEDS_CONTEXT` のいずれかと、`Risk:` の行）を書きます。トラッカーに書き込むのはコーディネーターだけです。
+ワーカーの完了: `emet results --run <id> --write/--read <ticket>`。ワーカーはローカルの結果ファイル（`DONE`、`DONE_WITH_CONCERNS`、`BLOCKED`、`NEEDS_CONTEXT` のいずれかと、`Risk:` の行）を書きます。トラッカーに書き込むのはコーディネーターだけです。ワークツリーの引き継ぎノートが `handoff --check` に通らない間、`DONE` と `DONE_WITH_CONCERNS` の結果は拒否されます。
 
 ### `emet verify`
 
 各ワーカーの後に: `emet verify <ticket> --run <id>` は、ディスパッチ時のベースラインより先にコミットがあること、変更されたすべてのパスがチケットの編集サーフェスの内側にあること、ハンドオフノートが `handoff --check` に通ること、`commands.workerScopedSuite` が通ることを確認します。レビューとマージは、通過の記録がないチケットを拒否します。
 
+### `emet self-check`
+
+`emet self-check [--json]` は、[`commands.selfCheck`](configuration.md#commands) の各項目を 1 回実行して終了を待ちます。失敗だけをそれぞれの末尾の行とともに表示し、完全なログ `.emet/self-check.log` のパスも示します。すべて成功すると `0`、失敗があると `1`、何も実行されなかった場合は `2` で終了します。
+
 ### `emet review-package`
 
-レビューの入力: `emet review-package <base> <head> --out <file>` は、レビュアー向けに差分をまとめます。レビュアーはそれをファイルパスとして受け取ります。範囲が空、または base の子孫でない場合は、終了コード 3 で終了します。
+レビューの入力: `emet review-package <base> <head> --out <file>` は、レビュアー向けに差分をまとめます。レビュアーはそれをファイルパスとして受け取ります。範囲が空、または base の子孫でない場合は、終了コード 3 で終了します。削除されたファイルは本文を含めず、ヘッダーだけを表示します。
+
+- `--per-ticket`: コミット本文の `Refs:` 行が示すチケットごとに 1 つのパッケージを書き出し、チケットを示さないコミット用にもう 1 つ書き出します。このとき `--out` はディレクトリです。
 
 ### `emet review`
 
 レビュー: `emet review --ticket <t> --findings <file>` は、指摘の台帳を保持し、トリアージの順序（`intent_gap` → `bad_plan` → `patch` → `defer`）とラウンドの上限を強制します。
 
 - `--base <ref>`: 最初のラウンドで `<ref>` を sha に解決して保存します。以降のラウンドはそれを再利用し、異なる sha を渡すと、保存されているものを示して終了コード 2 で終了します。差分 `<base>..HEAD` が追加も変更もしていない行への指摘は `preexisting: true` で保存され、`emet gate` はそれをブロッキングとして数えません。
+- `--head <ref>`: 差分とカバレッジの根拠を、`HEAD` と作業ツリーではなく `<ref>` から読みます。
+- `--run <id>`、`--spec <id>`: 記録時に台帳とともに保存します。
 - `--findings <file>`: 指摘には、任意の `s: "S<n>"`（関係する要件）、`userOption: "S<n>"`、`agreement: "both"` または `"single"` を指定できます。`userOption` の指摘は `(user option)` の要件と矛盾するもので、既存の指摘であっても常にブロッキングであり、`gate.onHold: fix-and-continue` の下では `next: fix-findings` で保留になります。文字列でない `userOption` は終了コード 2 で終了します。
-- `--coverage <file or -> [--expect S1,S3]`: Coverage の判定 `{s, verdict, test:{file,name}}`（`verdict` は `met`、`partial`、`unmet`）の JSON 配列を、それまでのものを置き換える形で台帳の `coverage` として保存し、レビューラウンドは消費しません。`test` がない、ファイルが存在しない、またはファイルに `test.name` が含まれていない `met` ごと、および判定のない `--expect` の S# ごとに、`VG-S<n>` の指摘（major、`patch`）を開きます。`VG-` の指摘がクローズされるのは、後の `--coverage` でそれが生成されなくなったとき、または recheck の判定で解決されたときだけで、`--findings` のラウンドに現れなかったことでクローズされることはありません。`{coverage, open}` を表示し、指摘が 1 つでも開いている間は終了コード 1 で終了します。テストは実行しません。
+- `--coverage <file or -> [--expect S1,S3]`: Coverage 判定 `{s, verdict, test:{file,name}}`（`verdict`: `met`、`partial`、`unmet`）の JSON 配列を台帳の `coverage` として保存し、以前のものを置き換えます。レビューラウンドは消費しません。根拠のない `met` ごと、および判定のない `--expect` の S# ごとに、指摘 `VG-S<n>`（major、`patch`）を開きます。
+
+  根拠は、ファイルに `test.name` を含む `test`、または、テストでは示せないものについては実在する `evidence` 文字列（`path`、`path:line`、`path:from-to`）です。`test.name` は末端のテスト名でも、`describe` のタイトルで修飾した名前でもかまいません。空のフィールドを持つ `test` は存在しないものとみなします。
+
+  `VG-` の指摘が閉じるのは、後の `--coverage` がそれを生成しなくなるか、recheck の判定で解決される場合だけで、`--findings` のラウンドに含まれないことで閉じることはありません。`{coverage, open}` を表示し、開いている指摘がある間は終了コード 1 になります。テストは実行しません。
+
 - `--merge <a.json> <b.json>`（`--ticket` なし）: `--findings -` 用に、マージした指摘の配列を 1 つ表示します。2 つの指摘は、`s` を共有するか、行が最大 3 行以内の同じ `file` を共有するとペアになり、ペアは最初のファイルの `id`、より高い重大度、`agreement: "both"` を保持します。ペアにならない指摘は `agreement: "single"` になり、2 つ目のファイルの id が衝突する場合は `X-` を前置します。`userOption` の指摘が捨てられることはありません。
-- `--recheck --verdicts <file>`: 修正ラウンドを終了します。開始時に開いていた指摘だけが評価され、指摘が `resolved` になるのは判定を通じてのみで、recheck は `budgets.fixRounds` に数えられます（使い切った場合は、上限を示して終了コード 1）。
+- `--recheck --verdicts <file>`: 修正ラウンドを終了します。開始時に開いていた指摘だけが評価され、指摘が `resolved` になるのは判定を通じてのみで、recheck は `budgets.fixRounds` に数えられます（使い切った場合は、上限を示して終了コード 1）。閉じた指摘だけを挙げる判定は、何も変更しません。
 - `--escalate`: 次のモデルティアに移ります。
-- `--rule` と `--rulings`: レポートと PR 本文のための「Rulings I made」を記録し、一覧表示します。
+- `--rule` と `--rulings`: レポートと PR 本文のための「Rulings I made」を記録し、一覧表示します。`--rulings` は `--ticket <t>`、またはチケットをまとめて集計する `--run <id>` か `--spec <id>` を受け付けます。
 
 ### `emet gate`
 
-マージまたはチェーン: `emet gate <ticket> --tier … --ci … --integration …` は、`merge`、`hold`、`chain`、`stop`、`defer` のいずれかを、理由とともに JSON で表示します。verify の記録、未解決の指摘、リスクティア、CI、統合スイート、予算を読みます。`hold` には `next` が付きます: `fix-findings`、`rerun-failed-specs`、`rerun-ci`、`report-infrastructure` のいずれかです。[`gate`](configuration.md#gate) を参照してください。
+マージまたはチェーン: `emet gate <ticket> --tier … --ci … --integration …` は、`merge`、`hold`、`chain`、`stop`、`defer` のいずれかを、理由とともに JSON で表示します。verify の記録、未解決の指摘、リスクティア、CI、統合スイート、予算を読みます。`hold` には `next` が付きます: `fix-findings`、`rerun-failed-specs`、`rerun-ci`、`report-infrastructure` のいずれかです。[`gate`](configuration.md#gate) を参照してください。`--run` を省略すると、そのチケットのうち cleanup が閉じていない、最も新しくディスパッチされた実行を使います。
 
 - `--no-record`: 判定をジャーナルに残しません。
 
-ウェーブのブランチが一緒にマージされた後、`commands.fullSuite` が統合ブランチで 1 回実行されます。赤になると、PR と `autoChain` がブロックされます。ゲートはその結果を `--integration` として受け取ります。ゲートが読む予算については、[`budgets`](configuration.md#budgets) を参照してください。
+ウェーブのブランチが一緒にマージされた後、`commands.fullSuite` が統合ブランチで 1 回実行されます。赤になると、PR と `autoChain` がブロックされます。ゲートはその結果を `--integration` として受け取ります。ゲートが読む予算については、[`budgets`](configuration.md#budgets) を参照してください。`landing.unit: spec` の場合、最後でないクリーンなウェーブは `--integration none` で `chain` できます。`fail` と `pending` は引き続きブロックします。`commands.fullSuite` が設定されていると、最後のウェーブは結果がなければ保留されます。
 
 ## 終了コード
 

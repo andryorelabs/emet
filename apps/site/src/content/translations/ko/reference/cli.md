@@ -2,7 +2,7 @@
 title: CLI 레퍼런스
 description: 모든 emet 하위 명령, 게이트와 기록 표, 종료 코드, 환경 변수를 설명합니다.
 seoTitle: emet CLI 레퍼런스
-sourceHash: 4be7d1bb9fd9aad5
+sourceHash: 27148dde969daecd
 ---
 
 모든 `emet` 하위 명령, 게이트와 기록, 종료 코드, 환경 변수입니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따릅니다. [README](../../README.md)로 돌아가기. 모든 명령은 `--help`로 사용법을 출력합니다.
@@ -89,6 +89,7 @@ JSON을 직접 편집하지 않고 `emet.config.json`을 편집합니다. 대화
 - `<path> ...`: 감사할 리포지토리.
 
 [`verify.browser`](configuration.md#verify)를 설정한 리포지토리에서는 선택 사항인 `agent-browser` 관련 항목도 보고합니다. 바이너리가 없으면 `indeterminate`(설치 방법을 담은 `optional:` 줄)이고, 바이너리가 있는데 `agent-browser doctor`가 실패하면 경고로 표시됩니다. 둘 다 오류가 아니며 종료 코드도 바꾸지 않습니다. `verify.browser`가 없는 리포지토리에는 아무것도 표시되지 않습니다.
+`Host (warning only)` 블록은 워커가 강제 종료되는 원인이 되는 상태를 경고합니다. 스왑 없음, RAM의 40% 이상까지 커질 수 있는 tmpfs(`/dev/shm` 제외), 부팅 이후 커널의 OOM kill입니다. 종료 코드는 바꾸지 않으며 `/proc`을 읽을 수 없는 곳에서는 아무것도 표시하지 않습니다.
 
 #### 플릿 점검
 
@@ -214,7 +215,10 @@ emet이 업데이트된 뒤 한 번만 알림을 출력합니다.
 리포지토리가 디스패치할 준비가 되었는지 확인합니다.
 
 - `--run <id>`
-- `--post-dispatch`
+- `--post-dispatch`: 웨이브를 디스패치한 직후 워크트리를 감사합니다.
+- `--wait`: `--post-dispatch`와 함께, 워커가 워크트리를 잠그고 티켓 브랜치를 체크아웃할 때까지 3초마다 최대 180초 동안 폴링합니다. 부트스트랩으로 해결되지 않는 지적 사항이 있으면 대기를 바로 끝냅니다.
+
+다른 실행이 잠근 detached 상태의 워크트리는 경고만 합니다. `landing.unit: spec`에서는 이전 웨이브가 `spec/<id>`의 최신 커밋에 남긴 `GLOSSARY.md`와 `docs/adr/` 기록이 어느 체크아웃에서든 통과합니다.
 
 ### `emet skill-path`
 
@@ -228,8 +232,10 @@ CLI 자체의 단위 테스트를 실행합니다. 소스 설치에서만 가능
 
 ### `emet claims`
 
-실행을 위해 티켓을 예약합니다: `emet claims --reserve <ticket> --run <id> --anchor <pid>`.
+실행을 위해 티켓을 예약합니다: `emet claims --reserve <ticket> --run <id> --anchor <pid> [--surfaces <glob,...>]`. 서피스가 다른 실행의 클레임과 겹치면 예약이 거부됩니다.
 
+- `--extend <ticket> --surfaces <glob,...>`: 클레임, 디스패치 기록, 워커의 `.emet/surface.json`에 glob을 한 번에 추가합니다. `--run <id>`를 지정하면 `--force`가 없는 한 클레임이 그 실행의 것이어야 합니다.
+- `--wait`: `--reserve` 또는 `--extend`와 함께, 막고 있는 클레임이 해제될 때까지 다시 시도하며 9분 후 `124`로 종료합니다.
 - `--release <ticket>`: 클레임을 해제합니다.
 - `--list`: 클레임을 나열합니다.
 - `--prune [--dry-run]`: 오래된 클레임을 정리합니다.
@@ -238,7 +244,7 @@ CLI 자체의 단위 테스트를 실행합니다. 소스 설치에서만 가능
 
 `~/.local/state/emet/slots`에 있는 호스트 전체 풀에서 워커 슬롯을 가져옵니다: `emet slots --acquire --run <id> --anchor <pid> --ticket <ticket>`.
 
-- `--release --run <id>`: 해당 실행의 슬롯을 해제합니다.
+- `--release --run <id>`: 해당 실행의 슬롯을 해제합니다. `--acquire`, `--release-index`, `--list`, `--force`와 값이 없는 `--ticket`은 거부합니다.
 - `--release-index <index>`: 슬롯 하나를 해제합니다.
 - `--list`: 슬롯을 나열합니다.
 
@@ -246,12 +252,16 @@ CLI 자체의 단위 테스트를 실행합니다. 소스 설치에서만 가능
 
 `emet cleanup [--run <id> | --all] [--dry-run] [--force]`. 인자 없이 실행하면 작업이 랜딩된, 종료되었거나 죽은 실행을 회수합니다. 병합 후 `emet cleanup --run <runId>`를 실행하면 웨이브의 브랜치, 티켓 클레임, 워커 슬롯이 해제됩니다.
 
-- `--run <id>`: 해당 실행을 정리합니다.
+- `--run <id>`: 이 실행과 그 spec의 브랜치와 워크트리만 정리합니다.
 - `--all`: 리포지토리 전체의 브랜치 정리입니다.
 - `--dry-run`
 - `--force`
 
-모든 모드에서 PR이 브랜치의 최신 커밋에서 병합된 로컬 브랜치도, 그 브랜치를 담고 있는 깨끗하고 잠기지 않은 에이전트 워크트리와 함께 삭제합니다.
+모든 모드에서 PR이 브랜치의 최신 커밋에서 병합된 로컬 브랜치도, 그 브랜치를 담고 있는 깨끗하고 잠기지 않은 에이전트 워크트리와 함께 삭제합니다. `--run`을 사용하면 해당 실행 또는 spec의 브랜치만 대상입니다.
+
+어떤 모드도 활성 세션의 작업 디렉터리인 워크트리는 제거하지 않고, 남겨 두고 보고합니다. Claude Code에서 세션 목록을 읽을 수 없으면 모든 워크트리를 남깁니다.
+
+워크트리를 제거하기 전에 `.emet/`을 git 공통 디렉터리의 `.emet/archive/`로 복사하며, 복사에 실패하면 워크트리를 남깁니다. `cleanup` 저널 이벤트는 삭제한 모든 경로와 브랜치를 기록합니다.
 
 ### `emet lock-reason`
 
@@ -261,9 +271,11 @@ CLI 자체의 단위 테스트를 실행합니다. 소스 설치에서만 가능
 
 `emet launch <spec-id> --wave <n>`: Claude Code에서는 웨이브를 `claude --bg` 세션으로 시작하고 `handoff.launcher`에 따라 Orca 탭을 엽니다(Codex는 [Codex 호스트](#codex-호스트) 참고). 시작 전체(중복 세션 확인, `claude --bg`, 탭)를 수행하고 `{ name, id, attach, orcaTab: { opened, reason } }`를 출력합니다. 다른 세션에서 웨이브를 직접 실행하고 싶을 때는 단순한 `claude --bg` 대신 이것을 사용하세요.
 
+Orca가 데스크톱 창을 `blocked`로 보고해도 `orca terminal create`를 시도합니다. 실패하면 메시지 없이 세션이 백그라운드에 남습니다.
+
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]`는 전달받은 게이트 플래그로 `emet gate`를 실행하고, 결정이 `chain`일 때만 다음 웨이브를 시작합니다.
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]`는 전달받은 게이트 플래그로 `emet gate`를 실행하고, 결정이 `chain`일 때만 다음 웨이브를 시작합니다. `--wave`는 끝난 웨이브가 아니라 실행할 웨이브의 번호입니다.
 
 실행 전에 준비 상태(호스트 메모리 여유, 리포지토리와 `/tmp`의 여유 디스크 및 inode, `orca` CLI)를 확인하고, 실행 후에는 자식 세션이 목록에 있는지 확인합니다. 그 외의 결정, 차단하는 준비 문제(`low-memory`, `low-disk`, `low-inodes`, `orca-unavailable`), 또는 같은 스펙과 웨이브에 이미 세션이 있으면 이유와 함께 종료 코드 1로 끝나며 아무것도 실행하지 않습니다.
 
@@ -271,8 +283,10 @@ CLI 자체의 단위 테스트를 실행합니다. 소스 설치에서만 가능
 
 `emet status [--spec <id>] [--brief]`는 웨이브별 Working / Checking / Ready / Needs-decision을 JSON과 요약 줄로 출력합니다. `emet status --help`에 JSON 설명이 있습니다.
 
-- `--spec <id>`
+- `--spec <id>`: `landing.unit: spec`에서는 `specBranch`를 추가합니다. 존재하지 않는 spec 브랜치는 종료 코드 0과 함께 `exists: false`로 보고합니다.
 - `--brief`: 대신 최대 세 줄을 출력합니다. 전체 상태, 사람을 기다리는 항목(있다면), 다음 동작입니다.
+
+통합되어 랜딩된 웨이브는 `landed: true`로 표시되며, 실행이 중단되었더라도 전체 상태에 포함되지 않습니다.
 
 JSON에는 `sessions: [{sessionId, state, blocked, since, runId}]`도 담깁니다. 이 리포지토리에서 emet이 소유한 각 세션의 최근 24시간 이내 최신 주의 상태이며, `ended` 세션은 제외합니다. `state`가 `needs-decision`이면 `blocked`는 true이고, `since`는 그 상태가 된 시각입니다. 막힌 세션이 하나라도 있으면 활성 웨이브가 없어도 전체 `state`가 `needs-decision`이 됩니다. 요약 줄에는 막힌 세션 수가 표시되고, `--brief`는 사람을 기다리는 항목 줄에 이를 나열합니다.
 
@@ -286,6 +300,8 @@ JSON에는 `sessions: [{sessionId, state, blocked, since, runId}]`도 담깁니�
 
 - `emet memory search --json <query> [--limit <n>]`: 이전 실행에서 얻은 교훈을 검색합니다. `match_mode: "any"`로 검색하고(`--limit` 기본값 5, 최대 20), 토픽 키가 `emet/<repo>/lessons/`로 시작하는 노트만 남기며, `content`를 2000자로 자른 `{available: true, results: [{id, topicKey, title, content}]}`를 출력합니다. `<repo>`는 `git remote get-url <repo.remote>`의 마지막 경로 세그먼트에서 `.git`을 뺀 값이며, 없으면 메인 워크트리의 basename입니다.
 - `emet memory save --json --key <spec-<id>|quick-<runId>> --run <runId> --outcome <landed|chained|hold|stop|blocked>`: 표준 입력에서 교훈 글머리 기호 1~5개(각각 최대 300자의 `- ` 줄)를 읽어, 토픽 키 `emet/<repo>/lessons/<key>`인 노트에 `## <runId> — <outcome> (<date>)` 섹션으로 덧붙이거나, 그 노트가 없으면 새로 만듭니다. 20000자를 넘는 노트는 가장 오래된 섹션부터 삭제됩니다. `{available: true, saved: true, topicKey}`를 출력합니다.
+
+spec ID에는 하이픈을 사용할 수 있습니다(`spec-AO-123`). 저장할 때마다 자체 Engram 세션을 등록하므로 저장소에 여러 세션이 활성 상태여도 작동합니다.
 
 두 하위 명령 모두 저장소 루트에서 `engram mcp --tools=agent`를 실행해 Engram과 통신하며, Engram 플러그인은 필요하지 않습니다. Engram에 `project`를 넘기지 않습니다.
 
@@ -304,6 +320,9 @@ JSON에는 `sessions: [{sessionId, state, blocked, since, runId}]`도 담깁니�
 - `--all`
 - `--json`
 - `--mark-baseline`: 기준선을 추가합니다. 이후 보고서는 `--all`을 지정하지 않는 한 그 이후의 이벤트만 다룹니다.
+- `--audit`: 실패한 명령, 풀 리퀘스트가 아직 병합되지 않은 프로모션, 직접 실행한 웨이브, 대기 시간을 추가합니다.
+
+모든 `emet` 명령은 명령, 종료 코드, 오류 코드, 소요 시간, 실행, spec을 담은 `command.end` 이벤트를 추가합니다. 0으로 종료한 `guard` 호출은 기록하지 않습니다.
 
 ### `emet usage`
 
@@ -315,17 +334,27 @@ JSON에는 `sessions: [{sessionId, state, blocked, since, runId}]`도 담깁니�
 
 ### `emet handoff`
 
-`emet handoff --check <path> [--expect-skills a,b] | --render <path>`는 워커의 `.emet/handoff-<ticket>.md` 노트를 검증하거나 렌더링합니다.
+`emet handoff --check [path] [--expect-skills a,b] | --render <path>`는 워커의 `.emet/handoff-<ticket>.md` 노트를 검증하거나 렌더링합니다.
 
-- `--check <path>`: 노트를 검증합니다. 검사를 통과했을 때 `missing` 목록이 비어 있지 않으면 `missing skills: …`를 출력합니다.
+- `--check [path]`: 노트를 검증합니다. 경로가 없으면 하나뿐인 `.emet/handoff-*.md`를 사용합니다. 검사에 실패하면 채워야 할 템플릿을 출력합니다. 검사를 통과했을 때 `missing` 목록이 비어 있지 않으면 `missing skills: …`를 출력합니다.
 - `--expect-skills a,b`(check 전용): 지정한 스킬 중 `loaded` 목록에도 `missing` 목록에도 없는 각각에 대해 검사를 실패시킵니다.
 - `--render <path>`: 노트를 렌더링합니다.
+
+섹션은 `key:` 줄 또는 `## Key` 제목으로 시작하며, `state`는 첫 줄만 읽습니다.
 
 노트에는 `skills:` 섹션을 넣을 수 있으며, `skills: none` 또는 `skills: loaded: a, b; missing: c`로 씁니다. `state`가 `done`일 때만 필수이고, 그 밖의 값은 검사에 실패합니다.
 
 ### `emet metrics`
 
-`emet metrics [--run <id>]`는 세션 트랜스크립트를 바탕으로 티켓별, 웨이브별, 실행별 토큰, API 환산 비용, 경과 시간을 보고합니다. 또한 티켓별로 추정한 컨텍스트 예산과 각 워커가 실제로 사용한 양을 비교합니다. 이 요약은 실행의 최종 보고서 끝에 들어갑니다.
+`emet metrics --run <id> | --spec <id> [--json]`은 세션 트랜스크립트에서 워커별, 웨이브별, 그리고 실행 또는 spec 전체의 토큰, API 환산 비용, 경과 시간을 보고합니다. 또한 티켓별로 추정한 컨텍스트 예산과 각 워커가 실제로 사용한 양을 비교합니다. 이 요약은 실행의 최종 보고서 끝에 들어갑니다.
+
+- `--run <id>`: 실행 하나.
+- `--spec <id>`: spec의 모든 웨이브 실행.
+- `--json`: `spec`(요청한 실행 또는 spec의 합계), `wave`, `worker`, `missing`, `unavailable`을 출력합니다.
+
+경과 시간은 원인별 `byCause`로 나뉩니다. 원인은 구현, 리뷰, 수정 라운드, CI와 E2E 대기, 클레임 또는 슬롯 대기, 사람 대기, 유휴입니다. 이 분류에는 Claude Code 트랜스크립트가 필요합니다. 데이터가 없는 수치는 생략하며 0으로 표시하지 않습니다.
+
+트랜스크립트가 없는 티켓은 `missing`에 나열됩니다. `tickets.json`이 없거나 트랜스크립트가 하나도 없으면 명령은 `1`로 종료합니다.
 
 ### `emet ask`
 
@@ -357,7 +386,7 @@ JSON에는 `sessions: [{sessionId, state, blocked, since, runId}]`도 담깁니�
 - `--no-promote`: 이 단계를 건너뜁니다.
 - `--hold`: 마커 `<run dir>/runs/<id>/no-promote`를 쓰고 `{"held":true}`를 출력합니다. 마커가 있는 동안 `emet promote --spec <id>`는 풀 리퀘스트를 열지 않고 `skipped` 노트와 함께 종료 코드 0으로 끝나므로, `--no-promote`가 스펙의 여러 세션에 걸쳐 유지됩니다.
 
-`promote` 모드에서는 `chore: 🔖 promote develop`라는 제목으로 `develop`에서 `main`으로 가는 풀 리퀘스트를 열고, `emet ci --pr <n> --wait`로 기다리며, 상태가 `pass`일 때만 머지 커밋으로 병합합니다. 그런 다음 `main`에 `develop`에 없는 내용이 있을 때만(`develop...main` 비교가 변경된 파일을 하나 이상 나열하는 경우이며, 머지 커밋만 있는 경우는 해당하지 않습니다) `main`에서 `develop`으로 가는 동기화 풀 리퀘스트를 열고, 같은 방식으로 그 체크를 기다리며, 상태가 `pass`일 때만 [`pr.mergeMethod`](configuration.md#pr)로 병합합니다. `main`에 머지 커밋만 있으면 동기화 풀 리퀘스트를 열지 않으며 `syncReason`이 그 이유를 알려 줍니다. 상태가 `fail`, `timeout`, `env-fault`이거나 병합이 거부된 동기화 풀 리퀘스트는 열린 채로 남으며 promote 결과를 바꾸지 않습니다.
+`promote` 모드에서는 `chore: 🔖 promote develop`라는 제목으로 `develop`에서 `main`으로 가는 풀 리퀘스트를 열거나 이미 열려 있는 것을 재사용합니다. 그 검사를 최대 120분 동안 기다리고, 실패한 검사를 각각 한 번 다시 실행하며, 상태가 `pass`일 때만 머지 커밋으로 병합합니다. 그런 다음 `main`에 `develop`에 없는 내용이 있을 때만(`develop...main` 비교가 변경된 파일을 하나 이상 나열하는 경우이며, 머지 커밋만 있는 경우는 해당하지 않습니다) `main`에서 `develop`으로 가는 동기화 풀 리퀘스트를 열고, 같은 방식으로 그 체크를 기다리며, 상태가 `pass`일 때만 [`pr.mergeMethod`](configuration.md#pr)로 병합합니다. `main`에 머지 커밋만 있으면 동기화 풀 리퀘스트를 열지 않으며 `syncReason`이 그 이유를 알려 줍니다. 상태가 `fail`, `timeout`, `env-fault`이거나 병합이 거부된 동기화 풀 리퀘스트는 열린 채로 남으며 promote 결과를 바꾸지 않습니다.
 
 풀 리퀘스트 번호, `merged`, `syncPrNumber`, `syncMerged`, `syncReason`, `rule`, `reason`을 담은 `promote` 이벤트를 저널에 하나 추가합니다. `afterSpec`은 규칙 목록일 수 있으며, 그 경우 모드는 `develop`을 프로모트할 때 포함될 경로로 선택됩니다([`handoff.afterSpec`](configuration.md#handoff) 참고). `git fetch` 또는 `git diff`가 실패하면 풀 리퀘스트를 열기 전에 종료 코드 1로 끝납니다.
 
@@ -368,6 +397,8 @@ JSON에는 `sessions: [{sessionId, state, blocked, since, runId}]`도 담깁니�
 - `syncPrNumber`: 동기화 풀 리퀘스트를 열지 않았으면 `null`.
 - `syncMerged`와 `syncReason`: 동기화 풀 리퀘스트가 열린 채로 남은 이유를 설명하는 문장, 없으면 `null`.
 - `deployCheck: { run, reason }`: 코디네이터가 `emet deploy-check`를 실행해야 하는지를 알려 줍니다.
+- `failedChecks`: 프로모션 풀 리퀘스트에서 실패한 검사입니다.
+- `error`: 예외를 던져 프로모션 또는 동기화를 중단시킨 원인입니다. `failedChecks`와 함께 `promote` 저널 이벤트에 기록됩니다.
 
 `release` 모드에서는 아무것도 병합하지 않고 릴리스 풀 리퀘스트는 사람에게 맡깁니다. `afterSpec`이 `none`이거나, `--no-promote`를 쓰거나, 스펙이 보류 중이거나, 스펙의 마지막 웨이브가 열린 채로 남았거나 플래그가 붙은 경우에는 `skipped` 노트와 함께 종료 코드 0으로 끝납니다. 다만 깨끗하게 끝난 마지막 웨이브 뒤에도 실행되므로 결과에 `deployCheck` 결정이 담깁니다(트렁크 `main`에서는 모드와 상관없이 배포 확인이 실행됩니다). CI가 `pass`가 아니면 아무것도 병합하지 않고 종료 코드 1로 끝납니다.
 
@@ -402,12 +433,14 @@ JSON에는 결정 두 가지도 담깁니다.
 
 `emet spec-branch ensure|integrate|status|sync|land|abandon --spec <id>`는 `landing.unit: spec`의 스펙 브랜치 `spec/<id>`를 관리합니다([`landing`](configuration.md#landing) 참고). 모두 JSON을 출력합니다.
 
-- `ensure`: 트렁크에서 브랜치를 만들고(멱등), `.emet/specs/<id>/branch.json`을 쓰며, 다른 스펙의 브랜치가 체크아웃되어 있으면 거부합니다.
+- `ensure`: 트렁크에서 브랜치를 만들고(멱등), `.emet/specs/<id>/branch.json`을 씁니다. 현재 체크아웃에 다른 spec의 브랜치가 체크아웃되어 있으면 거부합니다.
 - `integrate --wave <n> --branch <integration> --tickets a,b`: 웨이브 브랜치를 `--no-ff`로 `spec/<id>`에 병합하고 트레일러 `Emet-Wave`와 `Emet-Tickets`를 달며, 웨이브를 기록하고 `spec.integrate`를 추가합니다. `landing.pushSpecBranch`가 true이면 PR을 열지 않고 브랜치를 푸시합니다.
-- `status`: `branch`, `tip`, 통합된 웨이브와 티켓, `behindTrunk`을 출력하며, 웨이브가 빠져 있으면 트레일러에서 `branch.json`을 다시 만듭니다.
+- `status`: `branch`, `tip`, 통합된 웨이브와 티켓, `behindTrunk`을 출력하며, 브랜치가 없으면 종료 코드 0과 함께 `exists: false`를 출력합니다. 웨이브가 빠져 있으면 트레일러에서 `branch.json`을 다시 만듭니다.
 - `sync`: 트렁크를 브랜치에 병합하고 리베이스하지 않으며, 충돌이 나면 중단하고 경로를 나열한 뒤 0이 아닌 코드로 종료합니다.
 - `land [--partial]`: 동기화한 다음, `pr` 모드에서는 브랜치를 푸시하고 티켓마다 `Closes` 줄이 있는 PR 하나를 열고, 그 검사를 기다린 뒤 `landing.specMergeMethod`(기본값은 병합 커밋이며 `pr.mergeMethod`는 무시)로 병합합니다. `merge` 모드에서는 `--no-ff`로 로컬 트렁크에 병합하고 푸시하지 않습니다. `spec.land`를 추가합니다.
 - `abandon --force`: `abandoned/spec-<id>` 태그를 붙이고, 브랜치를 삭제하고, `spec.abandon`을 추가하며, 로컬 트래커의 통합된 티켓을 `ready-for-agent`로 재설정합니다. `--force` 없이는 거부합니다.
+
+`integrate`, `sync`, `land`는 다른 깨끗한 워크트리가 `spec/<id>`를 사용 중이어도 작동하며, 그 워크트리는 fast-forward됩니다. 푸시에 실패하면 병합이 로컬에 있다는 것과 다시 실행하는 방법을 메시지로 알립니다.
 
 `emet tracker frontier`는 `branch.json`에 나열된 티켓을 닫힌 블로커로 계산하고, `emet status`에는 `specBranch`(`branch`, `tip`, `integratedWaves`)가 추가됩니다.
 
@@ -421,7 +454,7 @@ JSON에는 결정 두 가지도 담깁니다.
 
 ### `emet map`
 
-`emet map [--refresh]`는 기존 코드베이스의 개요(스택, 구조, 규약, 테스트, 핫스팟)를 `docs/agents/codebase.md`(`map.path`)에 작성하고, 생성에 사용한 커밋 SHA를 찍어 둡니다. 같은 커밋에서는 항상 같은 파일이 만들어집니다.
+`emet map [--refresh]`는 기존 코드베이스의 개요(스택, 구조, 규약, 테스트, 핫스팟)를 `docs/agents/codebase.md`(`map.path`)에 작성하고, 생성에 사용한 커밋 SHA를 찍어 둡니다. 같은 커밋에서는 항상 같은 파일이 만들어집니다. 스탬프만 바뀌는 경우에는 파일을 다시 쓰지 않습니다.
 
 - `--refresh`
 - `--stale`: HEAD가 찍어 둔 값보다 앞서 나가면 종료 코드 1로 끝나며, 이 경우 `emet preflight`가 경고합니다.
@@ -430,6 +463,8 @@ JSON에는 결정 두 가지도 담깁니다.
 ### `emet guard`
 
 Claude Code의 `PreToolUse` 훅으로, 표준 입력에서 훅 JSON을 읽습니다(Codex 형식은 [Codex 호스트](#codex-호스트) 아래에 있습니다). `emet self install`이 `~/.claude/settings.json`에 연결합니다. 무인 실행에서 실패를 일으키는 것으로 알려진 몇 가지 동작을 차단합니다(`emet/src/guard.ts` 참고).
+
+워커 워크트리 안에서는 `playwright test`와 `bun run test:e2e` 같은 `e2e` 패키지 스크립트도 거부합니다. E2E는 코디네이터가 웨이브를 통합할 때 웨이브당 한 번 실행합니다.
 
 ## 로컬 트래커
 
@@ -443,7 +478,7 @@ Claude Code의 `PreToolUse` 훅으로, 표준 입력에서 훅 JSON을 읽습니
 
 #### `emet tracker close`
 
-`tracker.kind: "github"`일 때 `emet tracker close <ticket>... [--pr <n>]`는 각 티켓(`CLA-<n>`, `#<n>` 또는 숫자만)을 `gh issue close --reason completed`로 닫고 상태를 확인한 뒤 `closed` 또는 `already-closed`를 보고합니다.
+`tracker.kind: "github"`일 때 `emet tracker close <ticket>... [--pr <n>]`는 각 티켓(`CLA-<n>`, `#<n>` 또는 숫자만)을 `gh issue close --reason completed`로 닫고 상태를 확인한 뒤 `closed` 또는 `already-closed`를 보고합니다. `ticket.idPattern`과 일치하는 ID도 허용합니다.
 
 - `--pr <n>`: "Landed in #<n>" 코멘트를 추가합니다.
 
@@ -461,6 +496,8 @@ Claude Code의 `PreToolUse` 훅으로, 표준 입력에서 훅 JSON을 읽습니
 
 - `--rerun-flakes`: 실패한 각 체크를 `gh run rerun --failed`로 한 번 다시 실행합니다. 재실행에서 통과한 체크는 Flake입니다.
 - `--timeout-minutes <m>`
+
+각 검사는 최신 실행만 계산하므로, 성공한 실행으로 대체된 취소 실행은 실패가 아닙니다. `pass`는 풀 리퀘스트 자체에 생성된 검사가 끝날 때까지 보류되며, 아무 검사도 등록되지 않으면 2분 동안 보류됩니다.
 
 체크가 없는 PR은 `noChecks: true`와 함께 `pass`입니다. 종료 코드는 `0`이 pass, `1`이 fail 또는 env-fault, `3`이 timeout입니다. `env-fault`는 `STARTUP_FAILURE`로 끝났거나 너무 오래 대기열에 머문 체크를 뜻합니다. 코드 실패가 아니라 CI가 한 번도 실행되지 않은 것입니다.
 
@@ -493,11 +530,17 @@ Claude Code의 `PreToolUse` 훅으로, 표준 입력에서 훅 JSON을 읽습니
 
 ## 게이트와 기록
 
-각 단계는 티켓이 끝났는지, 병합할 수 있는지, 재시도할 가치가 있는지를 스스로 판단하지 않습니다. 디스크의 기록을 읽고 판단을 출력하는 CLI 명령을 호출합니다. 실행 기록은 `.emet/runs/<run-id>/`에, 리뷰 원장은 `.emet/review/`에 있으며, 둘 다 워커의 워크트리가 아니라 메인 체크아웃에 있습니다. 아래 명령은 파이프라인 순서대로 나열합니다.
+각 단계는 티켓이 완료되었는지, 병합할 수 있는지, 다시 시도할 가치가 있는지를 스스로 결정하지 않습니다. 디스크의 기록을 읽고 결정을 출력하는 CLI 명령을 호출합니다. 실행 기록은 워커의 워크트리가 아니라 메인 체크아웃의 `.emet/runs/<run-id>/`에 있습니다. 리뷰 원장은 git 공통 디렉터리의 `.emet/review/`에 있어 모든 워크트리가 공유합니다. 아래 명령은 파이프라인 순서대로 나열되어 있습니다.
 
 ### `emet validate`
 
-승인 전: `emet validate --spec <id> | --file <plan.json>`은 계획 검증을 실행합니다.
+승인 전에 `emet validate`가 계획 검증을 실행합니다. 다음 세 가지 입력 중 하나를 받습니다.
+
+- `--file <plan.json>`: spec 본문과 티켓을 한 파일에 담은 것.
+- `--file <spec.md> --tickets <tickets.json>`: markdown spec 파일이며 Linear 저장소에서도 사용할 수 있습니다.
+- `--spec <id> --tickets <tickets.json>`: 트래커에서 spec을 읽습니다.
+
+다음을 확인합니다.
 
 - 모든 `S#`가 하나 이상의 티켓에 포함되고 인수 시나리오를 가집니다.
 - 모든 티켓이 하나 이상의 `S#`를 다룹니다.
@@ -510,7 +553,7 @@ Claude Code의 `PreToolUse` 훅으로, 표준 입력에서 훅 JSON을 읽습니
 
 ### `emet approve`
 
-승인: `emet approve --run <id> --spec <file>`은 스펙과 티켓 목록의 해시를 담은 `approval.json`을 기록합니다. 이후 둘 중 하나가 바뀌면 디스패치가 거부됩니다(`--check`).
+승인: `emet approve --run <id> --spec <file> [--tickets <file>]`은 spec과 티켓 목록의 해시를 담은 `approval.json`을 씁니다. 둘 다 파일 경로이며 `--tickets`의 기본값은 실행의 `tickets.json`입니다. `emet validate`가 거부할 내용이면 아무것도 쓰지 않습니다. 이후 둘 중 하나가 바뀌면 디스패치가 거부합니다(`--check`).
 
 - `--quick`: `"mode": "quick"`도 기록하며, 그 실행의 랜딩 단위가 `wave`가 됩니다. 지정하지 않으면 이 필드는 없고, 이전에 기록된 레코드도 `--check`를 통과합니다.
 
@@ -520,35 +563,48 @@ Claude Code의 `PreToolUse` 훅으로, 표준 입력에서 훅 JSON을 읽습니
 
 ### `emet results`
 
-워커 완료: `emet results --run <id> --write/--read <ticket>`. 워커는 로컬 결과 파일(`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED`, `NEEDS_CONTEXT`와 `Risk:` 줄)을 작성합니다. 트래커에 쓸 수 있는 것은 코디네이터뿐입니다.
+워커 완료: `emet results --run <id> --write/--read <ticket>`. 워커는 로컬 결과 파일(`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED`, `NEEDS_CONTEXT`와 `Risk:` 줄)을 작성합니다. 트래커에 쓸 수 있는 것은 코디네이터뿐입니다. 워크트리의 핸드오프 노트가 `handoff --check`를 통과하지 못하는 동안에는 `DONE`과 `DONE_WITH_CONCERNS` 결과가 거부됩니다.
 
 ### `emet verify`
 
 각 워커 이후: `emet verify <ticket> --run <id>`는 디스패치 기준선 이후에 커밋이 있는지, 변경된 모든 경로가 티켓의 편집 범위 안에 있는지, 핸드오프 노트가 `handoff --check`를 통과하는지, `commands.workerScopedSuite`가 통과하는지 확인합니다. 리뷰와 병합은 통과 기록이 없는 티켓을 거부합니다.
 
+### `emet self-check`
+
+`emet self-check [--json]`은 [`commands.selfCheck`](configuration.md#commands)의 각 항목을 한 번 실행하고 기다립니다. 실패한 항목만 마지막 몇 줄과 함께 출력하며, 전체 로그 `.emet/self-check.log`의 경로도 알려 줍니다. 모두 통과하면 `0`, 실패가 있으면 `1`, 아무것도 실행되지 않았으면 `2`로 종료합니다.
+
 ### `emet review-package`
 
-리뷰 입력: `emet review-package <base> <head> --out <file>`은 리뷰어에게 줄 diff를 하나로 묶습니다. 리뷰어는 파일 경로로 받습니다. 범위가 비어 있거나 base의 후손이 아니면 종료 코드 3으로 끝납니다.
+리뷰 입력: `emet review-package <base> <head> --out <file>`은 리뷰어에게 줄 diff를 하나로 묶습니다. 리뷰어는 파일 경로로 받습니다. 범위가 비어 있거나 base의 후손이 아니면 종료 코드 3으로 끝납니다. 삭제된 파일은 본문 없이 헤더만 표시합니다.
+
+- `--per-ticket`: 커밋 본문의 `Refs:` 줄이 지정한 티켓마다 패키지 하나를, 티켓을 지정하지 않은 커밋용으로 하나를 씁니다. 이때 `--out`은 디렉터리입니다.
 
 ### `emet review`
 
 리뷰: `emet review --ticket <t> --findings <file>`은 지적 원장을 관리하고 분류 순서(`intent_gap` → `bad_plan` → `patch` → `defer`)와 라운드 상한을 강제합니다.
 
 - `--base <ref>`: 첫 라운드에서 `<ref>`를 sha로 해석해 저장하며, 이후 라운드는 이를 재사용하고 다른 sha를 주면 저장된 sha를 알리며 종료 코드 2로 끝납니다. diff `<base>..HEAD`가 추가하거나 바꾸지 않은 줄에 대한 지적 사항은 `preexisting: true`로 저장되며, `emet gate`는 이를 차단으로 세지 않습니다.
+- `--head <ref>`: diff와 커버리지 근거를 `HEAD`와 작업 트리 대신 `<ref>`에서 읽습니다.
+- `--run <id>`, `--spec <id>`: 기록할 때 원장과 함께 저장합니다.
 - `--findings <file>`: 지적 사항은 선택 필드 `s: "S<n>"`(관련된 요구 사항), `userOption: "S<n>"`, `agreement: "both"` 또는 `"single"`을 받습니다. `userOption` 지적 사항은 `(user option)` 요구 사항과 모순되는 것으로, 이미 존재하던 것이라도 항상 차단이며 `gate.onHold: fix-and-continue`에서는 `next: fix-findings`로 보류합니다. 문자열이 아닌 `userOption`은 종료 코드 2로 끝납니다.
-- `--coverage <file or -> [--expect S1,S3]`: Coverage verdicts `{s, verdict, test:{file,name}}`의 JSON 배열(`verdict`: `met`, `partial`, `unmet`)을 원장의 `coverage`로 저장해 이전 것을 대체하며, 리뷰 라운드를 소비하지 않습니다. `test`가 없거나, 그 파일이 없거나 `test.name`을 담고 있지 않은 `met`마다, 그리고 verdict가 없는 `--expect` S#마다 `VG-S<n>` 지적 사항(major, `patch`)을 엽니다. `VG-` 지적 사항은 이후의 `--coverage`가 더 이상 그것을 만들지 않거나 recheck 판정이 해결할 때만 닫히며, `--findings` 라운드에 없다는 이유로는 닫히지 않습니다. `{coverage, open}`을 출력하고 열린 지적 사항이 있는 동안 종료 코드 1로 끝나며, 테스트는 실행하지 않습니다.
+- `--coverage <file or -> [--expect S1,S3]`: Coverage 판정 `{s, verdict, test:{file,name}}`(`verdict`: `met`, `partial`, `unmet`)의 JSON 배열을 원장의 `coverage`로 저장하여 이전 값을 대체하며, 리뷰 라운드는 소모하지 않습니다. 근거가 없는 `met`마다, 그리고 판정이 없는 `--expect`의 S#마다 지적 사항 `VG-S<n>`(major, `patch`)을 엽니다.
+
+  근거는 파일에 `test.name`이 들어 있는 `test`이거나, 어떤 테스트로도 보일 수 없는 경우를 위한 실제로 존재하는 `evidence` 문자열(`path`, `path:line`, `path:from-to`)입니다. `test.name`은 말단 테스트 제목이거나 `describe` 제목으로 한정한 제목일 수 있으며, 빈 필드가 있는 `test`는 없는 것으로 간주합니다.
+
+  `VG-` 지적 사항은 이후의 `--coverage`가 더 이상 만들지 않거나 recheck 판정이 해결할 때만 닫히며, `--findings` 라운드에 없다는 이유로 닫히지는 않습니다. `{coverage, open}`을 출력하고 열린 지적 사항이 있는 동안 1로 종료하며, 테스트는 실행하지 않습니다.
+
 - `--merge <a.json> <b.json>`(`--ticket` 불필요): `--findings -`에 넘길 병합된 지적 사항 배열 하나를 출력합니다. 두 지적 사항은 `s`가 같거나, `file`이 같고 줄 간격이 3 이하일 때 짝이 되며, 짝은 첫 번째 파일의 `id`, 더 높은 심각도, `agreement: "both"`를 유지합니다. 짝이 없는 지적 사항은 `agreement: "single"`을 받고, 두 번째 파일에서 id가 충돌하면 `X-`를 앞에 붙입니다. `userOption` 지적 사항은 절대 버리지 않습니다.
-- `--recheck --verdicts <file>`: 수정 라운드를 끝냅니다. 시작 시점에 열려 있던 지적 사항만 평가되고, 지적 사항은 판정을 통해서만 `resolved`가 되며, recheck는 `budgets.fixRounds`에 포함됩니다(소진되면 상한을 명시하며 종료 코드 1).
+- `--recheck --verdicts <file>`: 수정 라운드를 끝냅니다. 시작 시점에 열려 있던 지적 사항만 평가되고, 지적 사항은 판정을 통해서만 `resolved`가 되며, recheck는 `budgets.fixRounds`에 포함됩니다(소진되면 상한을 명시하며 종료 코드 1). 닫힌 지적 사항만 언급하는 판정은 아무것도 바꾸지 않습니다.
 - `--escalate`: 다음 모델 티어로 넘어갑니다.
-- `--rule`과 `--rulings`: 보고서와 PR 본문에 들어갈 "내가 내린 판정"을 기록하고 나열합니다.
+- `--rule`과 `--rulings`: 보고서와 PR 본문에 들어갈 "내가 내린 판정"을 기록하고 나열합니다. `--rulings`는 `--ticket <t>`, 또는 해당 티켓들을 모아 집계하는 `--run <id>`나 `--spec <id>`를 받습니다.
 
 ### `emet gate`
 
-병합 또는 체인: `emet gate <ticket> --tier … --ci … --integration …`은 `merge`, `hold`, `chain`, `stop`, `defer` 중 하나를 이유와 함께 JSON으로 출력합니다. verify 기록, 열린 지적 사항, 위험 티어, CI, 통합 스위트, 예산을 읽습니다. `hold`에는 `next`가 포함됩니다: `fix-findings`, `rerun-failed-specs`, `rerun-ci`, `report-infrastructure`. [`gate`](configuration.md#gate)를 참고하세요.
+병합 또는 체인: `emet gate <ticket> --tier … --ci … --integration …`은 `merge`, `hold`, `chain`, `stop`, `defer` 중 하나를 이유와 함께 JSON으로 출력합니다. verify 기록, 열린 지적 사항, 위험 티어, CI, 통합 스위트, 예산을 읽습니다. `hold`에는 `next`가 포함됩니다: `fix-findings`, `rerun-failed-specs`, `rerun-ci`, `report-infrastructure`. [`gate`](configuration.md#gate)를 참고하세요. `--run`이 없으면 cleanup이 닫지 않은 해당 티켓의 실행 중 가장 최근에 디스패치된 것을 사용합니다.
 
 - `--no-record`: 결정을 저널에 기록하지 않습니다.
 
-웨이브의 브랜치들이 함께 병합된 뒤에는 통합 브랜치에서 `commands.fullSuite`가 한 번 실행됩니다. 실패하면 PR과 `autoChain`이 차단됩니다. 게이트는 그 결과를 `--integration`으로 받습니다. 게이트가 읽는 예산은 [`budgets`](configuration.md#budgets)를 참고하세요.
+웨이브의 브랜치들이 함께 병합된 뒤에는 통합 브랜치에서 `commands.fullSuite`가 한 번 실행됩니다. 실패하면 PR과 `autoChain`이 차단됩니다. 게이트는 그 결과를 `--integration`으로 받습니다. 게이트가 읽는 예산은 [`budgets`](configuration.md#budgets)를 참고하세요. `landing.unit: spec`에서는 마지막이 아닌 깨끗한 웨이브가 `--integration none`으로 `chain`할 수 있으며, `fail`과 `pending`은 여전히 차단합니다. `commands.fullSuite`가 설정되어 있으면 마지막 웨이브는 결과가 없을 때 보류됩니다.
 
 ## 종료 코드
 

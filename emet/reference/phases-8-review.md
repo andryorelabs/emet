@@ -79,8 +79,8 @@ A worker's `Risk:` line other than `none` can only raise the tier you take
 from `emet assess`, never lower it. Package the diff first: `emet
 review-package <base> <head> --out <file>` (exit 3 on an empty or
 non-descendant range — fix the range, don't review nothing; problem
-`oversized` means it exceeds `review.maxPackageBytes`: build one package per
-ticket commit range and review each separately) and pass the reviewer that path. Dispatch one `Agent({subagent_type: "emet:emet-reviewer"})`
+`oversized` means it exceeds `review.maxPackageBytes`: rerun it with
+`--per-ticket --out <directory>` and review each package separately) and pass the reviewer that path. Dispatch one `Agent({subagent_type: "emet:emet-reviewer"})`
 built from `${CLAUDE_PLUGIN_ROOT}/emet/reference/reviewer-prompt.md` (fill `{{project_skills}}` with the
 union of the wave tickets' `## Project skills`, `none` if all say `none`; add
 the spec's `## Global Constraints`) — single-pass, never a fan-out (nesting
@@ -105,7 +105,8 @@ triage every `agreement: "single"` finding: keep it, or drop it and record
 Record the reviewer's findings JSON per ticket: `emet review --ticket
 <ticket> --findings <f> --base <trunk> [--changed <files since the last round>]`,
 then `emet review --ticket <ticket> --coverage <f> --expect <the wave tickets'
-Covers S#>`. List pre-existing findings in the wave report without fixing
+Covers S#>`. Add `--head <integration branch>` to both when your checkout is not
+on that branch. List pre-existing findings in the wave report without fixing
 them. The CLI enforces triage order (intent_gap, bad_plan, patch, defer) and the
 `budgets.reviewRounds` cap, and exits 1 while findings are open. Fix, then
 with `gate.onHold: stop` (or when no fix round applies) re-dispatch
@@ -116,8 +117,10 @@ below instead.
 At the cap, escalate once: `emet review --ticket <ticket> --escalate --model
 <current>` prints the next tier (exit 1 if none); run one fresh worker on it.
 Anything still open you rule on: `emet review --ticket <ticket> --rule
-"<what>" --why "<why>" --cost "<cost if wrong>"`. `--rulings` prints them
-for "Rulings I made" in the final report and PR body.
+"<what>" --why "<why>" --cost "<cost if wrong>"`. Print them for "Rulings I made"
+in the final report and PR body with `emet review --rulings --run <runId>` (one
+wave) or `emet review --rulings --spec <spec-id>` (the whole spec); without
+`--ticket`, `--run` or `--spec` the command fails.
 
 **Fix round.** With `gate.onHold: fix-and-continue` (the default) open blocking
 findings do not end the wave: `emet gate` answers `hold` with `next:
@@ -136,17 +139,23 @@ findings still open. `gate.onHold: stop` keeps the older behavior: `hold` and
 `stop` leave the PR open for a human.
 
 Then run `commands.fullSuite` exactly once over the merged result (the
-singleton, if any). Red blocks the PR and `autoChain`; a first red answers `hold` with `next:
+singleton, if any); only you run E2E, once per wave. On red, before any fix round,
+compare the failure with trunk: the same check failing the same way on the
+baseline (the known environmental failures) is not this wave's, so note it in the
+report and spend no round on it. Any other red blocks the PR and `autoChain`; a first red answers `hold` with `next:
 "rerun-failed-specs"`: rerun only the failed specs in isolation and pass the
 result again as `--integration`, and a second red answers `stop`. Finally ask
 the one decision: `emet gate <ticket> --tier <assess tier> --ci
 <pass|fail|pending|none> --integration <pass|fail|pending|none>
---waves-remaining <n>` prints
+--waves-remaining <n>` (`--run <runId>` when several runs are open) prints
 `{decision, reasons}` as JSON — `merge`, `hold`, `chain`, `stop`, or `defer`
 (label `emet:deferred`; the wave continues). A `hold` carries a `next` value
 and you act on it instead of stopping: `fix-findings` (fix round above),
 `rerun-failed-specs` (integration suite), `rerun-ci` or `report-infrastructure`
 (CI environment fault, below). A `hold` without `next` and every `stop` leave
 the PR open with the human-decision label; don't re-derive the rules in prose.
+With `landing.unit: spec` and waves remaining, a repo that defers its suite passes
+`--integration none` and a clean wave still answers `chain`; `fail` and `pending`
+block, and the final landing needs the real result.
 
 Next: the tracker transition, the wave PR and close-out are in `phases-8-landing.md`.

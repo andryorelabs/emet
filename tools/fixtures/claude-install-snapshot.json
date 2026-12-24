@@ -43,7 +43,7 @@
     ".local/share/emet/install.json"
   ],
   "promptSha256": {
-    ".claude/agents/emet-reviewer.md": "acd375870a9ca5544d7e419b8cafdbacadeb0c912e5e3f7a63f25a829cfce558",
+    ".claude/agents/emet-reviewer.md": "2f10ff738d27809f9cf6fe99f12e1a73fc027431cb3bc03afec753a583fd7802",
     ".claude/agents/emet-worker.md": "486c19a1ce07734b6fbaacd97fb27076a2c88ebfc1917e031d42a58018a2df7a",
     ".claude/commands/emet/doctor.md": "a62ce541794106f945e3aa7320481206d77666b16d68127e2459e2ba96aa9780",
     ".claude/commands/emet/init.md": "a44c75725e376faae72e0908452f42166125b2fd5e3a213ef3a5b97d1d90a3fc",
@@ -51,17 +51,17 @@
     ".claude/commands/emet/setup.md": "4cab21b847a2cbb18327507489c3f0772deef47dcfeec0fc63ae0673dc904a48",
     ".claude/emet/reference/incidents.md": "6437b96cd07e41709f425fa4fa9418e2e45311daea956ccd9159e4816f9d09fa",
     ".claude/emet/reference/living-specs.md": "ed7492a04f837c225eb556c13369f8a984d8730f29140f883f9f6f292856e56f",
-    ".claude/emet/reference/phases-1-5.md": "d2446b65812688f901f42c861ff1a15065629c006283f9a213d6836e7131e9f9",
-    ".claude/emet/reference/phases-6-7-dispatch.md": "a80d4b01773def8395135b47ca3550da0831f3595f0624ac728d3e1864d7d853",
-    ".claude/emet/reference/phases-8-landing.md": "a39e1500736e49f62425bdedb5d522d9be2c9871814602c0fdb8598b6188fca1",
-    ".claude/emet/reference/phases-8-review.md": "36dcb446712ebca3cde41f9e2868e203eb270ce116331cc0fb71b89fe12c87df",
-    ".claude/emet/reference/phases-8-spec-landing.md": "daa8f10a50bdcaefd0c42887518afaf57bd755ff466a0ef1d8ddae8db182bd59",
-    ".claude/emet/reference/phases-9-handoff.md": "71854692a70ea2eb15343673afa376ea53537c83fe8d2880c1b89e821fc5995c",
+    ".claude/emet/reference/phases-1-5.md": "a3aa9e87544641fd51fe8e2fe0459a03ef4a95c9d4d281d4a579f45b62f1e751",
+    ".claude/emet/reference/phases-6-7-dispatch.md": "300e4b1b34f4e2555d5ed29c77da61c415bd34c0d75f1f3b23c32972b4161724",
+    ".claude/emet/reference/phases-8-landing.md": "1659c6a94947ef19b5956bbd4d364d860d07204ec875db2b193405878c9c7568",
+    ".claude/emet/reference/phases-8-review.md": "a47c8132f19dffb4e9a85c82f30823e1d51a21297cf61b33950da5347795482a",
+    ".claude/emet/reference/phases-8-spec-landing.md": "99fd11e378e358894b81b22b5c5cedb7fc7f0688f631c958c74ac9c0846dc878",
+    ".claude/emet/reference/phases-9-handoff.md": "6adc3b0d40b0baa71d8e05a0099431a804b4f8871458667045ac21e8ad460b04",
     ".claude/emet/reference/phases-quick.md": "b06420b8d0a931aeff46f23e2ebfe3125a949d2aaa451ea72eb0e5f6e2cf1c06",
-    ".claude/emet/reference/reviewer-prompt.md": "ea987c0d19d94ad9138c3225e9d8f549d1f6c8ebbd4c81a0d6d54405e11fbdf1",
+    ".claude/emet/reference/reviewer-prompt.md": "27fbf14a275350a8088b8ee1b66f1409555061c4347d9a2252f210577ecfedc7",
     ".claude/emet/reference/tracker-github.md": "0047629cbc4b1023e1129b8eb2d6e208f12cc525bbd1601ca984f2d4ae160c46",
-    ".claude/emet/reference/tracker-linear.md": "2d893a4af140fe88a5131b0fbe289404f5cb778dd57c0ccc8341f3584b94d4d8",
+    ".claude/emet/reference/tracker-linear.md": "b55dcb9b58ba4c3a2521a0d5dd345ad2824e970de7fcc034bef1626f27735c67",
     ".claude/emet/reference/tracker-local.md": "7e1c126c03d9605d7e330b76b53c2f3071505419cc53585ced611fcd9933c8ba",
-    ".claude/emet/reference/worker-prompt.md": "fb427a39b7ddb13ebb80a2db6d32fc47af664d68657605bab2f7f72f9de8b75b"
+    ".claude/emet/reference/worker-prompt.md": "79e52528b7194eb966597133f78d07cdd6262aee7d7eb8fa7a87c4a8c2b67e1c"
   }
 }
