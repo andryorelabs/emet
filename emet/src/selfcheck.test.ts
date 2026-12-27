@@ -35,9 +35,22 @@ function configure(commands: unknown): void {
   writeFileSync(path.join(repo, "emet.config.json"), JSON.stringify({ version: 1, commands }));
 }
 
+/** Creates a repository whose trunk has one commit and no config. */
+async function initRepo(directory: string): Promise<void> {
+  await Bun.$`git init --quiet -b main ${directory}`;
+  await Bun.$`git -C ${directory} config user.email t@example.com`;
+  await Bun.$`git -C ${directory} config user.name T`;
+  await Bun.$`git -C ${directory} commit --quiet --allow-empty -m start`;
+}
+
+async function commitConfig(): Promise<void> {
+  await Bun.$`git add emet.config.json`;
+  await Bun.$`git commit --quiet -m config`;
+}
+
 beforeEach(async () => {
   repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-selfcheck-")));
-  await Bun.$`git init --quiet ${repo}`;
+  await initRepo(repo);
   process.chdir(repo);
   logSpy = spyOn(console, "log").mockImplementation(() => undefined);
   errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
@@ -53,7 +66,7 @@ afterEach(() => {
 describe("emet self-check", () => {
   test("in a worker worktree it skips the commands that run E2E", async () => {
     repo = path.join(repo, ".claude", "worktrees", "agent-a1b2c3");
-    await Bun.$`git init --quiet ${repo}`;
+    await initRepo(repo);
     process.chdir(repo);
     configure({ selfCheck: ["echo ran >> count", "echo e2e >> count; bun run test:e2e"] });
 
@@ -61,6 +74,18 @@ describe("emet self-check", () => {
 
     expect(readFileSync(path.join(repo, "count"), "utf8")).toBe("ran\n");
     expect(printed()).toContain("skipped, E2E runs at wave integration: echo e2e >> count");
+  });
+
+  test("runs trunk's commands when the checkout's config differs", async () => {
+    configure({ selfCheck: ["echo trunk >> count"] });
+    await commitConfig();
+    await Bun.$`git checkout --quiet -b feat/wave`;
+    configure({ selfCheck: ["true"] });
+    await commitConfig();
+
+    expect(await run([])).toBe(0);
+
+    expect(readFileSync(path.join(repo, "count"), "utf8")).toBe("trunk\n");
   });
 
   test("a passing run prints only the log path and keeps the output in the log", async () => {

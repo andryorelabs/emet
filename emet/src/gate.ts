@@ -4,31 +4,34 @@
  * Prints `{decision, reasons[], chargeAttempt, label?}` as JSON, where
  * decision is merge | hold | chain | stop | defer.
  *
- * Inputs: verify record (`.emet/runs/<run>/verify/<ticket>.json`), review
- * ledger (`.emet/review/<ticket>.json`), attempt counter
- * (`.emet/runs/<run>/attempts/<ticket>.json` = {count}), risk tier, CI and
- * integration-suite results (flags), budgets from emet.config.json.
+ * Inputs: verify record (`.emet/runs/<run>/verify/<ticket>.json`), assess
+ * record (`.emet/runs/<run>/assess.json`, the risk tier), review ledger
+ * (`.emet/review/<ticket>.json`), attempt counter
+ * (`.emet/runs/<run>/attempts/<ticket>.json` = {count}), CI and
+ * integration-suite results (flags), and the policy in the Trusted base's
+ * emet.config.json. `--tier` can raise the recorded tier, never lower it.
  */
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { loadForgeConfigWithDefaults, resolveRepoRoot, type LandingUnit } from "./config";
+import { resolveRepoRoot, type LandingUnit } from "./config";
 import { appendEvent } from "./journal";
 import { resolveLandingUnit } from "./landing-unit";
 import { hasLaunchResult, resolveWaveContext, type WaveContext } from "./launch";
-import { resolveConfigPath } from "./names";
+import { CONFIG_FILE, LEGACY_CONFIG_FILE, resolveConfigPath } from "./names";
 import { isObject, isOneOf } from "./narrow";
 import { writePhase } from "./phase";
 import { present } from "./present";
 import { findLedgerFile, type FindingKind } from "./review";
 import { findDispatchedRuns, resolveRunDir, resolveRunsDirectories } from "./runs";
+import { loadTrustedRepoConfig } from "./specbranch";
 
 const USAGE = `usage: emet gate <ticket> [--run <id>] [--tier passive|medium|high]
        [--ci pass|fail|pending|none|env-fault] [--integration pass|fail|pending|none]
        [--env-exit <code>] [--env-output <file>] [--attempts <n>] [--waves-remaining <n>] [--no-record]`;
 
-export const DEFERRED_LABEL = "forge:deferred";
+const DEFERRED_LABEL = "emet:deferred";
 
 type Decision = "merge" | "hold" | "chain" | "stop" | "defer";
 type CheckState = "pass" | "fail" | "pending" | "none";
@@ -51,6 +54,8 @@ export interface GateInput {
     readonly preexisting?: boolean;
     readonly userOption?: string;
   }[];
+  /** Why the review evidence does not cover the code being gated, or null when it does. */
+  readonly evidenceGap: string | null;
   readonly reviewRoundsUsed: number;
   readonly reviewRoundsCap: number;
   readonly ci: CiState;
@@ -213,6 +218,7 @@ function decideCounted(input: GateInput): GateResult {
     const summary = `${openBlocking.length} open ${blocking.join("/")} finding(s)${userNote} at tier ${input.tier}`;
     return decideOpenFindings(input, summary, hasIntentGap);
   }
+  if (input.evidenceGap !== null) return hold([input.evidenceGap]);
   if (input.ci === "env-fault") {
     if (input.ciEnvFaults >= 2) {
       return hold(
@@ -270,15 +276,22 @@ interface LedgerFinding {
   readonly userOption?: string;
 }
 
-function readReviewLedger(
-  file: string,
-): { rounds: number; fixRounds: number; findings: LedgerFinding[] } | undefined {
+interface ReviewLedger {
+  readonly rounds: number;
+  readonly fixRounds: number;
+  /** The reviewed commit; absent in a ledger written before it was recorded. */
+  readonly head?: string;
+  readonly findings: readonly LedgerFinding[];
+}
+
+function readReviewLedger(file: string): ReviewLedger | undefined {
   const raw = readJsonIfPresent(file);
   if (!isObject(raw)) return undefined;
   const findings = Array.isArray(raw.findings) ? raw.findings : [];
   return {
     rounds: typeof raw.rounds === "number" ? raw.rounds : 0,
     fixRounds: typeof raw.fixRounds === "number" ? raw.fixRounds : 0,
+    ...(isCommitSha(raw.head) ? { head: raw.head } : {}),
     findings: findings.flatMap((finding): LedgerFinding[] =>
       isObject(finding) &&
       typeof finding.status === "string" &&
@@ -297,12 +310,213 @@ function readReviewLedger(
   };
 }
 
-/** `commands` is prose config that `loadForgeConfig` does not type, so it is read raw. */
-function hasFullSuite(repoRoot: string): boolean {
-  const resolved = resolveConfigPath(repoRoot);
-  const raw = resolved === undefined ? undefined : readJsonIfPresent(resolved.path);
-  if (!isObject(raw) || !isObject(raw.commands) || !isObject(raw.commands.fullSuite)) return false;
-  return typeof raw.commands.fullSuite.run === "string" && raw.commands.fullSuite.run !== "";
+/** A full commit sha: a branch name would follow the branch and hide a moved HEAD. */
+function isCommitSha(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{40,64}$/.test(value);
+}
+
+interface AssessRecord {
+  readonly tier: GateTier;
+  readonly head: string;
+}
+
+function readAssessRecord(file: string): AssessRecord | undefined {
+  const raw = readJsonIfPresent(file);
+  if (raw === undefined) return undefined;
+  if (!isObject(raw) || !isOneOf(GATE_TIERS, raw.tier) || !isCommitSha(raw.head)) {
+    throw new Error(`malformed assess record at ${file}; run emet assess again`);
+  }
+  return { tier: raw.tier, head: raw.head };
+}
+
+const ASSESS_FILE = "assess.json";
+
+async function findAssessRecord(
+  repoRoot: string,
+  runId: string,
+  runDir: string,
+): Promise<AssessRecord | undefined> {
+  const runsDirectories = await resolveRunsDirectories(repoRoot);
+  const file = [runDir, ...runsDirectories.map((runsDir) => path.join(runsDir, runId))]
+    .map((directory) => path.join(directory, ASSESS_FILE))
+    .find((candidate) => existsSync(candidate));
+  return file === undefined ? undefined : readAssessRecord(file);
+}
+
+/** The recorded tier, or `--tier` when it is stricter or nothing is recorded. */
+function effectiveTier(recorded: GateTier | undefined, flag: string | undefined): GateTier {
+  if (flag !== undefined && !isOneOf(GATE_TIERS, flag)) {
+    throw new Error("--tier must be passive|medium|high");
+  }
+  if (recorded === undefined) return flag ?? "medium";
+  if (flag === undefined) return recorded;
+  return GATE_TIERS.indexOf(flag) > GATE_TIERS.indexOf(recorded) ? flag : recorded;
+}
+
+interface GitOutput {
+  readonly ok: boolean;
+  readonly stdout: string;
+}
+
+async function git(repoRoot: string, ...args: readonly string[]): Promise<GitOutput> {
+  const output = await Bun.$`git -C ${repoRoot} ${args}`.nothrow().quiet();
+  return { ok: output.exitCode === 0, stdout: output.stdout.toString().trim() };
+}
+
+async function resolveCommit(repoRoot: string, ref: string): Promise<string | undefined> {
+  const found = await git(repoRoot, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+  return found.ok ? found.stdout : undefined;
+}
+
+/** The tree merging `ours` and `theirs` gives with no conflict, or undefined when they conflict. */
+async function mergedTree(
+  repoRoot: string,
+  ours: string,
+  theirs: string,
+): Promise<string | undefined> {
+  const merged = await git(repoRoot, "merge-tree", "--write-tree", ours, theirs);
+  return merged.ok ? merged.stdout : undefined;
+}
+
+async function treeOf(repoRoot: string, commit: string): Promise<string> {
+  return (await git(repoRoot, "rev-parse", `${commit}^{tree}`)).stdout;
+}
+
+/** Whether HEAD holds the reviewed work: as an ancestor, or as content after a squash landing. */
+async function holdsReviewedWork(
+  repoRoot: string,
+  head: string,
+  reviewed: string,
+): Promise<boolean> {
+  const ancestor = await git(repoRoot, "merge-base", "--is-ancestor", reviewed, head);
+  if (ancestor.ok) return true;
+  return (await mergedTree(repoRoot, head, reviewed)) === (await treeOf(repoRoot, head));
+}
+
+/** A merge adds nothing of its own when git reproduces its tree from its two parents. */
+async function isPlainMerge(repoRoot: string, commit: string, parents: readonly string[]) {
+  const [first, second, ...others] = parents;
+  if (first === undefined || second === undefined || others.length > 0) return false;
+  return (await mergedTree(repoRoot, first, second)) === (await treeOf(repoRoot, commit));
+}
+
+/**
+ * Whether HEAD has work no review saw: a commit, or a merge that git would not
+ * have made by itself, outside trunk and every reviewed commit's history. An
+ * integration or trunk-sync merge therefore does not count as HEAD moving.
+ */
+async function hasUnreviewedWork(
+  repoRoot: string,
+  head: string,
+  covered: readonly string[],
+): Promise<boolean> {
+  const listed = await git(repoRoot, "rev-list", "--parents", head, "--not", ...covered);
+  if (!listed.ok) return true;
+  const commits = listed.stdout.split("\n").filter(Boolean);
+  const plain = await Promise.all(
+    commits.map((line) => {
+      const [commit = "", ...parents] = line.split(" ");
+      return isPlainMerge(repoRoot, commit, parents);
+    }),
+  );
+  return plain.includes(false);
+}
+
+function listDirectory(directory: string): string[] {
+  return existsSync(directory)
+    ? readdirSync(directory).map((name) => path.join(directory, name))
+    : [];
+}
+
+/** Reads what a sibling's record says, skipping one that cannot be read. */
+function readSibling<T>(read: () => T | undefined): T[] {
+  try {
+    const value = read();
+    return value === undefined ? [] : [value];
+  } catch {
+    return [];
+  }
+}
+
+/** The commits other tickets' reviews and other runs' `passive` assessments cover. */
+async function findCoveredCommits(
+  repoRoot: string,
+  ledgerFile: string | undefined,
+): Promise<string[]> {
+  const ledgers = ledgerFile === undefined ? [] : listDirectory(path.dirname(ledgerFile));
+  const reviewed = ledgers
+    .filter((file) => file.endsWith(".json"))
+    .flatMap((file) => readSibling(() => readReviewLedger(file)))
+    .flatMap((ledger) => (ledger.rounds > 0 && ledger.head !== undefined ? [ledger.head] : []));
+  const runsDirectories = await resolveRunsDirectories(repoRoot);
+  const passive = runsDirectories
+    .flatMap(listDirectory)
+    .flatMap((directory) => readSibling(() => readAssessRecord(path.join(directory, ASSESS_FILE))))
+    .flatMap((record) => (record.tier === "passive" ? [record.head] : []));
+  return [...reviewed, ...passive];
+}
+
+interface EvidenceInput {
+  readonly repoRoot: string;
+  readonly ticket: string;
+  readonly runId: string;
+  readonly trunk: string;
+  readonly tier: GateTier;
+  readonly record: AssessRecord | undefined;
+  readonly ledger: ReviewLedger | undefined;
+  readonly ledgerFile: string | undefined;
+}
+
+/** Why the assess record and review ledger do not cover the checkout's HEAD, or null when they do. */
+async function findEvidenceGap(input: EvidenceInput): Promise<string | null> {
+  const { repoRoot, ticket, tier, record, ledger } = input;
+  if (record === undefined) {
+    return `no assess record for run ${input.runId}; run emet assess first`;
+  }
+  const passive = tier === "passive";
+  if (!passive && (ledger === undefined || ledger.rounds === 0)) {
+    return `no review ledger for ${ticket} at tier ${tier}; review it and record the findings first`;
+  }
+  const reviewedSha = passive ? record.head : ledger?.head;
+  if (reviewedSha === undefined) {
+    return `the review ledger for ${ticket} names no reviewed commit; record a recheck`;
+  }
+  const head = await resolveCommit(repoRoot, "HEAD");
+  if (head === undefined) return "HEAD cannot be resolved; run the gate inside the repository";
+  const reviewed = await resolveCommit(repoRoot, reviewedSha);
+  if (reviewed === undefined || !(await holdsReviewedWork(repoRoot, head, reviewed))) {
+    return `HEAD ${head.slice(0, 9)} does not hold the reviewed commit ${reviewedSha.slice(0, 9)}; run the gate on the reviewed branch`;
+  }
+  const others = [input.trunk, ...(await findCoveredCommits(repoRoot, input.ledgerFile))];
+  const resolved = await Promise.all(others.map((ref) => resolveCommit(repoRoot, ref)));
+  const covered = [reviewed, ...resolved.filter((commit) => commit !== undefined)];
+  if (!(await hasUnreviewedWork(repoRoot, head, covered))) return null;
+  return `HEAD moved to ${head.slice(0, 9)} after ${reviewed.slice(0, 9)} was reviewed; ${passive ? "run emet assess again" : "recheck it with emet review --recheck"}`;
+}
+
+/**
+ * The `commands` section of the config at `trunk`, or of the checkout's when
+ * trunk has no config. It is prose config that `loadForgeConfig` does not type,
+ * so it is read raw.
+ */
+export async function readTrustedCommands(
+  repoRoot: string,
+  trunk: string,
+): Promise<Record<string, unknown>> {
+  const [current, legacy] = await Promise.all(
+    [CONFIG_FILE, LEGACY_CONFIG_FILE].map((file) => git(repoRoot, "show", `${trunk}:${file}`)),
+  );
+  const base = [current, legacy].find((shown) => shown?.ok === true);
+  const checkout = resolveConfigPath(repoRoot);
+  let raw: unknown;
+  if (base !== undefined) raw = JSON.parse(base.stdout);
+  else if (checkout !== undefined) raw = readJsonIfPresent(checkout.path);
+  return isObject(raw) && isObject(raw.commands) ? raw.commands : {};
+}
+
+function hasFullSuite(commands: Record<string, unknown>): boolean {
+  const { fullSuite } = commands;
+  return isObject(fullSuite) && typeof fullSuite.run === "string" && fullSuite.run !== "";
 }
 
 export function parseState(value: string | undefined, flag: string): CheckState {
@@ -439,7 +653,8 @@ export async function run(argv: string[]): Promise<void> {
   }
   try {
     const repoRoot = (await resolveRepoRoot()) ?? process.cwd();
-    const { config } = await loadForgeConfigWithDefaults(repoRoot);
+    const { config, trunk, note } = await loadTrustedRepoConfig(repoRoot);
+    if (note !== undefined) console.error(note);
     const runId = await resolveRunId(repoRoot, ticket, readFlag(argv, "--run"));
     if (!/^[\w-]+$/.test(runId) || !/^[\w-]+$/.test(ticket))
       throw new Error("invalid run or ticket id");
@@ -450,8 +665,8 @@ export async function run(argv: string[]): Promise<void> {
     const ledger = ledgerFile === undefined ? undefined : readReviewLedger(ledgerFile);
     const stored = readAttemptRecord(path.join(runDir, "attempts", `${ticket}.json`));
 
-    const tier = readFlag(argv, "--tier") ?? "medium";
-    if (!isOneOf(GATE_TIERS, tier)) throw new Error("--tier must be passive|medium|high");
+    const record = await findAssessRecord(repoRoot, runId, runDir);
+    const tier = effectiveTier(record?.tier, readFlag(argv, "--tier"));
     const envExit = readFlag(argv, "--env-exit");
     const envOutputFile = readFlag(argv, "--env-output");
     const envOutput =
@@ -466,6 +681,16 @@ export async function run(argv: string[]): Promise<void> {
       verifyOk: verify === undefined ? null : verify.ok === true,
       tier,
       openFindings: (ledger?.findings ?? []).filter((finding) => finding.status === "open"),
+      evidenceGap: await findEvidenceGap({
+        repoRoot,
+        ticket,
+        runId,
+        trunk,
+        tier,
+        record,
+        ledger,
+        ledgerFile,
+      }),
       reviewRoundsUsed: ledger?.rounds ?? 0,
       reviewRoundsCap: config.budgets.reviewRounds,
       ci,
@@ -481,7 +706,7 @@ export async function run(argv: string[]): Promise<void> {
       autoChain: config.handoff.autoChain,
       wavesRemaining: Number(readFlag(argv, "--waves-remaining") ?? 0),
       landingUnit: resolveLandingUnit(config, runId, repoRoot),
-      fullSuiteConfigured: hasFullSuite(repoRoot),
+      fullSuiteConfigured: hasFullSuite(await readTrustedCommands(repoRoot, trunk)),
     });
     if (result.chargeAttempt && !argv.includes("--no-record")) {
       const attemptsDir = path.join(runDir, "attempts");

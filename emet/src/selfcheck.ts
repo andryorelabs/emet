@@ -8,7 +8,7 @@
  *
  * Exit `0` when every command passed, `1` when any failed, `2` when nothing ran.
  */
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
@@ -16,9 +16,10 @@ import { resolveRepoRoot } from "./config";
 import { snapshotEnv } from "./env";
 import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
+import { readTrustedCommands } from "./gate";
 import { checkWorkerE2e } from "./guard-destructive";
-import { CONFIG_FILE, resolveConfigPath, resolveRunDir } from "./names";
-import { errorMessage, isObject } from "./narrow";
+import { CONFIG_FILE, resolveRunDir } from "./names";
+import { loadTrustedRepoConfig } from "./specbranch";
 
 const LOG_FILE = "self-check.log";
 const TAIL_LINES = 40;
@@ -42,26 +43,18 @@ function usageError(message: string, fix: string): EmetError {
   return new EmetError("usage", message, fix, exitCodes.usage);
 }
 
-/** `commands` is prose config that `loadForgeConfig` does not type, so it is read raw. */
-function readCommands(root: string): readonly string[] {
-  const resolved = resolveConfigPath(root);
-  let raw: unknown;
-  try {
-    raw = resolved === undefined ? undefined : JSON.parse(readFileSync(resolved.path, "utf8"));
-  } catch (error: unknown) {
-    throw usageError(
-      `${CONFIG_FILE} is not valid JSON: ${errorMessage(error)}`,
-      "Fix the file, then run again.",
-    );
-  }
-  const listed = isObject(raw) && isObject(raw.commands) ? raw.commands.selfCheck : undefined;
+/** The Trusted base's `commands.selfCheck`, so the work under check cannot loosen it. */
+async function readCommands(root: string): Promise<readonly string[]> {
+  const { trunk, note } = await loadTrustedRepoConfig(root);
+  if (note !== undefined) console.error(note);
+  const { selfCheck: listed } = await readTrustedCommands(root, trunk);
   const commands = Array.isArray(listed)
     ? listed.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
     : [];
   if (!Array.isArray(listed) || commands.length === 0 || commands.length !== listed.length) {
     throw usageError(
       "commands.selfCheck must be a non-empty list of commands",
-      `Set commands.selfCheck in ${CONFIG_FILE}.`,
+      `Set commands.selfCheck in ${CONFIG_FILE} on ${trunk}.`,
     );
   }
   return commands;
@@ -71,7 +64,7 @@ async function prepare(): Promise<Setup> {
   const root = await resolveRepoRoot();
   if (root === null)
     throw usageError("not a git repository", "Run it inside the repository to check.");
-  const commands = readCommands(root);
+  const commands = await readCommands(root);
   const shell = Bun.which("sh", { PATH: snapshotEnv().PATH ?? "" });
   if (shell === null) throw usageError("no `sh` on PATH", "Add a POSIX shell to PATH.");
   const skipped = commands.filter(
