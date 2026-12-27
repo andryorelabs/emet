@@ -527,6 +527,61 @@ describe("loadTrustedRepoConfig", () => {
     expect(await refusal()).toBe("accepted develop");
   });
 
+  test("refuses a wave that names another remote, whether its ref is a local branch or fetched", async () => {
+    commitConfig({ commands: { fullSuite: { run: "true" } } });
+    git(repo, "update-ref", "refs/remotes/origin/main", "main");
+    git(repo, "checkout", "-q", "-b", "wave");
+    commitConfig({ repo: { remote: "x" } });
+    git(repo, "branch", "x/main");
+    commitFile("later.ts", "later\n");
+    expect(await refusal()).toContain("origin/main still names itself");
+    git(repo, "branch", "-D", "x/main");
+    git(repo, "update-ref", "refs/remotes/x/main", "wave~1");
+    expect(await refusal()).toContain("origin/main still names itself");
+  });
+
+  test("without a config on the default branch, another remote is refused too", async () => {
+    git(repo, "update-ref", "refs/remotes/origin/main", "main");
+    git(repo, "checkout", "-q", "-b", "develop");
+    commitConfig({ repo: { trunk: "develop" } });
+    git(repo, "update-ref", "refs/remotes/origin/develop", "develop");
+    git(repo, "checkout", "-q", "-b", "wave");
+    commitConfig({ repo: { trunk: "develop", remote: "x" } });
+    git(repo, "update-ref", "refs/remotes/x/develop", "wave");
+    expect(await refusal()).toContain("origin/develop still names itself");
+  });
+
+  test.each(["heads", "tags"])(
+    "refuses a ref under %s that shadows the remote trunk",
+    async (namespace) => {
+      commitConfig({ commands: { fullSuite: { run: "true" } } });
+      git(repo, "update-ref", "refs/remotes/origin/main", "main");
+      git(repo, "checkout", "-q", "-b", "wave");
+      commitConfig({});
+      git(repo, "update-ref", `refs/${namespace}/origin/main`, "wave");
+      expect(await refusal()).toContain("does not resolve to the trunk branch");
+    },
+  );
+
+  test("accepts a remote other than origin, and a trunk that moved to it", async () => {
+    commitConfig({ repo: { remote: "upstream" } });
+    git(repo, "update-ref", "refs/remotes/upstream/main", "main");
+    git(repo, "checkout", "-q", "-b", "wave");
+    expect(await refusal()).toBe("accepted upstream/main");
+    git(repo, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main");
+    expect(await refusal()).toBe("accepted upstream/main");
+    git(repo, "update-ref", "refs/remotes/origin/main", "main");
+    expect(await refusal()).toBe("accepted upstream/main");
+  });
+
+  test("merge mode ignores the remote and a remote trunk left behind", async () => {
+    commitConfig({});
+    git(repo, "update-ref", "refs/remotes/origin/main", "main");
+    commitConfig({ repo: { remote: "upstream" }, landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "wave");
+    expect(await refusal()).toBe("accepted main");
+  });
+
   test("has no note when the checkout agrees with trunk", async () => {
     commitConfig({ landing: { mode: "merge" } });
     expect((await loadTrustedRepoConfig(repo)).note).toBeUndefined();

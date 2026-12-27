@@ -690,6 +690,17 @@ describe("gate policy from the trusted base", () => {
     expect(result.logs).toEqual([]);
   });
 
+  test("a wave that names another remote gets no decision", async () => {
+    commitOnWave({ commands: { fullSuite: { run: "bun run test" } } }, { repo: { remote: "x" } });
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("branch", "x/main");
+    commitFile("later.ts", "unreviewed\n");
+    const result = await runGate(args);
+    expect(result.exitCode).toBe(2);
+    expect(result.logs).toEqual([]);
+    expect(result.errors.join(" ")).toContain("origin/main still names itself");
+  });
+
   test("a wave cannot remove the full suite the final landing needs", async () => {
     commitOnWave({ commands: { fullSuite: { run: "bun run test" } } }, { commands: {} });
     const result = await runGate(args);
