@@ -2,7 +2,7 @@
 title: CLI リファレンス
 description: すべての emet サブコマンド、ゲートと記録の表、終了コード、環境変数を説明します。
 seoTitle: emet CLI リファレンス
-sourceHash: ba7af07744ca4a9f
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 すべての `emet` サブコマンド、ゲートと記録、終了コード、環境変数です。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。[README](../../README.md) に戻る。すべてのコマンドは `--help` で使い方を表示します。
@@ -416,10 +416,11 @@ spec の ID にはハイフンを含められます（`spec-AO-123`）。保存�
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` は、差分を `passive`、`medium`、`high` に分類し、ティア、理由、推奨されるレビュアーのモデルとエフォートを JSON で表示します。[モデルとエフォート](../../README.md#models--effort)と [`review`](configuration.md#review) を参照してください。設定は信頼できるベースから読み、段階をゲート用に `.emet/runs/<run-id>/assess.json` へ記録します。
+`emet assess --base <ref> --head <ref> [--run <id>]` は、差分を `passive`、`medium`、`high` に分類し、ティア、理由、推奨されるレビュアーのモデルとエフォートを JSON で表示します。[モデルとエフォート](../../README.md#models--effort)と [`review`](configuration.md#review) を参照してください。設定は信頼できるベースから読みます。
 
 emet の設定、`.gitattributes`、ホストの設定やフック、エージェント向けの標準ファイル、lint・型・テストの設定、`package.json` のスクリプトを編集する diff は `high` です。テストを削除する、skip や only のマーカーを追加する、追加より多くのアサーションを削除する diff も同じです。
 
+- `--run <id>`: 段階をゲート用に `.emet/runs/<run-id>/assess.json` へ記録します。この記録はこのフラグを指定した場合にだけ書き込まれます。
 - `--quick`: JSON に `"quickRejected": true|false` も含まれ、ティアが `high` の場合はコマンドが終了コード 1（**Quick run** の **Stop**: 自動マージなし、PR は開いたまま）、それ以外は 0 で終了します。`--quick` がない場合、出力と終了コードは変わりません。
 
 JSON には 2 つの判定も含まれます。

@@ -414,10 +414,11 @@ Exit `0` ok, `1` failed, `3` timeout. With no `deploy.check` configured it exits
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` classifies a diff as `passive`, `medium` or `high` and prints JSON with the tier, the reasons and the recommended reviewer model and effort. See [Models & effort](../../README.md#models--effort) and [`review`](configuration.md#review). It reads the config from the trusted base and records the tier in `.emet/runs/<run-id>/assess.json` for the gate.
+`emet assess --base <ref> --head <ref> [--run <id>]` classifies a diff as `passive`, `medium` or `high` and prints JSON with the tier, the reasons and the recommended reviewer model and effort. See [Models & effort](../../README.md#models--effort) and [`review`](configuration.md#review). It reads the config from the trusted base.
 
 A diff that edits the emet config, `.gitattributes`, host settings or hooks, agent standards files, lint, type or test config or `package.json` scripts is `high`. So is one that deletes a test, adds a skip or only marker, or removes more assertions than it adds.
 
+- `--run <id>`: records the tier in `.emet/runs/<run-id>/assess.json` for the gate. The record is written only with this flag.
 - `--quick`: the JSON also carries `"quickRejected": true|false` and the command exits 1 when the tier is `high` (a **Stop** for a **Quick run**: no auto-merge, the PR stays open), 0 otherwise. Without `--quick` the output and exit codes are unchanged.
 
 The JSON also carries two decisions:

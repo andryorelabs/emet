@@ -2,7 +2,7 @@
 title: CLI 레퍼런스
 description: 모든 emet 하위 명령, 게이트와 기록 표, 종료 코드, 환경 변수를 설명합니다.
 seoTitle: emet CLI 레퍼런스
-sourceHash: ba7af07744ca4a9f
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 모든 `emet` 하위 명령, 게이트와 기록, 종료 코드, 환경 변수입니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따릅니다. [README](../../README.md)로 돌아가기. 모든 명령은 `--help`로 사용법을 출력합니다.
@@ -416,10 +416,11 @@ spec ID에는 하이픈을 사용할 수 있습니다(`spec-AO-123`). 저장할 
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>`는 diff를 `passive`, `medium`, `high`로 분류하고 티어, 그 이유, 권장 리뷰어 모델과 추론 강도를 JSON으로 출력합니다. [모델과 추론 강도](../../README.md#models--effort)와 [`review`](configuration.md#review)를 참고하세요. 설정은 신뢰할 수 있는 기준에서 읽고, 게이트가 쓰도록 등급을 `.emet/runs/<run-id>/assess.json`에 기록합니다.
+`emet assess --base <ref> --head <ref> [--run <id>]`는 diff를 `passive`, `medium`, `high`로 분류하고 티어, 그 이유, 권장 리뷰어 모델과 추론 강도를 JSON으로 출력합니다. [모델과 추론 강도](../../README.md#models--effort)와 [`review`](configuration.md#review)를 참고하세요. 설정은 신뢰할 수 있는 기준에서 읽습니다.
 
 emet 설정, `.gitattributes`, 호스트 설정이나 훅, 에이전트 표준 파일, lint·타입·테스트 설정, `package.json` 스크립트를 고치는 diff는 `high`입니다. 테스트를 삭제하거나, skip 또는 only 표시를 추가하거나, 추가한 것보다 많은 단언을 제거하는 diff도 마찬가지입니다.
 
+- `--run <id>`: 게이트가 쓰도록 등급을 `.emet/runs/<run-id>/assess.json`에 기록합니다. 이 기록은 이 플래그를 줄 때만 작성됩니다.
 - `--quick`: 같은 JSON에 `"quickRejected": true|false`를 더해 출력하고, 티어가 `high`이면 종료 코드 1(**Quick run**의 **Stop**: 자동 병합 없이 PR이 열린 채로 남음), 그 외에는 0으로 끝납니다. `--quick`이 없으면 출력과 종료 코드는 그대로입니다.
 
 JSON에는 결정 두 가지도 담깁니다.

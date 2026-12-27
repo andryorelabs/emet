@@ -2,7 +2,7 @@
 title: Referência da CLI
 description: Cada subcomando do emet, os gates e registros, os códigos de saída e as variáveis de ambiente.
 seoTitle: Referência da CLI do emet
-sourceHash: ba7af07744ca4a9f
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 Cada subcomando do `emet`, os gates e registros, os códigos de saída e as variáveis de ambiente. Os termos seguem o [GLOSSARY.md](../../GLOSSARY.md). Voltar ao [README](../../README.md). Todo comando imprime seu uso com `--help`.
@@ -416,10 +416,11 @@ Saída `0` ok, `1` failed, `3` timeout. Sem `deploy.check` configurado, sai com 
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` classifica um diff como `passive`, `medium` ou `high` e imprime JSON com o nível, os motivos e o modelo e o esforço de revisor recomendados. Veja [Models & effort](../../README.md#models--effort) e [`review`](configuration.md#review). Ele lê a configuração da base confiável e registra o nível em `.emet/runs/<run-id>/assess.json` para o gate.
+`emet assess --base <ref> --head <ref> [--run <id>]` classifica um diff como `passive`, `medium` ou `high` e imprime JSON com o nível, os motivos e o modelo e o esforço de revisor recomendados. Veja [Models & effort](../../README.md#models--effort) e [`review`](configuration.md#review). Ele lê a configuração da base confiável.
 
 Um diff que edita a configuração do emet, `.gitattributes`, as configurações ou hooks do host, os arquivos de padrões para agentes, a configuração de lint, tipos ou testes ou os scripts do `package.json` é `high`. Também é um que exclui um teste, adiciona um marcador skip ou only, ou remove mais asserções do que adiciona.
 
+- `--run <id>`: registra o nível em `.emet/runs/<run-id>/assess.json` para o gate. O registro só é gravado com essa flag.
 - `--quick`: o JSON também traz `"quickRejected": true|false` e o comando sai com 1 quando o nível é `high` (um **Stop** para uma **Quick run**: sem auto-merge, o PR permanece aberto) e com 0 nos demais casos. Sem `--quick`, a saída e os códigos de saída não mudam.
 
 O JSON também traz duas decisões:

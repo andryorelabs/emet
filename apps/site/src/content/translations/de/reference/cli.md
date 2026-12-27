@@ -2,7 +2,7 @@
 title: CLI-Referenz
 description: Jeder emet-Unterbefehl, die Tabelle der Gates und Aufzeichnungen, Exit-Codes und Umgebungsvariablen.
 seoTitle: emet-CLI-Referenz
-sourceHash: ba7af07744ca4a9f
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 Jeder `emet`-Unterbefehl, die Gates und Aufzeichnungen, Exit-Codes und Umgebungsvariablen. Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md). Zurück zur [README](../../README.md). Jeder Befehl gibt seine Verwendung mit `--help` aus.
@@ -416,10 +416,11 @@ Exit `0` ok, `1` failed, `3` timeout. Ohne konfiguriertes `deploy.check` endet e
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` klassifiziert einen Diff als `passive`, `medium` oder `high` und gibt JSON mit der Stufe, den Gründen und dem empfohlenen Reviewer-Modell samt Aufwand aus. Siehe [Modelle und Aufwand](../../README.md#models--effort) und [`review`](configuration.md#review). Es liest die Konfiguration aus der vertrauenswürdigen Basis und hält die Stufe für das Gate in `.emet/runs/<run-id>/assess.json` fest.
+`emet assess --base <ref> --head <ref> [--run <id>]` klassifiziert einen Diff als `passive`, `medium` oder `high` und gibt JSON mit der Stufe, den Gründen und dem empfohlenen Reviewer-Modell samt Aufwand aus. Siehe [Modelle und Aufwand](../../README.md#models--effort) und [`review`](configuration.md#review). Es liest die Konfiguration aus der vertrauenswürdigen Basis.
 
 Ein Diff, der die emet-Konfiguration, `.gitattributes`, Host-Einstellungen oder Hooks, Standarddateien für Agenten, Lint-, Typ- oder Testkonfiguration oder `package.json`-Skripte ändert, ist `high`. Ebenso einer, der einen Test löscht, eine Skip- oder Only-Markierung hinzufügt oder mehr Assertions entfernt als hinzufügt.
 
+- `--run <id>`: hält die Stufe für das Gate in `.emet/runs/<run-id>/assess.json` fest. Der Datensatz wird nur mit diesem Flag geschrieben.
 - `--quick`: das JSON enthält zusätzlich `"quickRejected": true|false`, und der Befehl endet mit Exit 1, wenn die Stufe `high` ist (ein **Stop** für einen **Quick run**: kein Auto-Merge, der PR bleibt offen), sonst mit 0. Ohne `--quick` bleiben Ausgabe und Exit-Codes unverändert.
 
 Das JSON enthält außerdem zwei Entscheidungen:

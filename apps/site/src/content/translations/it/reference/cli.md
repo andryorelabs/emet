@@ -2,7 +2,7 @@
 title: Riferimento della CLI
 description: Ogni sottocomando di emet, i gate e i registri, i codici di uscita e le variabili d'ambiente.
 seoTitle: Riferimento della CLI di emet
-sourceHash: ba7af07744ca4a9f
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 Ogni sottocomando di `emet`, i gate e i registri, i codici di uscita e le variabili d'ambiente. I termini seguono [GLOSSARY.md](../../GLOSSARY.md). Torna al [README](../../README.md). Ogni comando stampa il proprio utilizzo con `--help`.
@@ -416,10 +416,11 @@ Uscita `0` ok, `1` failed, `3` timeout. Senza `deploy.check` configurato esce co
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` classifica un diff come `passive`, `medium` o `high` e stampa un JSON con il livello, i motivi e il modello e l'impegno consigliati per il reviewer. Vedi [Modelli e impegno](../../README.md#models--effort) e [`review`](configuration.md#review). Legge la configurazione dalla base attendibile e registra il livello in `.emet/runs/<run-id>/assess.json` per il gate.
+`emet assess --base <ref> --head <ref> [--run <id>]` classifica un diff come `passive`, `medium` o `high` e stampa un JSON con il livello, i motivi e il modello e l'impegno consigliati per il reviewer. Vedi [Modelli e impegno](../../README.md#models--effort) e [`review`](configuration.md#review). Legge la configurazione dalla base attendibile.
 
 Un diff che modifica la configurazione di emet, `.gitattributes`, le impostazioni o gli hook dell'host, i file di standard per agenti, la configurazione di lint, tipi o test o gli script di `package.json` è `high`. Lo è anche uno che elimina un test, aggiunge un marcatore skip o only, o rimuove più asserzioni di quante ne aggiunga.
 
+- `--run <id>`: registra il livello in `.emet/runs/<run-id>/assess.json` per il gate. Il record viene scritto solo con questo flag.
 - `--quick`: il JSON contiene anche `"quickRejected": true|false` e il comando esce con 1 quando il livello è `high` (uno **Stop** per una **Quick run**: nessun auto-merge, la PR resta aperta), altrimenti con 0. Senza `--quick` l'output e i codici di uscita non cambiano.
 
 Il JSON contiene anche due decisioni:
