@@ -248,33 +248,26 @@ async function trunkNamedAt(root: string, ref: string): Promise<string | undefin
   }
 }
 
-/** A branch ref without `refs/heads/` or `refs/remotes/<remote>/`. */
-function shortName(ref: string): string {
-  return ref.replace(/^refs\/(?:heads|remotes\/[^/]+)\//, "");
-}
-
 /**
- * Whether `trunk` may be the work under review instead of a trunk: the branch
- * checked out here, its remote counterpart, a branch at the same commit, a spec
- * branch, or no branch at all. The remote's default branch never is.
+ * The default branch, the one ref a commit on a wave cannot choose: `origin`'s
+ * (or the first other remote's) `HEAD`, else the usual names on `origin` and
+ * then locally. The remote is not read from the config, which a wave can edit.
  */
-async function mayBeWorkUnderReview(root: string, trunk: string): Promise<boolean> {
-  const [named, checkedOut, trunkCommit, head, remotes] = await Promise.all([
-    git(root, "rev-parse", "--symbolic-full-name", trunk),
-    git(root, "symbolic-ref", "--quiet", "HEAD"),
-    git(root, "rev-parse", "--verify", "--quiet", `${trunk}^{commit}`),
-    git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
-    git(root, "for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD"),
-  ]);
-  const branch = shortName(named.stdout);
-  if (branch !== "" && remotes.stdout.split("\n").map(shortName).includes(branch)) return false;
-  return (
-    branch === "" ||
-    branch === "HEAD" ||
-    branch.startsWith("spec/") ||
-    branch === shortName(checkedOut.stdout) ||
-    trunkCommit.stdout === head.stdout
+async function findDefaultBranch(root: string): Promise<string | undefined> {
+  const heads = await git(root, "for-each-ref", "--format=%(symref:short)", "refs/remotes/*/HEAD");
+  const remoteHeads = heads.stdout.split("\n").filter(Boolean);
+  const initial = await git(root, "config", "--get", "init.defaultBranch");
+  const names = ["main", "master", ...(initial.stdout === "" ? [] : [initial.stdout])];
+  const candidates = [
+    ...remoteHeads.filter((ref) => ref.startsWith("origin/")),
+    ...remoteHeads,
+    ...names.map((name) => `refs/remotes/origin/${name}`),
+    ...names.map((name) => `refs/heads/${name}`),
+  ];
+  const found = await Promise.all(
+    candidates.map((ref) => git(root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`)),
   );
+  return candidates.find((_ref, index) => found[index]?.exitCode === 0);
 }
 
 /** The ref of a former trunk: the one the landing mode reads, else any branch of that name. */
@@ -296,14 +289,12 @@ async function findFormerTrunk(
   return refs.stdout.split("\n").find((ref) => ref !== "");
 }
 
-/**
- * Refuses a trunk that the work under review gave itself. A change of
- * `repo.trunk` counts only after it lands on the trunk it replaces, so a branch
- * whose config history names another trunk, while that trunk still names
- * itself, is not a Trusted base.
- */
-async function requireLandedTrunk(root: string, config: ForgeConfig, trunk: string): Promise<void> {
-  if (!(await mayBeWorkUnderReview(root, trunk))) return;
+/** A trunk named earlier in the config history of `trunk` that still names itself. */
+async function findStandingFormerTrunk(
+  root: string,
+  config: ForgeConfig,
+  trunk: string,
+): Promise<string | undefined> {
   const history = await git(
     root,
     "log",
@@ -324,10 +315,44 @@ async function requireLandedTrunk(root: string, config: ForgeConfig, trunk: stri
       return ref !== undefined && (await trunkNamedAt(root, ref)) === name ? [ref] : [];
     }),
   );
-  const [former] = formers.flat();
-  if (former === undefined) return;
+  return formers.flat()[0];
+}
+
+/** What contradicts `trunk` being the trunk, or undefined when nothing does. */
+async function findTrunkConflict(
+  root: string,
+  config: ForgeConfig,
+  trunk: string,
+): Promise<string | undefined> {
+  const claimed = config.repo.trunk;
+  const anchor = await findDefaultBranch(root);
+  const anchored = anchor === undefined ? undefined : await trunkNamedAt(root, anchor);
+  if (anchor === undefined || anchored === undefined) {
+    const former = await findStandingFormerTrunk(root, config, trunk);
+    return former === undefined ? undefined : `${former} still names itself`;
+  }
+  if (anchored === claimed) return undefined;
+  const reference = await findFormerTrunk(root, config, anchored);
+  const landed = reference === undefined ? undefined : await trunkNamedAt(root, reference);
+  if (landed === claimed) return undefined;
+  if (reference === undefined || landed === undefined) return `${anchor} names ${anchored}`;
+  return landed === anchored ? `${reference} still names itself` : `${reference} names ${landed}`;
+}
+
+/**
+ * Refuses a trunk that the work under review chose. The default branch is the
+ * anchor: `repo.trunk` must be the trunk its config names, or the one that
+ * trunk's own config has since moved to. When the default branch has no config,
+ * a trunk named earlier in the config history that still names itself refuses.
+ *
+ * Not covered: the first config of a repo has nothing to be compared with, so
+ * the trunk it names is accepted.
+ */
+async function requireLandedTrunk(root: string, config: ForgeConfig, trunk: string): Promise<void> {
+  const conflict = await findTrunkConflict(root, config, trunk);
+  if (conflict === undefined) return;
   throw new SpecBranchRefusedError(
-    `the config at ${trunk} makes ${trunk} the trunk, but ${former} still names itself; the policy at ${trunk} cannot decide its own landing. Land the "repo" change on ${former} first, or undo it`,
+    `the config at ${trunk} makes it the trunk, but ${conflict}; a "repo.trunk" change counts once it lands on the trunk it replaces. Land it there first, or undo it`,
   );
 }
 
@@ -336,8 +361,8 @@ async function requireLandedTrunk(root: string, config: ForgeConfig, trunk: stri
  * config only says where trunk is; when the config found there names another
  * trunk, that one is read instead, once. Refuses when the config that decides
  * still names another trunk: its policy must never govern a merge into a ref it
- * was not read from. Refuses too when that trunk is the work under review
- * itself, see {@link requireLandedTrunk}. Never fetches.
+ * was not read from. Refuses too when the work under review chose that
+ * trunk, see {@link requireLandedTrunk}. Never fetches.
  */
 export async function loadTrustedRepoConfig(root: string): Promise<TrustedRepoConfig> {
   const { config: checkout } = await loadForgeConfigWithDefaults(root);
