@@ -81,6 +81,19 @@ function makeRunner(recorder: Recorder, gate: CommandResult, orcaExit = 0): Comm
   };
 }
 
+/** Runs `body` from a repo of its own, so trusted config never comes from this checkout. */
+async function inTempRepo(root: string, body: () => Promise<void>): Promise<void> {
+  const previousDirectory = process.cwd();
+  process.chdir(root);
+  try {
+    await Bun.$`git init --quiet -b main`;
+    await commitLauncher(root, "bg");
+    await body();
+  } finally {
+    process.chdir(previousDirectory);
+  }
+}
+
 async function commitLauncher(root: string, launcher: string): Promise<void> {
   await Bun.write(path.join(root, "emet.config.json"), JSON.stringify({ handoff: { launcher } }));
   await Bun.$`git -C ${root} add emet.config.json`.quiet();
@@ -370,14 +383,16 @@ describe("emet chain", () => {
       const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
       const runner = makeRunner(recorder, gateReply("hold"));
       try {
-        await run(["--spec", "609", "--wave", "2", "--ticket", "CLA-1", "--ci", "pass"], runner);
-        expect(process.exitCode).toBe(1);
-        expect(logSpy.mock.calls.flat().join("\n")).toContain("gate: hold: because hold");
-        expect(recorder.commands[0]).toEqual(["emet", "gate", "CLA-1", "--ci", "pass"]);
-        logSpy.mockClear();
-        await run(["--spec", "609", "--wave", "2", "--ticket", "CLA-1", "--json"], runner);
-        const printed: unknown = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
-        expect(printed).toMatchObject({ launched: false });
+        await inTempRepo(repoRoot, async () => {
+          await run(["--spec", "609", "--wave", "2", "--ticket", "CLA-1", "--ci", "pass"], runner);
+          expect(process.exitCode).toBe(1);
+          expect(logSpy.mock.calls.flat().join("\n")).toContain("gate: hold: because hold");
+          expect(recorder.commands[0]).toEqual(["emet", "gate", "CLA-1", "--ci", "pass"]);
+          logSpy.mockClear();
+          await run(["--spec", "609", "--wave", "2", "--ticket", "CLA-1", "--json"], runner);
+          const printed: unknown = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+          expect(printed).toMatchObject({ launched: false });
+        });
       } finally {
         logSpy.mockRestore();
       }
@@ -407,10 +422,12 @@ describe("emet chain", () => {
     test("exits 1 when the gate subprocess fails", async () => {
       const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
       try {
-        await run(["--spec", "609", "--wave", "2", "--ticket", "CLA-1"], () =>
-          Promise.resolve({ exitCode: 2, stdout: "", stderr: "bad" }),
-        );
-        expect(process.exitCode).toBe(1);
+        await inTempRepo(repoRoot, async () => {
+          await run(["--spec", "609", "--wave", "2", "--ticket", "CLA-1"], () =>
+            Promise.resolve({ exitCode: 2, stdout: "", stderr: "bad" }),
+          );
+          expect(process.exitCode).toBe(1);
+        });
       } finally {
         errorSpy.mockRestore();
       }
