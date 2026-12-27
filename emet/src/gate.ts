@@ -281,6 +281,8 @@ interface ReviewLedger {
   readonly fixRounds: number;
   /** The reviewed commit; absent in a ledger written before it was recorded. */
   readonly head?: string;
+  /** Where the reviewed range starts; absent when the review named none. */
+  readonly base?: string;
   readonly findings: readonly LedgerFinding[];
 }
 
@@ -292,6 +294,7 @@ function readReviewLedger(file: string): ReviewLedger | undefined {
     rounds: typeof raw.rounds === "number" ? raw.rounds : 0,
     fixRounds: typeof raw.fixRounds === "number" ? raw.fixRounds : 0,
     ...(isCommitSha(raw.head) ? { head: raw.head } : {}),
+    ...(isCommitSha(raw.base) ? { base: raw.base } : {}),
     findings: findings.flatMap((finding): LedgerFinding[] =>
       isObject(finding) &&
       typeof finding.status === "string" &&
@@ -318,15 +321,21 @@ function isCommitSha(value: unknown): value is string {
 interface AssessRecord {
   readonly tier: GateTier;
   readonly head: string;
+  readonly base: string;
 }
 
 function readAssessRecord(file: string): AssessRecord | undefined {
   const raw = readJsonIfPresent(file);
   if (raw === undefined) return undefined;
-  if (!isObject(raw) || !isOneOf(GATE_TIERS, raw.tier) || !isCommitSha(raw.head)) {
+  if (
+    !isObject(raw) ||
+    !isOneOf(GATE_TIERS, raw.tier) ||
+    !isCommitSha(raw.head) ||
+    !isCommitSha(raw.base)
+  ) {
     throw new Error(`malformed assess record at ${file}; run emet assess again`);
   }
-  return { tier: raw.tier, head: raw.head };
+  return { tier: raw.tier, head: raw.head, base: raw.base };
 }
 
 const ASSESS_FILE = "assess.json";
@@ -388,8 +397,7 @@ async function holdsReviewedWork(
   head: string,
   reviewed: string,
 ): Promise<boolean> {
-  const ancestor = await git(repoRoot, "merge-base", "--is-ancestor", reviewed, head);
-  if (ancestor.ok) return true;
+  if (await isAncestor(repoRoot, reviewed, head)) return true;
   return (await mergedTree(repoRoot, head, reviewed)) === (await treeOf(repoRoot, head));
 }
 
@@ -400,24 +408,75 @@ async function isPlainMerge(repoRoot: string, commit: string, parents: readonly 
   return (await mergedTree(repoRoot, first, second)) === (await treeOf(repoRoot, commit));
 }
 
+/** The commits one review or `passive` assessment looked at: `base..head`, or all of `head` without a base. */
+interface ReviewedRange {
+  readonly head: string;
+  readonly base?: string;
+}
+
+async function isAncestor(repoRoot: string, ancestor: string, commit: string): Promise<boolean> {
+  return (await git(repoRoot, "merge-base", "--is-ancestor", ancestor, commit)).ok;
+}
+
+/**
+ * The commits of a range. A base from another history would put commits in the
+ * range that its diff never showed, so it must be behind the head or on trunk.
+ */
+async function listRange(repoRoot: string, trunk: string, range: ReviewedRange): Promise<string[]> {
+  const { head, base } = range;
+  if (
+    base !== undefined &&
+    !(await isAncestor(repoRoot, base, head)) &&
+    !(await isAncestor(repoRoot, base, trunk))
+  ) {
+    return [];
+  }
+  const listed = await git(
+    repoRoot,
+    "rev-list",
+    head,
+    ...(base === undefined ? [] : ["--not", base]),
+  );
+  return listed.ok ? listed.stdout.split("\n") : [];
+}
+
+interface CoverageInput {
+  readonly repoRoot: string;
+  readonly head: string;
+  readonly trunk: string;
+  readonly ranges: readonly ReviewedRange[];
+}
+
 /**
  * Whether HEAD has work no review saw: a commit, or a merge that git would not
- * have made by itself, outside trunk and every reviewed commit's history. An
- * integration or trunk-sync merge therefore does not count as HEAD moving.
+ * have made by itself, outside trunk and every reviewed range. An integration
+ * or trunk-sync merge therefore does not count as HEAD moving.
  */
-async function hasUnreviewedWork(
-  repoRoot: string,
-  head: string,
-  covered: readonly string[],
-): Promise<boolean> {
-  const listed = await git(repoRoot, "rev-list", "--parents", head, "--not", ...covered);
+async function hasUnreviewedWork(input: CoverageInput): Promise<boolean> {
+  const { repoRoot, head, trunk, ranges } = input;
+  const trunkCommit = await resolveCommit(repoRoot, trunk);
+  const listed = await git(
+    repoRoot,
+    "rev-list",
+    "--parents",
+    head,
+    ...(trunkCommit === undefined ? [] : ["--not", trunkCommit]),
+  );
   if (!listed.ok) return true;
-  const commits = listed.stdout.split("\n").filter(Boolean);
+  const pending = new Map(
+    listed.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [commit = "", ...parents] = line.split(" ");
+        return [commit, parents] as const;
+      }),
+  );
+  const inHistory = ranges.filter((range) => pending.has(range.head));
+  const covered = await Promise.all(inHistory.map((range) => listRange(repoRoot, trunk, range)));
+  for (const commit of covered.flat()) pending.delete(commit);
   const plain = await Promise.all(
-    commits.map((line) => {
-      const [commit = "", ...parents] = line.split(" ");
-      return isPlainMerge(repoRoot, commit, parents);
-    }),
+    [...pending].map(([commit, parents]) => isPlainMerge(repoRoot, commit, parents)),
   );
   return plain.includes(false);
 }
@@ -438,21 +497,24 @@ function readSibling<T>(read: () => T | undefined): T[] {
   }
 }
 
-/** The commits other tickets' reviews and other runs' `passive` assessments cover. */
-async function findCoveredCommits(
-  repoRoot: string,
-  ledgerFile: string | undefined,
-): Promise<string[]> {
-  const ledgers = ledgerFile === undefined ? [] : listDirectory(path.dirname(ledgerFile));
-  const reviewed = ledgers
+/** What a ledger reviewed, or nothing when it holds no review or names no commit. */
+function ledgerRange(ledger: ReviewLedger): ReviewedRange[] {
+  if (ledger.rounds === 0 || ledger.head === undefined) return [];
+  return [{ head: ledger.head, ...(ledger.base === undefined ? {} : { base: ledger.base }) }];
+}
+
+/** Every range the repo's review ledgers and `passive` assess records cover, whatever the ticket. */
+async function findReviewedRanges(repoRoot: string): Promise<ReviewedRange[]> {
+  const runsDirectories = await resolveRunsDirectories(repoRoot);
+  const reviewed = runsDirectories
+    .flatMap((runsDir) => listDirectory(path.join(path.dirname(runsDir), "review")))
     .filter((file) => file.endsWith(".json"))
     .flatMap((file) => readSibling(() => readReviewLedger(file)))
-    .flatMap((ledger) => (ledger.rounds > 0 && ledger.head !== undefined ? [ledger.head] : []));
-  const runsDirectories = await resolveRunsDirectories(repoRoot);
+    .flatMap(ledgerRange);
   const passive = runsDirectories
     .flatMap(listDirectory)
     .flatMap((directory) => readSibling(() => readAssessRecord(path.join(directory, ASSESS_FILE))))
-    .flatMap((record) => (record.tier === "passive" ? [record.head] : []));
+    .filter((record) => record.tier === "passive");
   return [...reviewed, ...passive];
 }
 
@@ -464,7 +526,6 @@ interface EvidenceInput {
   readonly tier: GateTier;
   readonly record: AssessRecord | undefined;
   readonly ledger: ReviewLedger | undefined;
-  readonly ledgerFile: string | undefined;
 }
 
 /** Why the assess record and review ledger do not cover the checkout's HEAD, or null when they do. */
@@ -487,11 +548,9 @@ async function findEvidenceGap(input: EvidenceInput): Promise<string | null> {
   if (reviewed === undefined || !(await holdsReviewedWork(repoRoot, head, reviewed))) {
     return `HEAD ${head.slice(0, 9)} does not hold the reviewed commit ${reviewedSha.slice(0, 9)}; run the gate on the reviewed branch`;
   }
-  const others = [input.trunk, ...(await findCoveredCommits(repoRoot, input.ledgerFile))];
-  const resolved = await Promise.all(others.map((ref) => resolveCommit(repoRoot, ref)));
-  const covered = [reviewed, ...resolved.filter((commit) => commit !== undefined)];
-  if (!(await hasUnreviewedWork(repoRoot, head, covered))) return null;
-  return `HEAD moved to ${head.slice(0, 9)} after ${reviewed.slice(0, 9)} was reviewed; ${passive ? "run emet assess again" : "recheck it with emet review --recheck"}`;
+  const ranges = await findReviewedRanges(repoRoot);
+  if (!(await hasUnreviewedWork({ repoRoot, head, trunk: input.trunk, ranges }))) return null;
+  return `HEAD moved to ${head.slice(0, 9)} after ${reviewed.slice(0, 9)} was reviewed; ${passive ? "run emet assess again over the whole wave" : "recheck it with emet review --recheck"}`;
 }
 
 /**
@@ -689,7 +748,6 @@ export async function run(argv: string[]): Promise<void> {
         tier,
         record,
         ledger,
-        ledgerFile,
       }),
       reviewRoundsUsed: ledger?.rounds ?? 0,
       reviewRoundsCap: config.budgets.reviewRounds,

@@ -74,12 +74,16 @@ function commitFile(file: string, content: string): string {
   return git("rev-parse", "HEAD");
 }
 
-function assessed(tier: string, options: { runId?: string; head?: string } = {}): void {
+function assessed(
+  tier: string,
+  options: { runId?: string; head?: string; base?: string } = {},
+): void {
   const { runId = "r1", head = git("rev-parse", "HEAD") } = options;
+  const { base = git("rev-parse", "main") } = options;
   writeJson(path.join(root, ".emet", "runs", runId, "assess.json"), {
     tier,
     head,
-    base: head,
+    base,
     irreversible: [],
   });
 }
@@ -594,6 +598,48 @@ describe("gate review evidence", () => {
     expect((await decision()).decision).toBe("merge");
   });
 
+  test("a later reviewed wave does not move HEAD for an earlier passive ticket", async () => {
+    git("checkout", "-q", "-b", "spec/7", "main");
+    rmSync(ledgerPath());
+    commitFile("notes.md", "docs\n");
+    assessed("passive");
+    const tip = git("rev-parse", "HEAD");
+    commitFile("b.ts", "code\n");
+    assessed("medium", { runId: "r2", base: tip });
+    reviewed({ base: tip }, "CLA-2");
+    expect((await decision()).decision).toBe("merge");
+  });
+
+  test.each([
+    ["passive assessment", "passive"],
+    ["review", "medium"],
+  ])("a later %s covers only its own range", async (_label, tier) => {
+    const unreviewed = commitFile("b.ts", "eval(x)\n");
+    expect((await decision()).decision).toBe("hold");
+    commitFile("notes.md", "docs\n");
+    assessed(tier, { runId: "r2", base: unreviewed });
+    if (tier === "medium") reviewed({ base: unreviewed }, "CLA-2");
+    const result = await decision();
+    expect(result.decision).toBe("hold");
+    expect(result.reason).toContain("HEAD moved");
+  });
+
+  test("assessing only the last commit as passive does not replace the review", async () => {
+    rmSync(ledgerPath());
+    const base = git("rev-parse", "HEAD");
+    commitFile("notes.md", "docs\n");
+    assessed("passive", { base });
+    expect((await decision()).decision).toBe("hold");
+  });
+
+  test("a passive base outside this history vouches for nothing", async () => {
+    rmSync(ledgerPath());
+    const base = git("commit-tree", "HEAD^{tree}", "-m", "same content, other history");
+    commitFile("notes.md", "docs\n");
+    assessed("passive", { base });
+    expect((await decision()).decision).toBe("hold");
+  });
+
   test("outside a repository with commits nothing can be proven", async () => {
     rmSync(path.join(root, ".git"), { recursive: true });
     expect((await decision()).reason).toContain("HEAD cannot be resolved");
@@ -621,6 +667,18 @@ describe("gate policy from the trusted base", () => {
     const result = await runGate(args);
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ decision: "stop" });
     expect(result.errors.join(" ")).toContain("differs from main");
+  });
+
+  test("a wave that names its own branch as trunk gets no decision", async () => {
+    commitOnWave(
+      { commands: { fullSuite: { run: "bun run test" } } },
+      { repo: { trunk: "feat/wave" } },
+    );
+    commitFile("later.ts", "unreviewed\n");
+    const result = await runGate(args);
+    expect(result.exitCode).toBe(2);
+    expect(result.logs).toEqual([]);
+    expect(result.errors.join(" ")).toContain("main still names itself");
   });
 
   test("a wave cannot remove the full suite the final landing needs", async () => {

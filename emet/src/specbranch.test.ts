@@ -379,6 +379,15 @@ function commitConfig(config: Record<string, unknown>): void {
   commitFile("emet.config.json", JSON.stringify({ version: 1, ...config }));
 }
 
+async function refusal(): Promise<string> {
+  try {
+    const { trunk } = await loadTrustedRepoConfig(repo);
+    return `accepted ${trunk}`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 describe("loadTrustedRepoConfig", () => {
   test("reads local trunk in merge mode, not the checked-out spec branch", async () => {
     commitConfig({ landing: { mode: "merge", specMergeMethod: "squash" } });
@@ -420,6 +429,60 @@ describe("loadTrustedRepoConfig", () => {
     const { config, trunk } = await loadTrustedRepoConfig(repo);
     expect(trunk).toBe("develop");
     expect(config.pr.autoMerge).toBe(false);
+  });
+
+  test("refuses a wave that names its own branch as trunk, locally or on the remote", async () => {
+    commitConfig({ pr: { autoMerge: false } });
+    git(repo, "checkout", "-q", "-b", "wave");
+    commitConfig({ repo: { trunk: "wave" }, pr: { autoMerge: true } });
+    expect(await refusal()).toContain("main still names itself");
+    git(repo, "update-ref", "refs/remotes/origin/main", "main");
+    git(repo, "update-ref", "refs/remotes/origin/wave", "wave");
+    expect(await refusal()).toContain("origin/main still names itself");
+    git(repo, "checkout", "-q", "--detach");
+    expect(await refusal()).toContain("origin/main still names itself");
+  });
+
+  test("refuses a spec branch as trunk from a wave branch", async () => {
+    commitConfig({ landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "spec/7");
+    commitConfig({ repo: { trunk: "spec/7" }, landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "spec/7-w2");
+    commitFile("a.ts", "a\n");
+    expect(await refusal()).toContain("main still names itself");
+  });
+
+  test("refuses through a trunk name that is not a branch", async () => {
+    commitConfig({ landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "wave");
+    commitConfig({ repo: { trunk: "HEAD" }, landing: { mode: "merge" } });
+    expect(await refusal()).toContain("main still names itself");
+  });
+
+  test("accepts a new trunk once the former one names it, or the remote's default does", async () => {
+    commitConfig({ landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "develop");
+    commitConfig({ repo: { trunk: "develop" }, landing: { mode: "merge" } });
+    expect(await refusal()).toContain("main still names itself");
+    git(repo, "update-ref", "refs/remotes/origin/develop", "develop");
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
+    expect(await refusal()).toBe("accepted develop");
+    git(repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+    git(repo, "branch", "-f", "main", "develop");
+    expect(await refusal()).toBe("accepted develop");
+  });
+
+  test("accepts a trunk whose config never named another, and a feature branch off a moved one", async () => {
+    git(repo, "checkout", "-q", "-b", "develop");
+    commitConfig({ repo: { trunk: "develop" }, landing: { mode: "merge" } });
+    expect(await refusal()).toBe("accepted develop");
+    git(repo, "checkout", "-q", "main");
+    commitConfig({ landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "next");
+    commitConfig({ repo: { trunk: "next" }, landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "feat/x");
+    commitFile("a.ts", "a\n");
+    expect(await refusal()).toBe("accepted next");
   });
 
   test("has no note when the checkout agrees with trunk", async () => {
