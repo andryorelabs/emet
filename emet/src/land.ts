@@ -3,7 +3,7 @@
  * `landing.mode: merge` counterpart of opening and merging a PR.
  *
  * Merges the integration branch into local trunk in the main worktree per
- * `pr.mergeMethod`, never pushes, and prints `{ "trunk": "<sha>", "tickets": [...] }`.
+ * `pr.mergeMethod`, as trunk's own config says, never pushes, and prints `{ "trunk": "<sha>", "tickets": [...] }`.
  * Every refusal exits 1 with a reason and leaves trunk, the index and the
  * working tree exactly as they were.
  */
@@ -11,11 +11,12 @@
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { loadForgeConfigWithDefaults, type ForgeConfig } from "./config";
+import type { ForgeConfig } from "./config";
 import { EmetError } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { errorMessage } from "./narrow";
 import { writePhase } from "./phase";
+import { loadTrustedRepoConfig } from "./specbranch";
 
 type MergeMethod = ForgeConfig["pr"]["mergeMethod"];
 
@@ -176,7 +177,8 @@ async function restoreTrunk(mainTree: string, originalSha: string): Promise<void
 
 export async function land(options: LandOptions): Promise<LandResult> {
   const mainTree = await resolveMainWorktree(options.cwd);
-  const { config } = await loadForgeConfigWithDefaults(mainTree);
+  const { config, note } = await loadTrustedRepoConfig(mainTree);
+  if (note !== undefined) console.error(note);
   if (config.landing.mode !== "merge") {
     throw new LandRefusedError('landing.mode is not "merge"; open a PR instead');
   }

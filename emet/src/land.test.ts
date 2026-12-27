@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -153,6 +153,35 @@ describe("land", () => {
     const before = git(repo, "rev-parse", "main");
     expect(await refusalOf()).toContain("autoMerge");
     expect(git(repo, "rev-parse", "main")).toBe(before);
+  });
+
+  test("trunk's config decides over a loosened checkout, which the output names", async () => {
+    writeConfig({ landing: { mode: "merge" }, pr: { autoMerge: false } });
+    setUpIntegrationBranch();
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ landing: { mode: "merge" }, pr: { autoMerge: true } }),
+    );
+    const before = git(repo, "rev-parse", "main");
+    const error = spyOn(console, "error").mockImplementation(() => undefined);
+    const refusal = await refusalOf();
+    const printed = error.mock.calls.map((call) => String(call[0])).join("\n");
+    error.mockRestore();
+    expect(refusal).toContain("autoMerge");
+    expect(printed).toContain("config in this checkout differs from main");
+    expect(git(repo, "rev-parse", "main")).toBe(before);
+  });
+
+  test("an uncommitted config still lands when trunk has none", async () => {
+    git(repo, "rm", "-q", "forge.config.json");
+    git(repo, "commit", "-q", "-m", "drop config");
+    setUpIntegrationBranch();
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ landing: { mode: "merge" } }),
+    );
+    const result = await land({ ...baseOptions, cwd: repo });
+    expect(result.trunk).toBe(git(repo, "rev-parse", "main"));
   });
 });
 

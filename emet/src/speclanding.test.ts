@@ -53,12 +53,17 @@ async function integrateWave(wave: number, tickets: string, file = `w${wave}.txt
   expect(result.code).toBe(0);
 }
 
-function writeConfig(landing: Record<string, unknown>, trackerKind?: string): void {
+function writeConfig(
+  landing: Record<string, unknown>,
+  trackerKind?: string,
+  autoMerge = true,
+): void {
   writeFileSync(
     path.join(repo, "emet.config.json"),
     JSON.stringify({
       version: 1,
       landing: { pushSpecBranch: false, ...landing },
+      pr: { autoMerge },
       ...(trackerKind === undefined ? {} : { tracker: { kind: trackerKind } }),
     }),
   );
@@ -255,6 +260,25 @@ describe("land in merge mode", () => {
     expect(readJournalSegments().events.some((event) => event.kind === "spec.land")).toBe(true);
   });
 
+  test("refuses and leaves both branches untouched when trunk sets pr.autoMerge off", async () => {
+    writeConfig({ mode: "merge" }, undefined, false);
+    await runCapturing(["ensure", "--spec", "7"]);
+    await integrateWave(1, "a");
+    commitFile("trunk.txt", "trunk\n");
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ version: 1, landing: { mode: "merge" }, pr: { autoMerge: true } }),
+    );
+    const trunk = git(repo, "rev-parse", "main");
+    const tip = git(repo, "rev-parse", "spec/7");
+    const result = await runCapturing(["land", "--spec", "7"]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("pr.autoMerge is off");
+    expect(result.err).toContain("config in this checkout differs from main");
+    expect(git(repo, "rev-parse", "main")).toBe(trunk);
+    expect(git(repo, "rev-parse", "spec/7")).toBe(tip);
+  });
+
   test("refuses when no wave is integrated", async () => {
     writeConfig({ mode: "merge" });
     await runCapturing(["ensure", "--spec", "7"]);
@@ -286,6 +310,8 @@ async function landWithStub(
   checksExit = 0,
   listExit = 0,
   specMergeMethod?: string,
+  autoMerge = true,
+  beforeLand: () => void = () => undefined,
 ): Promise<{ calls: string; code: number; err: string }> {
   const remote = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-speclanding-remote-")));
   const binDirectory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-speclanding-bin-")));
@@ -298,6 +324,7 @@ async function landWithStub(
         ...(specMergeMethod === undefined ? {} : { specMergeMethod }),
       },
       trackerKind,
+      autoMerge,
     );
     git(repo, "remote", "add", "origin", remote);
     git(repo, "push", "-q", "origin", "main");
@@ -312,6 +339,7 @@ async function landWithStub(
     process.env.PATH = `${binDirectory}:${originalPath ?? ""}`;
     await runCapturing(["ensure", "--spec", "7"]);
     await integrateWave(1, "feat-01");
+    beforeLand();
     const result = await runCapturing(["land", "--spec", "7"]);
     return { calls: readFileSync(callsFile, "utf8"), code: result.code, err: result.err };
   } finally {
@@ -351,6 +379,31 @@ describe("land in pr mode edge cases", () => {
     expect(code).toBe(0);
     expect(calls).toContain("pr merge https://github.com/o/r/pull/9 --squash");
     expect(calls).not.toContain("--merge");
+  });
+
+  test("a base with pr.autoMerge off opens the PR and leaves it, whatever the checkout says", async () => {
+    const { calls, code, err } = await landWithStub("github", "", 0, 0, undefined, false, () => {
+      git(repo, "checkout", "-q", "spec/7");
+      writeConfig({ mode: "pr" });
+    });
+    expect(code).toBe(1);
+    expect(calls).toContain("pr create");
+    expect(calls).not.toContain("pr merge");
+    expect(err).toContain("https://github.com/o/r/pull/9 stays open");
+    expect(err).toContain("config in this checkout differs from origin/main");
+    expect(readJournalSegments().events.some((event) => event.kind === "spec.land")).toBe(false);
+  });
+
+  test("a policy pushed to trunk after the last fetch decides the landing", async () => {
+    const { calls, code } = await landWithStub("github", "", 0, 0, undefined, true, () => {
+      const stale = git(repo, "rev-parse", "origin/main");
+      writeConfig({ mode: "pr" }, "github", false);
+      git(repo, "push", "-q", "origin", "main");
+      git(repo, "update-ref", "refs/remotes/origin/main", stale);
+      git(repo, "reset", "-q", "--hard", stale);
+    });
+    expect(code).toBe(1);
+    expect(calls).not.toContain("pr merge");
   });
 
   test("a rerun reuses the open PR instead of creating a second one", async () => {

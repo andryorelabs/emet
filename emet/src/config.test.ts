@@ -11,6 +11,7 @@ import {
   LANDING_UNITS,
   loadForgeConfig,
   loadForgeConfigWithDefaults,
+  loadTrustedConfig,
   requireForgeConfig,
   resolveAgentHostName,
   resolveCodexConfig,
@@ -945,5 +946,109 @@ describe("agentHost and codex section", () => {
     expect(reasonOf(await loadForgeConfig(repoRoot))).toContain("codex.sandbox");
     await writeConfig({ codex: { minVersion: "latest" } });
     expect(reasonOf(await loadForgeConfig(repoRoot))).toContain("codex.minVersion");
+  });
+});
+
+function git(...args: string[]): void {
+  const result = Bun.spawnSync(["git", "-C", repoRoot, ...args], { stderr: "pipe" });
+  if (result.exitCode !== 0) {
+    throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`);
+  }
+}
+
+function commitAll(): void {
+  git("add", "-A");
+  git("commit", "-q", "--allow-empty", "-m", "commit");
+}
+
+async function rejectionOf(trunkRef: string): Promise<unknown> {
+  try {
+    await loadTrustedConfig(repoRoot, trunkRef);
+  } catch (error: unknown) {
+    return error;
+  }
+  return undefined;
+}
+
+describe("loadTrustedConfig", () => {
+  beforeEach(() => {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "Test");
+    git("config", "commit.gpgsign", "false");
+  });
+
+  test("the base decides over a loosened checkout, and the difference is reported", async () => {
+    await writeConfig({ pr: { autoMerge: false } });
+    commitAll();
+    git("checkout", "-q", "-b", "spec/7");
+    await writeConfig({ pr: { autoMerge: true } });
+    commitAll();
+    const { config, checkoutDiffers } = await loadTrustedConfig(repoRoot, "main");
+    expect(config.pr.autoMerge).toBe(false);
+    expect(checkoutDiffers).toBe(true);
+  });
+
+  test("a checkout that only spells the same values differently does not differ", async () => {
+    await writeConfig({ version: 1, pr: { autoMerge: true } });
+    commitAll();
+    await writeConfig({ version: 1 });
+    expect((await loadTrustedConfig(repoRoot, "main")).checkoutDiffers).toBe(false);
+  });
+
+  test("a deleted or invalid checkout config still yields the base's", async () => {
+    await writeConfig({ pr: { autoMerge: false } });
+    commitAll();
+    const file = path.join(repoRoot, "emet.config.json");
+    rmSync(file);
+    const deleted = await loadTrustedConfig(repoRoot, "main");
+    await Bun.write(file, "{ not json");
+    const invalid = await loadTrustedConfig(repoRoot, "main");
+    for (const loaded of [deleted, invalid]) {
+      expect(loaded.config.pr.autoMerge).toBe(false);
+      expect(loaded.checkoutDiffers).toBe(true);
+    }
+  });
+
+  test("reads the legacy file name at the base", async () => {
+    await Bun.write(
+      path.join(repoRoot, "forge.config.json"),
+      JSON.stringify({ pr: { autoMerge: false } }),
+    );
+    commitAll();
+    await writeConfig({ pr: { autoMerge: true } });
+    const { config, checkoutDiffers } = await loadTrustedConfig(repoRoot, "main");
+    expect(config.pr.autoMerge).toBe(false);
+    expect(checkoutDiffers).toBe(true);
+  });
+
+  test("falls back to the checkout, then to the defaults, when the base has no config", async () => {
+    commitAll();
+    expect(await loadTrustedConfig(repoRoot, "main")).toEqual({
+      config: DEFAULT_FORGE_CONFIG,
+      checkoutDiffers: false,
+    });
+    await writeConfig({ pr: { autoMerge: false } });
+    const { config, checkoutDiffers } = await loadTrustedConfig(repoRoot, "main");
+    expect(config.pr.autoMerge).toBe(false);
+    expect(checkoutDiffers).toBe(false);
+  });
+
+  test("an invalid config at the base is an error naming it, never the checkout's", async () => {
+    await writeConfig({ pr: { autoMerge: "yes" } });
+    commitAll();
+    await writeConfig({ pr: { autoMerge: true } });
+    const error = await rejectionOf("main");
+    expect(error).toBeInstanceOf(ForgeConfigError);
+    expect(errorMessage(error)).toContain("main:emet.config.json");
+  });
+
+  test("a base that does not exist is an error when the checkout has a config", async () => {
+    commitAll();
+    expect((await loadTrustedConfig(repoRoot, "nope")).config).toEqual(DEFAULT_FORGE_CONFIG);
+    await writeConfig({ pr: { autoMerge: true } });
+    const error = await rejectionOf("nope");
+    expect(error).toBeInstanceOf(ForgeConfigError);
+    expect(errorMessage(error)).toContain("nope");
   });
 });

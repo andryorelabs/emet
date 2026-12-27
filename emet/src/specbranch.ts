@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { loadForgeConfigWithDefaults, type ForgeConfig } from "./config";
+import { loadForgeConfigWithDefaults, loadTrustedConfig, type ForgeConfig } from "./config";
 import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { appendEvent } from "./journal";
@@ -182,17 +182,20 @@ function sameWaves(left: readonly IntegratedWave[], right: readonly IntegratedWa
 /**
  * Reads `branch.json` and reconciles it with the `Emet-Wave` trailers in git,
  * rewriting the file when a wave is missing. Returns `null` when the branch
- * does not exist.
+ * does not exist. `trunk` is the ref the waves are counted from; it defaults to
+ * the one the checkout's config names.
  */
 export async function readSpecBranchState(
   root: string,
   spec: string,
+  trunk?: string,
 ): Promise<SpecBranchState | null> {
   const branch = specBranchName(spec);
   if (!(await branchExists(root, branch))) return null;
   const recorded = readRecordedWaves(root, spec);
-  const { config } = await loadForgeConfigWithDefaults(root);
-  const waves = await wavesFromTrailers(root, await resolveTrunk(root, config), branch);
+  const base =
+    trunk ?? (await resolveTrunk(root, (await loadForgeConfigWithDefaults(root)).config));
+  const waves = await wavesFromTrailers(root, base, branch);
   const state: SpecBranchState = {
     spec,
     branch,
@@ -212,6 +215,46 @@ async function resolveTrunk(root: string, config: ForgeConfig): Promise<string> 
   const reference = specTrunkReference(config);
   const found = await git(root, "rev-parse", "--verify", "--quiet", `${reference}^{commit}`);
   return found.exitCode === 0 ? reference : config.repo.trunk;
+}
+
+/** The policy read from the Trusted base, the trunk ref it names, and a note when the checkout differs. */
+export interface TrustedRepoConfig {
+  config: ForgeConfig;
+  trunk: string;
+  note?: string;
+}
+
+/**
+ * Loads the config from trunk with {@link loadTrustedConfig}. The checkout's
+ * config only says where trunk is; when the config found there names another
+ * trunk, that one is read instead. Never fetches.
+ */
+export async function loadTrustedRepoConfig(root: string): Promise<TrustedRepoConfig> {
+  const { config: checkout } = await loadForgeConfigWithDefaults(root);
+  let source = await resolveTrunk(root, checkout);
+  let loaded = await loadTrustedConfig(root, source);
+  const named = await resolveTrunk(root, loaded.config);
+  if (named !== source) {
+    source = named;
+    loaded = await loadTrustedConfig(root, source);
+  }
+  return {
+    config: loaded.config,
+    trunk: await resolveTrunk(root, loaded.config),
+    ...(loaded.checkoutDiffers
+      ? { note: `note: the emet config in this checkout differs from ${source}; using ${source}'s` }
+      : {}),
+  };
+}
+
+async function trustedLandContext(context: SpecBranchContext): Promise<SpecBranchContext> {
+  const { root, spec, config: checkout } = context;
+  if (checkout.landing.mode !== "merge") {
+    await git(root, "fetch", checkout.repo.remote, checkout.repo.trunk);
+  }
+  const { config, trunk, note } = await loadTrustedRepoConfig(root);
+  if (note !== undefined) console.error(note);
+  return { root, spec, config, trunk };
 }
 
 async function checkedOutBranches(root: string): Promise<Map<string, string>> {
@@ -445,7 +488,7 @@ async function dispatch(subcommand: string, argv: string[]): Promise<number> {
     case "sync":
       return (await import("./speclanding")).runSync(argv, context);
     case "land":
-      return (await import("./speclanding")).runLand(argv, context);
+      return (await import("./speclanding")).runLand(argv, await trustedLandContext(context));
     case "abandon":
       return (await import("./specabandon")).runAbandon(argv, context);
   }
