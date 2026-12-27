@@ -1343,11 +1343,10 @@ export async function checkHeadDescendsFromTrunk(
 /** Paths Phase 5 defers, which must already be on trunk before dispatch. */
 const PHASE_FIVE_RECORD_PATHS = ["GLOSSARY.md", "docs/adr/"] as const;
 
-/** The run's spec branch, as the spec id, branch name and whether HEAD is on it. */
+/** The run's spec branch, as the spec id and branch name. */
 export interface ActiveSpecBranch {
   readonly id: string;
   readonly name: string;
-  readonly isCheckedOut: boolean;
 }
 
 /** The spec id named by `--run` through `parseRunIdentity`, else by `--approval spec<id>`. */
@@ -1427,10 +1426,9 @@ async function checkRecordsAgainstSpecTip(
 }
 
 /**
- * The spec branch the S10 and S11 checks treat specially: only under
- * `landing.unit: spec`, with an id resolvable from the run, and with HEAD on
- * `specBranchName(id)` or that branch present locally. `null` keeps the trunk
- * comparison.
+ * The spec branch the S7, S10 and S11 checks treat specially: only under
+ * `landing.unit: spec`, with an id resolvable from the run, and with
+ * `specBranchName(id)` present locally. `null` keeps the trunk comparison.
  */
 async function resolveActiveSpecBranch(
   config: ForgeConfig,
@@ -1442,9 +1440,8 @@ async function resolveActiveSpecBranch(
   const id = resolveSpecId(approvalRunId, runId);
   if (id === null) return null;
   const name = specBranchName(id);
-  const isCheckedOut = (await headBranchName(repoRoot)) === name;
-  if (!isCheckedOut && (await blobAt(repoRoot, `refs/heads/${name}`)) === null) return null;
-  return { id, name, isCheckedOut };
+  if ((await blobAt(repoRoot, `refs/heads/${name}`)) === null) return null;
+  return { id, name };
 }
 
 /** Result of {@link checkPhaseFiveRecordsLanded}. */
@@ -1499,7 +1496,23 @@ export async function checkPhaseFiveRecordsLanded(
     : { ok: false, paths: directPaths, reason: "committed-directly" };
 }
 
-/** The S11 preflight failure line, or `null` when HEAD descends from trunk. */
+/**
+ * S7: HEAD must be the spec branch's tip commit, whatever branch name it is on.
+ * The fix detaches, which git allows while another worktree holds the branch.
+ */
+async function collectSpecTipFailure(
+  repoRoot: string,
+  headSha: string,
+  specBranch: string,
+  probes: EnvironmentProbes,
+): Promise<string | null> {
+  if ((await probes.resolveRef(repoRoot, `refs/heads/${specBranch}`)) === headSha) return null;
+  const branchName = await headBranchName(repoRoot);
+  const branch = branchName === "HEAD" ? `detached HEAD at ${headSha}` : branchName;
+  return `HEAD (${branch}) is not at the tip of ${specBranch} — dispatch from the spec tip so workers contain earlier waves. Fix: git switch --detach ${shellQuote(specBranch)}`;
+}
+
+/** The S7 or S11 preflight failure line, or `null` when HEAD is where dispatch needs it. */
 async function collectHeadTrunkFailure(
   repoRoot: string,
   remote: string,
@@ -1511,6 +1524,10 @@ async function collectHeadTrunkFailure(
   const trunkRef = trunkReference(remote, trunk, landingMode === "merge");
   const headSha = await probes.resolveRef(repoRoot, "HEAD");
   if (headSha === null) return null;
+  if (specBranch !== null) {
+    const tipFailure = await collectSpecTipFailure(repoRoot, headSha, specBranch.name, probes);
+    if (tipFailure !== null) return tipFailure;
+  }
   const verdict = await checkHeadDescendsFromTrunk(headSha, trunkRef, trunk, remote);
   if (verdict.ok) {
     const records = await checkPhaseFiveRecordsLanded(trunkRef, repoRoot, specBranch?.name);
@@ -1523,9 +1540,7 @@ async function collectHeadTrunkFailure(
     return `Phase 5 records were committed directly on ${specBranch.name}: ${listed} — land them on ${trunkRef} and run \`${BINARY} spec-branch sync --spec ${specBranch.id}\`.`;
   }
   const fix =
-    specBranch?.isCheckedOut === true
-      ? `${BINARY} spec-branch sync --spec ${specBranch.id}`
-      : verdict.fix;
+    specBranch === null ? verdict.fix : `${BINARY} spec-branch sync --spec ${specBranch.id}`;
   return `HEAD (${verdict.branch}) is not ${trunkRef} or a descendant of it — dispatch from trunk so workers contain Phase 5's landed records. Fix: ${fix}`;
 }
 
