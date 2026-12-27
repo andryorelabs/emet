@@ -247,3 +247,14 @@ describe("loadRun module branches", () => {
     }
   });
 });
+
+describe("irreversible approval flag", () => {
+  const commands = [["land"], ["spec-branch", "land"]];
+  for (const command of commands) {
+    test(`the dispatcher accepts --allow-irreversible for ${command.join(" ")}`, () => {
+      const binary = path.join(import.meta.dir, "..", "bin", "emet.ts");
+      const result = Bun.spawnSync(["bun", binary, ...command, "--allow-irreversible"]);
+      expect(result.stderr.toString()).not.toContain("unknown flag");
+    });
+  }
+});
