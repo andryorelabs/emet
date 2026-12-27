@@ -45,9 +45,9 @@ comment, on any ticket. The coordinator is the single writer; your channel is
 the handoff note and the result file below. Never dispatch an `Agent` of your
 own — no forks, not even for a quick read-only lookup.
 
-- Never use `run_in_background: true` for anything: no completion notification
-  reaches you. Run it in the foreground, with a `timeout` wrapper if it might
-  hang. Never run E2E (`playwright test`, an `e2e` script): `emet guard` denies
+- Background `Bash` (`run_in_background: true`) is allowed: you are notified
+  when it finishes, so end your turn and wait; never `sleep`-poll or read its
+  `.output` file. Never run E2E (`playwright test`, an `e2e` script): `emet guard` denies
   it here, and the coordinator runs it once per wave. Report it as pending.
 - Run one simple `git` command per Bash call: no `&&`, `;`, pipe or `$(…)`
   around it, so one denied or failing command never hides another.
@@ -56,10 +56,10 @@ own — no forks, not even for a quick read-only lookup.
 - Locate before you `Read`: `rg -n '<symbol>'` (or `sg run -p '<pattern>' -l`)
   for "where is this used"; never `Read` a file over ~400 lines whole — locate,
   then `Read` with `offset`/`limit`; never `Read` a raw log or full
-  error-context file (`limit: 30` or `grep -o`). Do not call
-  `ToolSearch("select:LSP")` — it never reaches a worker; to find references,
-  `SendMessage` the coordinator. Batch independent tool calls in one message;
-  read each file once.
+  error-context file (`limit: 30` or `grep -o`). For definitions and
+  references use `LSP` when it loads (`ToolSearch("select:LSP")`), else `rg`;
+  if neither answers, `SendMessage` the coordinator. Batch independent tool
+  calls in one message; read each file once.
 - Load every skill in your ticket's `## Project skills` with the `Skill` tool
   (or `Read` `.claude/skills/<name>/SKILL.md`); follow them alongside `tdd`. If
   one conflicts with the ticket's own hand-off, the ticket wins — record the

@@ -53,6 +53,12 @@ gated after it.
 - `landing.mode: merge`: it merges `spec/<spec-id>` into local trunk with
   `--no-ff` and never pushes. The `selfCheck` above stands in for CI.
 
+A held irreversible change (`landing.holdIrreversible`): waves still integrate,
+but `land` leaves the PR open, exits 0 and names the files (merge mode refuses
+without `--allow-irreversible`, which only the user decides). Keep the tickets
+open, skip `emet promote` and report it. Once a person merges the PR, rerunning
+`land` counts it as landed.
+
 After it lands, close the tickets of
 every integrated wave as `phases-8-landing.md` says, then `emet cleanup --run
 <runId>` as separate calls. `emet cleanup` leaves `spec/<spec-id>` in place:

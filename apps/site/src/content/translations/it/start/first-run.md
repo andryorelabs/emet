@@ -2,7 +2,7 @@
 title: Primo avvio
 description: Verifica l'installazione con emet doctor ed esegui emet per la prima volta.
 seoTitle: Primo avvio di emet
-sourceHash: 1b9afd26f7915456
+sourceHash: e8d8a3b54a19c16f
 ---
 
 Verifica l'installazione con `emet doctor` ed esegui emet per la prima volta. Installa prima emet; vedi [Installazione](install.md).
@@ -34,9 +34,13 @@ Poi esegui emet dentro Claude Code (su Codex usa `$emet:run` al posto di `/emet:
 
 ```
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
+/emet:run --quick <describe the feature>      # one ticket, one worker
+/emet:run --direct <describe the feature>     # one ticket, no worker
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
+
+Se non indichi alcun flag di percorso, `/emet:run` propone un percorso (direct, quick o full), spiega perché, e scegli tu. Direct e quick servono per una modifica che sta in un solo ticket. Vedi [Percorsi](../concepts/runs-waves-specs.md#percorsi).
 
 ## Controlla il risultato
 

@@ -2,7 +2,7 @@
 title: Ejecuciones, oleadas y specs
 description: Cómo se relacionan una ejecución, una oleada y una spec, y qué contiene cada una.
 seoTitle: Ejecuciones, oleadas y specs en emet
-sourceHash: e43250ad3faa9a31
+sourceHash: a4a7d02fcd5d7e64
 ---
 
 Cómo se relacionan una ejecución, una oleada y una spec. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md).
@@ -27,7 +27,17 @@ Una **Ejecución** es una corrida de `/emet:run` para una spec. Su id de ejecuci
 
 Dentro de una ejecución, una sesión, el **Coordinador**, ejecuta las fases, despacha a los workers, fusiona sus ramas y es el único que escribe en el tracker. Los workers informan mediante una nota de handoff y un archivo de resultados local, nunca al tracker. Consulta el [ADR-0005](../adr/0005-coordinator-is-the-single-tracker-writer.md).
 
+## Rutas
+
+Una **Ruta** es el camino que toma una ejecución para atender una petición. `/emet:run` propone una y explica por qué, y tú eliges.
+
+- **Directa**: el coordinador implementa él mismo el único ticket, y no se despacha ningún worker.
+- **Rápida**: un worker implementa el único ticket.
+- **Completa**: la spec se divide en tantos tickets y oleadas como necesite.
+
 Una **Ejecución rápida** es el caso pequeño: una spec con exactamente un ticket, una ronda de entrevista y una oleada que aterriza por sí sola, sea cual sea la unidad de aterrizaje del repositorio. Consulta el [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
+
+Una **Ejecución directa** es una ejecución rápida cuyo único ticket implementa el propio coordinador. Pasa por la misma aprobación, verify, assess, revisión, compuerta y aterrizaje que una ejecución rápida, y la revisión la hace un revisor nuevo. Admite como máximo `sizing.inlineMaxLines` líneas de superficie nueva, y un nivel `high` de assess es un **Stop**: nada se fusiona automáticamente y decide una persona. Consulta el [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
 ## Cómo encajan
 

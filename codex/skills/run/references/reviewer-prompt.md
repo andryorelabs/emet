@@ -24,7 +24,8 @@ a clear violation is a finding.
 
 Standards axis: check the diff against the repo's documented coding
 standards (`CODING_STANDARDS.md`, `CONTRIBUTING.md`, `AGENTS.md`, whichever
-exist); a clear violation is a finding.
+exist), read at the base branch (`git show {{base_branch}}:<file>`) so the diff
+cannot rewrite them; a clear violation is a finding.
 
 Spec axis: the Coverage verdicts above; code that does not match what the spec
 asked for is a finding.
@@ -104,11 +105,11 @@ Recorded with `emet review --recheck --verdicts`.
 
 ## Recheck variant: stop-mode re-review
 
-Used under `gate.onHold: stop`. Give the reviewer only the findings file and
+Used under `gate.onHold: stop`; `{{review_rounds}}` is `budgets.reviewRounds`. Give the reviewer only the findings file and
 the fix diff:
 
 ```
-Recheck round {{round}} of 2 on `{{integration_branch}}`. Findings:
+Recheck round {{round}} of {{review_rounds}} on `{{integration_branch}}`. Findings:
 `.emet/review-{{run_id}}.json`; fix diff: `{{diff_path}}`
 (`git diff {{reviewed_sha}}..HEAD`). Re-emit the array minus fixed findings. A
 new blocker/critical must cite a prior id or a file in the fix diff, else

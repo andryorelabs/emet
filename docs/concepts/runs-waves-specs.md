@@ -22,7 +22,17 @@ A **Run** is one execution of `/emet:run` for a spec. Its run id ties together t
 
 Within a run, one session, the **Coordinator**, runs the phases, dispatches workers, merges their branches and is the only writer of the tracker. Workers report through a handoff note and a local result file, never to the tracker. See [ADR-0005](../adr/0005-coordinator-is-the-single-tracker-writer.md).
 
+## Routes
+
+A **Route** is which way a run takes a request. `/emet:run` proposes one and says why, and you pick.
+
+- **Direct**: the coordinator implements the one ticket itself, and no worker is dispatched.
+- **Quick**: one worker implements the one ticket.
+- **Full**: the spec is split into as many tickets and waves as it needs.
+
 A **Quick run** is the small case: one spec with exactly one ticket, one interview round and one wave that lands on its own, whatever the repository's landing unit. See [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
+
+A **Direct run** is a quick run whose one ticket the coordinator implements itself. It goes through the same approval, verify, assess, review, gate and landing as a quick run, and a fresh reviewer does the review. It takes at most `sizing.inlineMaxLines` lines of new surface, and a `high` assess tier is a **Stop**: nothing merges automatically and a person rules. See [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
 ## How they fit together
 
