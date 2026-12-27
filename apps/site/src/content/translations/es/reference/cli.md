@@ -2,7 +2,7 @@
 title: Referencia de la CLI
 description: Cada subcomando de emet, las compuertas y los registros, los códigos de salida y las variables de entorno.
 seoTitle: Referencia de la CLI de emet
-sourceHash: ba7af07744ca4a9f
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 Cada subcomando de `emet`, las compuertas y los registros, los códigos de salida y las variables de entorno. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md). Volver al [README](../../README.md). Cada comando imprime su uso con `--help`.
@@ -416,10 +416,11 @@ Salida `0` ok, `1` failed, `3` timeout. Sin `deploy.check` configurado termina c
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` clasifica un diff como `passive`, `medium` o `high` e imprime JSON con el nivel, los motivos y el modelo y esfuerzo recomendados para el revisor. Consulta [Models & effort](../../README.md#models--effort) y [`review`](configuration.md#review). Lee la configuración de la base de confianza y registra el nivel en `.emet/runs/<run-id>/assess.json` para la compuerta.
+`emet assess --base <ref> --head <ref> [--run <id>]` clasifica un diff como `passive`, `medium` o `high` e imprime JSON con el nivel, los motivos y el modelo y esfuerzo recomendados para el revisor. Consulta [Models & effort](../../README.md#models--effort) y [`review`](configuration.md#review). Lee la configuración de la base de confianza.
 
 Un diff que edita la configuración de emet, `.gitattributes`, los ajustes o hooks del host, los archivos de estándares para agentes, la configuración de lint, tipos o pruebas o los scripts de `package.json` es `high`. También lo es uno que elimina una prueba, añade una marca skip u only, o quita más aserciones de las que añade.
 
+- `--run <id>`: registra el nivel en `.emet/runs/<run-id>/assess.json` para la compuerta. El registro solo se escribe con esta bandera.
 - `--quick`: el JSON incluye además `"quickRejected": true|false` y el comando sale con código 1 cuando el nivel es `high` (un **Stop** para una **Quick run**: sin auto-merge, el PR queda abierto) y con 0 en caso contrario. Sin `--quick` la salida y los códigos de salida no cambian.
 
 El JSON incluye además dos decisiones:

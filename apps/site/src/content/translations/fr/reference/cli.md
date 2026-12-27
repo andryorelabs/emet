@@ -2,7 +2,7 @@
 title: Référence de la CLI
 description: Chaque sous-commande d'emet, le tableau des gates et enregistrements, les codes de sortie et les variables d'environnement.
 seoTitle: Référence de la CLI d'emet
-sourceHash: ba7af07744ca4a9f
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 Chaque sous-commande d'`emet`, les gates et enregistrements, les codes de sortie et les variables d'environnement. Les termes suivent [GLOSSARY.md](../../GLOSSARY.md). Retour au [README](../../README.md). Chaque commande affiche son usage avec `--help`.
@@ -416,10 +416,11 @@ Sortie `0` ok, `1` failed, `3` timeout. Sans `deploy.check` configuré, il sort 
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` classe un diff comme `passive`, `medium` ou `high` et affiche du JSON avec le niveau, les raisons ainsi que le modèle et l'effort recommandés pour le relecteur. Voir [Models & effort](../../README.md#models--effort) et [`review`](configuration.md#review). Elle lit la configuration dans la base de confiance et consigne le niveau dans `.emet/runs/<run-id>/assess.json` pour le gate.
+`emet assess --base <ref> --head <ref> [--run <id>]` classe un diff comme `passive`, `medium` ou `high` et affiche du JSON avec le niveau, les raisons ainsi que le modèle et l'effort recommandés pour le relecteur. Voir [Models & effort](../../README.md#models--effort) et [`review`](configuration.md#review). Elle lit la configuration dans la base de confiance.
 
 Un diff qui modifie la configuration d'emet, `.gitattributes`, les réglages ou hooks de l'hôte, les fichiers de normes pour agents, la configuration de lint, de types ou de tests ou les scripts de `package.json` est `high`. Il en va de même s'il supprime un test, ajoute un marqueur skip ou only, ou retire plus d'assertions qu'il n'en ajoute.
 
+- `--run <id>` : consigne le niveau dans `.emet/runs/<run-id>/assess.json` pour le gate. L'enregistrement n'est écrit qu'avec cette option.
 - `--quick` : le JSON contient aussi `"quickRejected": true|false` et la commande sort avec le code 1 quand le niveau est `high` (un **Stop** pour une **Quick run** : pas d'auto-merge, la PR reste ouverte), et avec 0 sinon. Sans `--quick`, la sortie et les codes de sortie restent inchangés.
 
 Le JSON contient aussi deux décisions :

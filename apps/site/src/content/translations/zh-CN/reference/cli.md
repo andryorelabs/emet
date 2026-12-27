@@ -2,7 +2,7 @@
 title: CLI 参考
 description: 每个 emet 子命令、关卡与记录表、退出码和环境变量。
 seoTitle: emet CLI 参考
-sourceHash: ba7af07744ca4a9f
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 每个 `emet` 子命令、关卡与记录表、退出码和环境变量。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。返回 [README](../../README.md)。每个命令都可以用 `--help` 打印其用法。
@@ -416,10 +416,11 @@ spec id 可以包含连字符（`spec-AO-123`）。每次保存都会注册自�
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` 将 diff 分类为 `passive`、`medium` 或 `high`，并输出包含层级、原因以及推荐的评审者模型和推理强度的 JSON。参见[模型与推理强度](../../README.md#models--effort)和 [`review`](configuration.md#review)。它从可信基准读取配置，并把级别记录到 `.emet/runs/<run-id>/assess.json` 供门禁使用。
+`emet assess --base <ref> --head <ref> [--run <id>]` 将 diff 分类为 `passive`、`medium` 或 `high`，并输出包含层级、原因以及推荐的评审者模型和推理强度的 JSON。参见[模型与推理强度](../../README.md#models--effort)和 [`review`](configuration.md#review)。它从可信基准读取配置。
 
 修改 emet 配置、`.gitattributes`、宿主设置或 hook、代理规范文件、lint、类型或测试配置，或 `package.json` 脚本的 diff 属于 `high`。删除测试、新增 skip 或 only 标记，或删除的断言多于新增的 diff 也一样。
 
+- `--run <id>`：把级别记录到 `.emet/runs/<run-id>/assess.json` 供门禁使用。只有带此参数时才会写入该记录。
 - `--quick`：JSON 还会包含 `"quickRejected": true|false`，且当层级为 `high` 时命令以退出码 1 退出（对 **Quick run** 而言是一次 **Stop**：不自动合并，PR 保持打开），否则退出码为 0。不带 `--quick` 时，输出和退出码不变。
 
 JSON 还带有两项决定：
