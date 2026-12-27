@@ -443,6 +443,53 @@ describe("loadTrustedRepoConfig", () => {
     expect(await refusal()).toContain("origin/main still names itself");
   });
 
+  test("refuses a third branch that holds the wave's config", async () => {
+    commitConfig({ commands: { fullSuite: { run: "true" } } });
+    git(repo, "checkout", "-q", "-b", "wave");
+    commitConfig({ repo: { trunk: "side" } });
+    git(repo, "branch", "side");
+    commitFile("later.ts", "later\n");
+    expect(await refusal()).toContain("main still names itself");
+  });
+
+  test("anchors on the remote's default branch, whatever remote the wave names", async () => {
+    commitConfig({ repo: { trunk: "develop" } });
+    git(repo, "checkout", "-q", "-b", "develop");
+    commitFile("a.ts", "a\n");
+    git(repo, "update-ref", "refs/remotes/origin/main", "main");
+    git(repo, "update-ref", "refs/remotes/origin/develop", "develop");
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    git(repo, "checkout", "-q", "-b", "wave");
+    expect(await refusal()).toBe("accepted origin/develop");
+    commitConfig({ repo: { trunk: "side", remote: "elsewhere" } });
+    git(repo, "branch", "side");
+    commitFile("later.ts", "later\n");
+    expect(await refusal()).toContain("develop still names itself");
+  });
+
+  test("refuses when the trunk the default branch names moved to another, or is gone", async () => {
+    commitConfig({ repo: { trunk: "develop" }, landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "develop");
+    commitConfig({ repo: { trunk: "next" }, landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "next");
+    expect(await refusal()).toBe("accepted next");
+    git(repo, "checkout", "-q", "-b", "side");
+    commitConfig({ repo: { trunk: "side" }, landing: { mode: "merge" } });
+    expect(await refusal()).toContain("develop names next");
+    git(repo, "branch", "-D", "develop");
+    expect(await refusal()).toContain("main names develop");
+  });
+
+  test("without a config on the default branch, a former trunk that names itself still counts", async () => {
+    git(repo, "checkout", "-q", "-b", "develop");
+    commitConfig({ repo: { trunk: "develop" }, landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "wave");
+    commitConfig({ repo: { trunk: "side" }, landing: { mode: "merge" } });
+    git(repo, "branch", "side");
+    commitFile("later.ts", "later\n");
+    expect(await refusal()).toContain("develop still names itself");
+  });
+
   test("refuses a spec branch as trunk from a wave branch", async () => {
     commitConfig({ landing: { mode: "merge" } });
     git(repo, "checkout", "-q", "-b", "spec/7");
@@ -472,17 +519,12 @@ describe("loadTrustedRepoConfig", () => {
     expect(await refusal()).toBe("accepted develop");
   });
 
-  test("accepts a trunk whose config never named another, and a feature branch off a moved one", async () => {
+  test("accepts the first config of a repo, whatever trunk it names", async () => {
     git(repo, "checkout", "-q", "-b", "develop");
     commitConfig({ repo: { trunk: "develop" }, landing: { mode: "merge" } });
     expect(await refusal()).toBe("accepted develop");
-    git(repo, "checkout", "-q", "main");
-    commitConfig({ landing: { mode: "merge" } });
-    git(repo, "checkout", "-q", "-b", "next");
-    commitConfig({ repo: { trunk: "next" }, landing: { mode: "merge" } });
-    git(repo, "checkout", "-q", "-b", "feat/x");
-    commitFile("a.ts", "a\n");
-    expect(await refusal()).toBe("accepted next");
+    git(repo, "branch", "-m", "main", "legacy");
+    expect(await refusal()).toBe("accepted develop");
   });
 
   test("has no note when the checkout agrees with trunk", async () => {

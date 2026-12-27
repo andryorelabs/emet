@@ -681,6 +681,15 @@ describe("gate policy from the trusted base", () => {
     expect(result.errors.join(" ")).toContain("main still names itself");
   });
 
+  test("a wave that names a third branch holding its config gets no decision", async () => {
+    commitOnWave({ commands: { fullSuite: { run: "bun run test" } } }, { repo: { trunk: "side" } });
+    git("branch", "side");
+    commitFile("later.ts", "unreviewed\n");
+    const result = await runGate(args);
+    expect(result.exitCode).toBe(2);
+    expect(result.logs).toEqual([]);
+  });
+
   test("a wave cannot remove the full suite the final landing needs", async () => {
     commitOnWave({ commands: { fullSuite: { run: "bun run test" } } }, { commands: {} });
     const result = await runGate(args);
