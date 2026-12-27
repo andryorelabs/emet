@@ -104,3 +104,91 @@ Source: #1141 S24
 #### Scenario: Metrics report wall time by cause
 
 WHEN a wave waited 40 minutes for CI THEN the report attributes those minutes to CI.
+
+### Requirement: Token usage counts each API message once
+
+Source: #1167 S1
+
+`emet metrics` and `emet usage` count each API message once; tool blocks on repeated lines are still scanned.
+
+#### Scenario: Token usage counts each API message once
+
+- **WHEN** three lines repeat one message id
+- **THEN** its tokens and cost count once
+
+### Requirement: Metrics cover every role
+
+Source: #1167 S2
+
+`emet metrics` shows coordinator and reviewer tokens and cost, clipped to the run window, with an Opus 5.6 rate.
+
+#### Scenario: Metrics cover every role
+
+- **WHEN** a run has all three roles
+- **THEN** each appears with its cost
+
+### Requirement: Landing policy comes from the Trusted base
+
+Source: #1167 S3
+
+`gate`, `assess`, `land`, `spec-branch land`, `chain` and `selfcheck` read policy from the Trusted base (trunk, never the spec tip); absent there, the checkout's is used.
+
+#### Scenario: Landing policy comes from the Trusted base
+
+- **WHEN** a wave loosens review, gate, budgets, PR or full-suite config
+- **THEN** base values decide it; WHEN base says `pr.autoMerge: false` THEN the landing code does not merge
+
+### Requirement: Weakened checks raise the assess tier
+
+Source: #1167 S4
+
+`assess` answers `high` for diffs touching emet config, `.gitattributes`, host settings or hooks, agent standards files, lint/type/test config or package scripts, deleting a test, adding a skip/only marker, or removing more assertions than added.
+
+#### Scenario: Weakened checks raise the assess tier
+
+- **WHEN** a diff adds `test.skip(`
+- **THEN** the tier is `high` and `reasons` names it
+
+### Requirement: Irreversible changes wait for a person
+
+Source: #1167 S5
+
+A migration path or data-destroying SQL leaves the landing for a person (`landing.holdIrreversible`, default `true`).
+
+#### Scenario: Irreversible changes wait for a person
+
+- **WHEN** such a change has green CI
+- **THEN** the PR stays open, names the file and skips promote; WHEN the key is `false` THEN it merges as today
+
+### Requirement: Findings can be rejected
+
+Source: #1167 S6
+
+`emet review --reject <id> --why` marks a finding `rejected`, non-blocking and counted apart; user options and `intent_gap` cannot be rejected.
+
+#### Scenario: Findings can be rejected
+
+- **WHEN** F-002 is rejected
+- **THEN** the gate ignores it, even if re-reported, and the ledger keeps the reason
+
+### Requirement: The gate requires review evidence
+
+Source: #1167 S12
+
+Above `passive`, the gate needs a review ledger for the reviewed HEAD, takes the tier from the `assess` record, and holds if HEAD moved without a recheck.
+
+#### Scenario: The gate requires review evidence
+
+- **WHEN** no ledger exists for a medium ticket
+- **THEN** the gate holds instead of merging
+
+### Requirement: Review packages refuse conflict markers
+
+Source: #1167 S15
+
+`emet review-package` refuses a range whose added lines contain merge conflict markers, naming file and line.
+
+#### Scenario: Review packages refuse conflict markers
+
+- **WHEN** an added line starts with a conflict marker
+- **THEN** it exits non-zero with `file:line`

@@ -26,7 +26,9 @@
  * transcript whose mtime hasn't advanced in N minutes names a hung roster
  * member without needing to inspect the harness's own process/task state at
  * all — the same signal `findWorkerTranscripts` already reads for the
- * default report, just checked for silence instead of summarized.
+ * default report, just checked for silence instead of summarized. It also
+ * lists a worker whose latest 8 or more tool calls are one identical call and
+ * result as looping, however recent its last write; it only reports.
  */
 
 import { resolveAgentHost, type AgentHost } from "./agenthost";
@@ -485,6 +487,98 @@ async function defaultStatMtimeMs(path: string): Promise<number | null> {
   return stat.mtimeMs;
 }
 
+const LOOP_THRESHOLD = 8;
+
+export interface RepeatedCall {
+  readonly tool: string;
+  readonly count: number;
+}
+
+interface CallPair {
+  readonly tool: string;
+  readonly signature: string;
+}
+
+function parsedEvent(line: string): Record<string, unknown> | null {
+  try {
+    const event: unknown = JSON.parse(line);
+    return isObject(event) ? event : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A finished Codex tool item carries its call and result together; `id` is per occurrence. */
+function codexPair(event: Record<string, unknown>): CallPair | null {
+  const item = event.item;
+  if (event.type !== "item.completed" || !isObject(item)) return null;
+  if (item.type === "agent_message" || item.type === "reasoning") return null;
+  return {
+    tool: typeof item.type === "string" ? item.type : "unknown",
+    signature: JSON.stringify({ ...item, id: undefined }),
+  };
+}
+
+/** Call and result pairs of a Claude or Codex JSONL transcript, in result order. */
+function callPairs(transcriptText: string): CallPair[] {
+  const pending = new Map<string, CallPair>();
+  const pairs: CallPair[] = [];
+  for (const line of transcriptText.split("\n")) {
+    const event = parsedEvent(line);
+    if (!event) continue;
+    const completed = codexPair(event);
+    if (completed) pairs.push(completed);
+    for (const block of messageBlocks(event)?.blocks ?? []) {
+      if (!isObject(block)) continue;
+      if (block.type === "tool_use" && typeof block.id === "string") {
+        const tool = typeof block.name === "string" ? block.name : "unknown";
+        pending.set(block.id, { tool, signature: JSON.stringify([tool, block.input]) });
+      } else if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+        const call = pending.get(block.tool_use_id);
+        if (!call) continue;
+        const signature = JSON.stringify([call.signature, block.content, block.is_error === true]);
+        pairs.push({ tool: call.tool, signature });
+      }
+    }
+  }
+  return pairs;
+}
+
+/**
+ * The call the transcript is looping on: its latest pairs are identical at
+ * least {@link LOOP_THRESHOLD} times in a row. `null` once anything differs.
+ */
+export function findRepeatedCall(transcriptText: string): RepeatedCall | null {
+  const pairs = callPairs(transcriptText);
+  const latest = pairs.at(-1);
+  if (!latest) return null;
+  const lastDifferent = pairs.findLastIndex((pair) => pair.signature !== latest.signature);
+  const count = pairs.length - 1 - lastDifferent;
+  return count >= LOOP_THRESHOLD ? { tool: latest.tool, count } : null;
+}
+
+/** Prints every looping worker and returns how many there are; nothing is stopped. */
+async function reportLoopingTranscripts(paths: readonly string[]): Promise<number> {
+  const looping: string[] = [];
+  for (const path of paths) {
+    const file = Bun.file(path);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: output order follows path order
+    if (!(await file.exists())) continue;
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: one transcript in memory at a time
+    const repeated = findRepeatedCall(await file.text());
+    if (repeated) {
+      looping.push(
+        `  ${taskIdFromTranscriptPath(path)}  ${repeated.tool} repeated ${repeated.count} times with the same result  ${path}`,
+      );
+    }
+  }
+  if (looping.length > 0) {
+    console.log(`${BINARY}:usage --stalled: ${looping.length} subagent(s) looping (report only):`);
+    console.log(looping.join("\n"));
+  }
+  return looping.length;
+}
+
 /**
  * Checks each transcript's own mtime against `nowMs`, reporting every one
  * silent for longer than `thresholds.idleMinutes`, or
@@ -672,7 +766,8 @@ async function runTicketStalledMode(
 /**
  * `--stalled` mode: resolves the same coordinator session + worker-
  * transcript set the default report uses, then reports which ones have gone
- * silent past `staleMinutes`. Exits with code 1 when any are found, so a
+ * silent past `staleMinutes`, plus which ones are looping. Exits with code 1
+ * when any of either are found, so a
  * coordinator can branch on it directly instead of parsing stdout.
  */
 async function runStalledMode(thresholds: StalledThresholds, host: AgentHost): Promise<void> {
@@ -709,6 +804,10 @@ async function runStalledMode(thresholds: StalledThresholds, host: AgentHost): P
     undefined,
     readLastStepFor(host),
   );
+
+  if ((await reportLoopingTranscripts(workerFiles)) > 0) {
+    process.exitCode = 1;
+  }
 
   if (stalled.length === 0) {
     console.log(
