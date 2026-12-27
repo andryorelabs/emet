@@ -2,7 +2,7 @@
 title: Sicherheit
 description: Wie emet den Schaden begrenzt, den ein unbeaufsichtigter Lauf anrichten kann.
 seoTitle: Sicherheit in emet
-sourceHash: 359a25043b1d24d9
+sourceHash: a27537a0a3d55a65
 ---
 
 Wie emet den Schaden begrenzt, den ein unbeaufsichtigter Lauf anrichten kann. Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md). Eine Schwachstelle melden: siehe [SECURITY.md](../../.github/SECURITY.md).
@@ -29,13 +29,21 @@ Nur der Koordinator schreibt den Tracker ([ADR-0005](../adr/0005-coordinator-is-
 
 ## Was die Guards abdecken
 
-**`emet guard`** (`emet/src/guard-destructive.ts`) ist ein PreToolUse-Hook, der auf dem Host installiert ist. Er verweigert destruktive Shell-Befehle und SQL-Clients, sieht dabei durch Wrapper wie `env`, `sudo`, `timeout` und `xargs` hindurch und schützt das Lauf-Verzeichnis.
+**`emet guard`** (`emet/src/guard-destructive.ts`) ist ein PreToolUse-Hook, der auf dem Host installiert ist. Er verweigert destruktive Shell-Befehle und SQL-Clients, sieht dabei durch Wrapper wie `env`, `sudo`, `timeout` und `xargs` hindurch und schützt das Lauf-Verzeichnis. Worker auf Claude Code dürfen Bash im Hintergrund ausführen, weil der Host sie beim Ende benachrichtigt, und ein Worker, der anhält, um auf seinen eigenen Befehl zu warten, wird nicht als fertig erfasst. Codex-Worker erhalten keine Benachrichtigung, daher verweigert der Guard es ihnen.
 
 **`rm-guard`** (`.claude/hooks/rm-guard.ts`) ist der eigene PreToolUse-Hook dieses Repositories auf Bash. Er teilt einen Befehl an `;`, `&&`, `||`, Pipes und Zeilenumbrüchen, einschließlich Text innerhalb von `sh -c`, und verweigert jedes rekursive erzwungene `rm` (`-rf`, `-fr`, `-r -f`, `--recursive --force`), sofern nicht jedes Ziel strikt unterhalb von `/tmp` oder des Temp-Verzeichnisses des Betriebssystems liegt. Nichts innerhalb des Repositories steht auf der Liste, daher wird auch ein rekursives erzwungenes Löschen unter `.emet/` verweigert. Ziele mit `$`, Backticks oder `~` werden verweigert, weil sie sich nicht auflösen lassen.
 
 **Push-Sperren** in `.claude/settings.json` blockieren `git push origin main` und `git push origin develop` sowie die Formen `HEAD:main` und `HEAD:develop`. Der Git-Hook `pre-push` lehnt dieselben Refs und jeden Branch-Namen außerhalb der erlaubten Muster ab. Tag-Pushes sind erlaubt.
 
 **Rulesets** erzwingen dieselben Regeln auf GitHub: kein Löschen und kein Non-Fast-Forward auf `main` und `develop`, erforderliche Checks und geschützte `v*`-Tags. Siehe [development.md](../development.md#rulesets).
+
+## Was ein Lauf nicht lockern kann
+
+- **Richtlinie.** Gate und Landing-Befehle lesen die Konfiguration aus der vertrauenswürdigen Basis, nicht aus der geprüften Arbeit.
+- **Prüfungen.** Ein Diff, der das schwächt, was ihn beurteilt, etwa ein übersprungener Test oder eine geänderte Lint-Konfiguration, wird als `high` geprüft.
+- **Unumkehrbare Änderungen.** Eine Migration oder datenzerstörendes SQL wartet darauf, dass ein Mensch es mergt, außer `landing.holdIrreversible` ist `false`.
+
+Siehe [Review und Gates](review-and-gates.md) und [Landing](landing.md#irreversible-changes-wait-for-a-person).
 
 ## Was sie nicht abdecken
 

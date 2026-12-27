@@ -114,7 +114,13 @@ export const DEFAULT_FORGE_CONFIG: ForgeConfig = {
     afterSpec: "none",
   },
   interview: { research: true },
-  landing: { mode: "pr", unit: "spec", specMergeMethod: "merge", pushSpecBranch: true },
+  landing: {
+    mode: "pr",
+    unit: "spec",
+    specMergeMethod: "merge",
+    pushSpecBranch: true,
+    holdIrreversible: true,
+  },
   gate: { onHold: "fix-and-continue" },
   language: { conversation: "en", artifacts: "en" },
   pr: { autoMerge: true, mergeMethod: "squash", maxCiFixAttempts: 2 },
@@ -369,6 +375,9 @@ export interface ForgeConfig {
     readonly specMergeMethod: MergeMethod;
     /** Whether the spec branch is pushed to the remote. */
     readonly pushSpecBranch: boolean;
+    /** Whether a change with a migration path or data-destroying SQL leaves
+     * the landing for a person. */
+    readonly holdIrreversible: boolean;
   };
   readonly gate: {
     /** What `emet gate` does with open blocking findings: `fix-and-continue`
@@ -985,6 +994,11 @@ function validateAndMerge(
   if (typeof pushSpecBranch !== "boolean") {
     return { ok: false, reason: '"landing.pushSpecBranch" must be a boolean' };
   }
+  const holdIrreversible =
+    landingSection.holdIrreversible ?? DEFAULT_FORGE_CONFIG.landing.holdIrreversible;
+  if (typeof holdIrreversible !== "boolean") {
+    return { ok: false, reason: '"landing.holdIrreversible" must be a boolean' };
+  }
 
   const gateSection = isRecord(raw.gate) ? raw.gate : {};
   const gateOnHold = gateSection.onHold ?? DEFAULT_FORGE_CONFIG.gate.onHold;
@@ -1197,7 +1211,13 @@ function validateAndMerge(
       ...(validateSection.coupledSurfaces === undefined
         ? {}
         : { validate: { coupledSurfaces: validateSection.coupledSurfaces } }),
-      landing: { mode: landingMode, unit: landingUnit, specMergeMethod, pushSpecBranch },
+      landing: {
+        mode: landingMode,
+        unit: landingUnit,
+        specMergeMethod,
+        pushSpecBranch,
+        holdIrreversible,
+      },
       gate: { onHold: gateOnHold },
       language: { conversation: languageConversation, artifacts: languageArtifacts },
       pr: { autoMerge, mergeMethod, maxCiFixAttempts },

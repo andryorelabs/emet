@@ -2,7 +2,7 @@
 title: 评审与关卡
 description: 双重评审和关卡如何决定工作能否落地。
 seoTitle: emet 中的评审与关卡
-sourceHash: 6efa20526c00a453
+sourceHash: 12f8825c1bb79b9a
 ---
 
 双重评审和关卡如何决定工作能否落地。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。
@@ -16,6 +16,8 @@ sourceHash: 6efa20526c00a453
 - `passive`：仅文档的 diff。不运行评审者。
 - `medium`：普通的源码变更。运行一个评审者。
 - `high`：diff 触及风险较高的领域，例如身份验证、支付、CI、迁移或危险的汇点。这些波次会获得 **Dual review**（双重评审）。
+
+修改了用来评判自身的内容的 diff 也属于 `high`：emet 配置、`.gitattributes`、宿主设置或 hook、代理规范文件、lint、类型或测试配置、`package.json` 脚本、被删除的测试、新增的 skip 或 only 标记，或删除的断言多于新增的断言。重命名测试不算删除。原因中会说明发现了什么。
 
 ## 高风险层级的双重评审
 
@@ -32,6 +34,7 @@ CLI 会核实评审者所声称的内容：
 - **Coverage verdicts。** 对于每条需求，评审者给出 met、partial 或 unmet。`met` 必须指明一个测试。`met` 所指的测试文件或测试名缺失，或者某条需求没有结论，就会变成一个未处理的 `verification-gap` 问题。CLI 自己不运行任何测试；由集成分支上的完整测试套件来运行。
 - **既有问题。** 对于波次没有添加或修改的行上的问题，会被报告，但绝不阻塞关卡。
 - **用户选项。** 你明确选择的需求会被标记为用户选项。针对它的问题在每个层级和严重程度下都会阻塞，即使在未改动的行上也是如此，并且会带来一轮修复，而不是本身就导致停止。
+- **被驳回的发现。** `emet review --ticket <t> --reject <id> --why <reason>` 将一条发现标记为 `rejected`。它不再阻塞，单独计数，再次上报时仍被忽略，账本会保留原因。用户选项和 `intent_gap` 类发现不能驳回。
 
 ## 由关卡决定
 
@@ -41,6 +44,14 @@ CLI 会核实评审者所声称的内容：
 - `hold`：缺少 emet 自己能解决的东西，例如它能修复的问题或仍在运行的检查。
 - `stop`：运行继续之前需要由人来裁决。
 - `defer`：该工单失败次数过多；它被搁置，波次的其余部分继续。
+
+高于 `passive` 级别时，门禁需要针对已评审提交的评审账本。级别取自 `emet assess` 写下的记录，而不是调用方；如果评审之后 `HEAD` 移动且未经复查，门禁会暂缓。
+
+## 策略来自可信基准
+
+`emet gate`、`assess`、`land`、`spec-branch land`、`chain` 和 `self-check` 从**可信基准**（Trusted base）读取 `emet.config.json`：即主干版本（`<remote>/<trunk>`，当 `landing.mode` 为 `merge` 时为本地主干），绝不是 spec 分支的末端。因此，一个波次无法放宽用来评判它的评审、门禁、预算、拉取请求或完整测试套件设置。
+
+只有当可信基准中没有配置时，才使用检出目录中的配置，所以配置改动在落地到主干之后才生效。参见 [ADR-0054](../adr/0054-gate-reads-policy-from-the-trusted-base.md)。
 
 ## 修复轮
 

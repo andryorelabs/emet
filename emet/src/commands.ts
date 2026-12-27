@@ -492,6 +492,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       val("--head", "head ref of the range"),
       val("--risk-line", "the worker's Risk line to weigh"),
       bool("--quick", "report quickRejected and exit 1 when the tier is high"),
+      val("--run", "run id to record the tier and commits under, for the gate"),
     ],
     examples: ["emet assess --base develop --head HEAD"],
     run: runModule("assess"),

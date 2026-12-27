@@ -14,6 +14,7 @@ import path from "node:path";
 
 import { run } from "./gate";
 import { appendEvent, readJournalSegments } from "./journal";
+import { isObject } from "./narrow";
 
 interface Captured {
   logs: string[];
@@ -37,6 +38,12 @@ beforeEach(() => {
   mkdirSync(path.join(runDirectory, "verify"), { recursive: true });
   previousDirectory = process.cwd();
   process.chdir(root);
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "T");
+  commitFile("README.md", "start\n");
+  for (const runId of ["r1", "emet700w1111111", "emet700w2111111"]) assessed("medium", { runId });
+  reviewed();
 });
 
 afterEach(() => {
@@ -52,6 +59,47 @@ afterEach(() => {
 function writeJson(file: string, value: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(value));
+}
+
+function git(...args: string[]): string {
+  const result = Bun.spawnSync(["git", "-C", root, ...args]);
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`);
+  return result.stdout.toString().trim();
+}
+
+function commitFile(file: string, content: string): string {
+  writeFileSync(path.join(root, file), content);
+  git("add", file);
+  git("commit", "-q", "-m", `change ${file}`);
+  return git("rev-parse", "HEAD");
+}
+
+function assessed(
+  tier: string,
+  options: { runId?: string; head?: string; base?: string } = {},
+): void {
+  const { runId = "r1", head = git("rev-parse", "HEAD") } = options;
+  const { base = git("rev-parse", "main") } = options;
+  writeJson(path.join(root, ".emet", "runs", runId, "assess.json"), {
+    tier,
+    head,
+    base,
+    irreversible: [],
+  });
+}
+
+function ledgerPath(ticket = "CLA-1"): string {
+  return path.join(root, ".emet", "review", `${ticket}.json`);
+}
+
+function reviewed(ledger: Record<string, unknown> = {}, ticket = "CLA-1"): void {
+  writeJson(ledgerPath(ticket), {
+    rounds: 1,
+    fixRounds: 0,
+    head: git("rev-parse", "HEAD"),
+    findings: [],
+    ...ledger,
+  });
 }
 
 async function runGate(argv: string[]): Promise<Captured> {
@@ -284,7 +332,10 @@ describe("gate run()", () => {
 
   test("a ledger without a findings array counts as no findings", async () => {
     writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
-    writeJson(path.join(root, ".emet", "review", "CLA-1.json"), { rounds: "x" });
+    writeJson(path.join(root, ".emet", "review", "CLA-1.json"), {
+      rounds: 1,
+      head: git("rev-parse", "HEAD"),
+    });
     const result = await runGate(["CLA-1", "--run", "r1", "--ci", "pass"]);
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ decision: "merge" });
   });
@@ -412,5 +463,261 @@ describe("gate run()", () => {
     writeJson(path.join(root, "emet.config.json"), { gate: { onHold: "stop" } });
     const result = await runGate(["CLA-1", "--run", "r1", "--ci", "pass"]);
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ decision: "stop" });
+  });
+});
+
+describe("gate review evidence", () => {
+  const args = ["CLA-1", "--run", "r1", "--ci", "pass"];
+
+  async function decision(argv: string[] = args): Promise<{ decision: string; reason: string }> {
+    const result = await runGate(argv);
+    expect(result.errors).toEqual([]);
+    const parsed: unknown = JSON.parse(result.logs[0] ?? "");
+    if (!isObject(parsed) || !Array.isArray(parsed.reasons)) throw new Error("no decision printed");
+    return { decision: String(parsed.decision), reason: parsed.reasons.join("; ") };
+  }
+
+  beforeEach(() => {
+    writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
+    git("checkout", "-q", "-b", "feat/wave");
+    commitFile("a.ts", "one\n");
+    assessed("medium");
+    reviewed();
+  });
+
+  test("a medium ticket without a review ledger holds", async () => {
+    rmSync(ledgerPath());
+    const result = await decision();
+    expect(result.decision).toBe("hold");
+    expect(result.reason).toContain("no review ledger for CLA-1");
+  });
+
+  test("a ledger that holds only a ruling is not a review", async () => {
+    reviewed({ rounds: 0 });
+    expect((await decision()).reason).toContain("no review ledger");
+  });
+
+  test("a passive tier needs no ledger, but only for the assessed commit", async () => {
+    rmSync(ledgerPath());
+    assessed("passive");
+    expect((await decision()).decision).toBe("merge");
+    commitFile("b.ts", "later\n");
+    const moved = await decision();
+    expect(moved.decision).toBe("hold");
+    expect(moved.reason).toContain("run emet assess again");
+  });
+
+  test("--tier cannot lower the recorded tier", async () => {
+    assessed("high");
+    reviewed({ findings: [{ status: "open", severity: "major" }] });
+    const result = await decision([...args, "--tier", "passive"]);
+    expect(result.decision).toBe("hold");
+    expect(result.reason).toContain("at tier high");
+  });
+
+  test("--tier can raise the recorded tier", async () => {
+    rmSync(ledgerPath());
+    assessed("passive");
+    expect((await decision([...args, "--tier", "medium"])).reason).toContain("no review ledger");
+  });
+
+  test("a run without an assess record holds, whatever --tier says", async () => {
+    rmSync(path.join(runDirectory, "assess.json"));
+    const result = await decision([...args, "--tier", "passive"]);
+    expect(result.decision).toBe("hold");
+    expect(result.reason).toContain("no assess record for run r1");
+  });
+
+  test("a malformed assess record is an error, not a decision", async () => {
+    assessed("medium", { head: "feat/wave" });
+    const result = await runGate(args);
+    expect(result.exitCode).toBe(2);
+    expect(result.errors[0]).toContain("malformed assess record");
+  });
+
+  test("a ledger written before the reviewed commit was recorded holds", async () => {
+    reviewed({ head: undefined });
+    const result = await decision();
+    expect(result.decision).toBe("hold");
+    expect(result.reason).toContain("names no reviewed commit");
+  });
+
+  test("a commit after the review holds until a recheck covers it", async () => {
+    commitFile("a.ts", "two\n");
+    const moved = await decision();
+    expect(moved.decision).toBe("hold");
+    expect(moved.reason).toContain("HEAD moved");
+    reviewed({ fixRounds: 1 });
+    expect((await decision()).decision).toBe("merge");
+  });
+
+  test("a recheck recorded on another ticket of the wave covers the fix", async () => {
+    commitFile("a.ts", "two\n");
+    reviewed({ fixRounds: 1 }, "CLA-2");
+    writeFileSync(ledgerPath("CLA-3"), "not json");
+    expect((await decision()).decision).toBe("merge");
+  });
+
+  test("a rejected finding does not block", async () => {
+    reviewed({ findings: [{ status: "rejected", severity: "blocker", rejectReason: "wrong" }] });
+    expect((await decision()).decision).toBe("merge");
+  });
+
+  test("integration and trunk-sync merges do not move HEAD", async () => {
+    git("checkout", "-q", "-b", "spec/7", "main");
+    git("merge", "-q", "--no-ff", "-m", "integrate", "feat/wave");
+    git("checkout", "-q", "main");
+    commitFile("trunk.ts", "trunk\n");
+    git("checkout", "-q", "spec/7");
+    git("merge", "-q", "--no-ff", "-m", "sync", "main");
+    expect((await decision()).decision).toBe("merge");
+  });
+
+  test("a merge that carries its own edit moves HEAD", async () => {
+    git("checkout", "-q", "-b", "spec/7", "main");
+    git("merge", "-q", "--no-ff", "--no-commit", "feat/wave");
+    writeFileSync(path.join(root, "a.ts"), "edited in the merge\n");
+    git("add", "a.ts");
+    git("commit", "-q", "-m", "integrate");
+    expect((await decision()).reason).toContain("HEAD moved");
+  });
+
+  test("a squash landing still holds the reviewed work; a trunk without it does not", async () => {
+    git("checkout", "-q", "main");
+    const before = await decision();
+    expect(before.decision).toBe("hold");
+    expect(before.reason).toContain("does not hold the reviewed commit");
+    git("merge", "-q", "--squash", "feat/wave");
+    git("commit", "-q", "-m", "squashed");
+    expect((await decision()).decision).toBe("merge");
+  });
+
+  test("a later passive wave does not move HEAD for an earlier ticket", async () => {
+    const head = commitFile("notes.md", "docs\n");
+    assessed("passive", { runId: "r2", head });
+    expect((await decision()).decision).toBe("merge");
+  });
+
+  test("a later reviewed wave does not move HEAD for an earlier passive ticket", async () => {
+    git("checkout", "-q", "-b", "spec/7", "main");
+    rmSync(ledgerPath());
+    commitFile("notes.md", "docs\n");
+    assessed("passive");
+    const tip = git("rev-parse", "HEAD");
+    commitFile("b.ts", "code\n");
+    assessed("medium", { runId: "r2", base: tip });
+    reviewed({ base: tip }, "CLA-2");
+    expect((await decision()).decision).toBe("merge");
+  });
+
+  test.each([
+    ["passive assessment", "passive"],
+    ["review", "medium"],
+  ])("a later %s covers only its own range", async (_label, tier) => {
+    const unreviewed = commitFile("b.ts", "eval(x)\n");
+    expect((await decision()).decision).toBe("hold");
+    commitFile("notes.md", "docs\n");
+    assessed(tier, { runId: "r2", base: unreviewed });
+    if (tier === "medium") reviewed({ base: unreviewed }, "CLA-2");
+    const result = await decision();
+    expect(result.decision).toBe("hold");
+    expect(result.reason).toContain("HEAD moved");
+  });
+
+  test("assessing only the last commit as passive does not replace the review", async () => {
+    rmSync(ledgerPath());
+    const base = git("rev-parse", "HEAD");
+    commitFile("notes.md", "docs\n");
+    assessed("passive", { base });
+    expect((await decision()).decision).toBe("hold");
+  });
+
+  test("a passive base outside this history vouches for nothing", async () => {
+    rmSync(ledgerPath());
+    const base = git("commit-tree", "HEAD^{tree}", "-m", "same content, other history");
+    commitFile("notes.md", "docs\n");
+    assessed("passive", { base });
+    expect((await decision()).decision).toBe("hold");
+  });
+
+  test("outside a repository with commits nothing can be proven", async () => {
+    rmSync(path.join(root, ".git"), { recursive: true });
+    expect((await decision()).reason).toContain("HEAD cannot be resolved");
+  });
+});
+
+function commitOnWave(trunkConfig: object, waveConfig: object): void {
+  commitFile("emet.config.json", JSON.stringify(trunkConfig));
+  git("checkout", "-q", "-b", "feat/wave");
+  commitFile("emet.config.json", JSON.stringify(waveConfig));
+  assessed("medium");
+  reviewed();
+}
+
+describe("gate policy from the trusted base", () => {
+  const args = ["CLA-1", "--run", "r1", "--ci", "pass"];
+
+  beforeEach(() => {
+    writeJson(path.join(runDirectory, "verify", "CLA-1.json"), { ok: true });
+  });
+
+  test("a wave cannot raise its own budgets", async () => {
+    commitOnWave({ budgets: { fixRounds: 1 } }, { budgets: { fixRounds: 9 } });
+    reviewed({ fixRounds: 1, findings: [{ status: "open", severity: "blocker" }] });
+    const result = await runGate(args);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ decision: "stop" });
+    expect(result.errors.join(" ")).toContain("differs from main");
+  });
+
+  test("a wave that names its own branch as trunk gets no decision", async () => {
+    commitOnWave(
+      { commands: { fullSuite: { run: "bun run test" } } },
+      { repo: { trunk: "feat/wave" } },
+    );
+    commitFile("later.ts", "unreviewed\n");
+    const result = await runGate(args);
+    expect(result.exitCode).toBe(2);
+    expect(result.logs).toEqual([]);
+    expect(result.errors.join(" ")).toContain("main still names itself");
+  });
+
+  test("a wave that names a third branch holding its config gets no decision", async () => {
+    commitOnWave({ commands: { fullSuite: { run: "bun run test" } } }, { repo: { trunk: "side" } });
+    git("branch", "side");
+    commitFile("later.ts", "unreviewed\n");
+    const result = await runGate(args);
+    expect(result.exitCode).toBe(2);
+    expect(result.logs).toEqual([]);
+  });
+
+  test("a wave cannot remove the full suite the final landing needs", async () => {
+    commitOnWave({ commands: { fullSuite: { run: "bun run test" } } }, { commands: {} });
+    const result = await runGate(args);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
+      decision: "hold",
+      reasons: [expect.stringContaining("integration result is missing")],
+    });
+  });
+
+  test("merge mode reads local trunk, not the remote's", async () => {
+    commitOnWave({ landing: { mode: "merge" }, gate: { onHold: "stop" } }, {});
+    git("update-ref", "refs/remotes/origin/main", "main~1");
+    reviewed({ rounds: 9, findings: [{ status: "open", severity: "blocker" }] });
+    writeJson(path.join(root, "emet.config.json"), { landing: { mode: "merge" } });
+    const result = await runGate(args);
+    expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
+      decision: "stop",
+      reasons: [expect.stringContaining("review rounds exhausted")],
+    });
+  });
+
+  test("an invalid config on trunk is an error", async () => {
+    commitFile("emet.config.json", "{");
+    git("checkout", "-q", "-b", "feat/wave");
+    commitFile("emet.config.json", "{}");
+    const result = await runGate(args);
+    expect(result.exitCode).toBe(2);
+    expect(result.logs).toEqual([]);
+    expect(result.errors.join(" ")).toContain("main:emet.config.json is not valid JSON");
   });
 });

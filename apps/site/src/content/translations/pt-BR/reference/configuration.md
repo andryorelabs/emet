@@ -229,6 +229,7 @@ Lido apenas quando `agentHost` é `"codex"`. Todas as chaves são opcionais. O e
 - `unit` (padrão `spec`): `spec` integra cada onda na branch `spec/<id>` com `emet spec-branch integrate` e aterrissa o spec uma única vez com `emet spec-branch land`; `wave` aterrissa cada onda sozinha, como antes. Qualquer outro valor falha ao carregar com `"landing.unit" must be one of spec|wave`. `spec` exige `worktree.baseRef: "head"` nas configurações do Claude Code (uma configuração do harness, não uma chave do emet), que `emet preflight` e `emet doctor` verificam. Veja o [ADR-0037](../adr/0037-landing-per-spec.md).
 - `specMergeMethod` (padrão `merge`): como o PR do spec é mesclado: `merge`, `squash` ou `rebase`. `merge` mantém um commit de merge por onda, então uma onda pode ser revertida; `squash` e `rebase` servem para um tronco que não permite commits de merge, ao custo dessa reversão. Ele ignora `pr.mergeMethod`. `emet doctor` avisa quando as configurações do repositório ou o ruleset do tronco não permitem o método escolhido.
 - `pushSpecBranch` (padrão `true`): faz push de `spec/<id>` após cada `emet spec-branch integrate`, sem abrir um PR. Defina `false` para manter a branch local até a aterrissagem final.
+- `holdIrreversible` (padrão `true`): uma mudança com um caminho de migração ou SQL que destrói dados deixa a aterrissagem para uma pessoa, mesmo com a CI verde: o PR continua aberto, o arquivo é indicado e a promoção é pulada. Uma pessoa aprova fazendo o merge do PR. Com `unit` `spec`, as ondas continuam sendo integradas e só a aterrissagem final espera; com `unit` `wave`, o gate para; com `mode` `merge`, `emet land` se recusa sem `--allow-irreversible`. Use `false` para aterrissar essas mudanças como qualquer outra.
 
 ## tracker
 
@@ -345,14 +346,14 @@ emet config set landing.mode=merge       # validated against the catalog and the
 emet config set landing.mode=merge --dry-run
 ```
 
-| Menu section | Keys                                                                                                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracker      | [`tracker.kind`](#tracker)                                                                                                                                           |
-| Branches     | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
-| Landing      | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
-| Self-check   | [`commands.selfCheck`](#commands)                                                                                                                                    |
-| Schema       | [`schema.ownedPaths`](#schema)                                                                                                                                       |
-| Concurrency  | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+| Menu section | Keys                                                                                                                                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tracker      | [`tracker.kind`](#tracker)                                                                                                                                                                                   |
+| Branches     | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                                                              |
+| Landing      | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`landing.holdIrreversible`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check   | [`commands.selfCheck`](#commands)                                                                                                                                                                            |
+| Schema       | [`schema.ownedPaths`](#schema)                                                                                                                                                                               |
+| Concurrency  | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                                                                       |
 
 Os valores de lista vão para `config set` separados por vírgula, por exemplo `commands.selfCheck="bun run check,bun run test"`. Um valor que o catálogo ou o loader de configuração rejeita sai com `2`, lista os valores permitidos e não grava nada.
 

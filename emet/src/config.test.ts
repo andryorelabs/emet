@@ -128,7 +128,13 @@ describe("loadForgeConfig", () => {
       deploy: {
         check: { command: "curl -f x", retries: 3, intervalSeconds: 5, timeoutSeconds: 60 },
       },
-      landing: { mode: "merge", unit: "wave", specMergeMethod: "merge", pushSpecBranch: false },
+      landing: {
+        mode: "merge",
+        unit: "wave",
+        specMergeMethod: "merge",
+        pushSpecBranch: false,
+        holdIrreversible: false,
+      },
       gate: { onHold: "stop" },
       language: { conversation: "es", artifacts: "fr" },
       pr: { autoMerge: false, mergeMethod: "merge", maxCiFixAttempts: 3 },
@@ -258,6 +264,11 @@ describe("loadForgeConfig", () => {
       /"landing.pushSpecBranch" must be a boolean/,
     ],
     [
+      "landing.holdIrreversible",
+      { landing: { holdIrreversible: "no" } },
+      /"landing.holdIrreversible" must be a boolean/,
+    ],
+    [
       "gate.onHold",
       { gate: { onHold: "continue" } },
       /"gate.onHold" must be one of fix-and-continue\|stop/,
@@ -293,7 +304,12 @@ describe("loadForgeConfig", () => {
 
   test("landing.mode defaults to pr and accepts merge", async () => {
     await writeConfig({});
-    const defaults = { unit: "spec", specMergeMethod: "merge", pushSpecBranch: true } as const;
+    const defaults = {
+      unit: "spec",
+      specMergeMethod: "merge",
+      pushSpecBranch: true,
+      holdIrreversible: true,
+    } as const;
     expect(configOf(await loadForgeConfig(repoRoot)).landing).toEqual({ mode: "pr", ...defaults });
     await writeConfig({ landing: { mode: "merge" } });
     expect(configOf(await loadForgeConfig(repoRoot)).landing).toEqual({
@@ -306,7 +322,10 @@ describe("loadForgeConfig", () => {
       unit: "wave",
       specMergeMethod: "merge",
       pushSpecBranch: false,
+      holdIrreversible: true,
     });
+    await writeConfig({ landing: { holdIrreversible: false } });
+    expect(configOf(await loadForgeConfig(repoRoot)).landing.holdIrreversible).toBe(false);
   });
 
   test.each(["merge", "squash", "rebase"] as const)(

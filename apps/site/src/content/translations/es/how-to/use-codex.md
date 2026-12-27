@@ -2,7 +2,7 @@
 title: Ejecutar emet en Codex
 description: "Usa Codex como Agent host de emet: instala emet, configura agentHost, aprueba una sola vez y conoce los límites."
 seoTitle: Ejecutar emet en Codex
-sourceHash: 71c6c7d0686a6725
+sourceHash: 55529ca03a718486
 ---
 
 Ejecuta el pipeline de emet en Codex CLI en lugar de Claude Code. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md); el producto en el que se ejecuta una corrida es el **Agent host**. Volver al [índice de la documentación](../README.md).
@@ -85,9 +85,9 @@ Con la instalación independiente, los hooks son entradas normales en `hooks.jso
 
 :::steps
 
-1. Ejecuta `emet doctor .`. En el host de Codex informa de un `codex` anterior a `codex.minVersion`, de una bandera `--json` o `--output-schema` ausente en `codex exec`, de hooks sin confianza y de un `mattpocock-skills` faltante.
+1. Ejecuta `emet doctor .`. En el host de Codex informa de una bandera `--json` o `--output-schema` ausente en `codex exec`, de hooks sin confianza y de un `mattpocock-skills` faltante.
 2. Corrige lo que informe con la entrada correspondiente de [Solución de problemas](../troubleshooting.md#host-de-codex) y vuelve a ejecutarlo hasta que no informe fallos.
 
 :::
 
-Límites conocidos: el esfuerzo `ultra` nunca se envía y se rechaza en la configuración, y `codex.sandbox` es `danger-full-access` por defecto para que los workers puedan hacer commit; defínelo como `"workspace-write"` para conservar el sandbox, y los workers entonces no pueden hacer commit. Consulta [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) y el [informe de la sonda](../research/codex-probe-report.md).
+Límites conocidos: el esfuerzo `ultra` nunca se envía y se rechaza en la configuración, y `codex.sandbox` es `danger-full-access` por defecto para que los workers puedan hacer commit; defínelo como `"workspace-write"` para conservar el sandbox, y los workers entonces no pueden hacer commit. Los workers de Codex no pueden ejecutar Bash en segundo plano, ya que no reciben aviso de finalización; `emet guard` lo deniega. Consulta [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) y el [informe de la sonda](../research/codex-probe-report.md).
