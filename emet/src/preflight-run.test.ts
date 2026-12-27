@@ -747,6 +747,40 @@ describe("preflight run (spec branch Phase 5 records)", () => {
     expect(fixture.errors.join("\n")).toContain("Phase 5 records are not on main");
   });
 
+  test("fails when spec/42 is ahead of HEAD, with a fix that works while another worktree holds it", async () => {
+    useLandingUnit("spec");
+    integrateAdrOnSpecBranch();
+    runGit(fixture.repo, "switch", "-q", "main");
+    const holder = path.join(mkdtempSync(path.join(tmpdir(), "preflight-holder-")), "spec");
+    runGit(fixture.repo, "worktree", "add", "-q", holder, "spec/42");
+    await run(["--run", "emet42w2135700"]);
+    expect(process.exitCode).toBe(1);
+    expect(fixture.errors.join("\n")).toContain(
+      "HEAD (main) is not at the tip of spec/42 — dispatch from the spec tip so workers contain earlier waves. Fix: git switch --detach spec/42",
+    );
+    runGit(fixture.repo, "switch", "-q", "--detach", "spec/42");
+    fixture.errors.length = 0;
+    await run(["--run", "emet42w2135700"]);
+    expect(fixture.errors.join("\n")).not.toContain("tip of spec/42");
+  });
+
+  test("fails when HEAD is ahead of spec/42", async () => {
+    useLandingUnit("spec");
+    runGit(fixture.repo, "branch", "spec/42");
+    runGit(fixture.repo, "commit", "-q", "--allow-empty", "-m", "ahead");
+    await run(["--run", "emet42w1135700"]);
+    expect(process.exitCode).toBe(1);
+    expect(fixture.errors.join("\n")).toContain("HEAD (main) is not at the tip of spec/42");
+  });
+
+  test("ignores the spec tip under landing.unit wave", async () => {
+    useLandingUnit("wave");
+    runGit(fixture.repo, "branch", "spec/42");
+    runGit(fixture.repo, "commit", "-q", "--allow-empty", "-m", "ahead");
+    await run(["--run", "emet42w1135700"]);
+    expect(fixture.errors.join("\n")).not.toContain("tip of spec/42");
+  });
+
   test("names spec-branch sync when trunk moved past spec/42", async () => {
     useLandingUnit("spec");
     runGit(fixture.repo, "switch", "-q", "-c", "spec/42");
