@@ -89,6 +89,14 @@ describe("CONFIG_CATALOG", () => {
 });
 
 describe("findKey and sectionOf", () => {
+  test("offer the irreversible-change hold as a landing boolean that is on by default", () => {
+    expect(findKey("landing.holdIrreversible")).toMatchObject({
+      section: "landing",
+      type: "boolean",
+      default: true,
+    });
+  });
+
   test("find a catalog key and its section", () => {
     expect(findKey("tracker.kind")?.type).toBe("enum");
     expect(sectionOf("landing.unit")).toBe("landing");

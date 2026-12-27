@@ -237,6 +237,7 @@ Lu uniquement quand `agentHost` vaut `"codex"`. Toutes les clés sont facultativ
 - `unit` (par défaut `spec`) : `spec` intègre chaque vague dans la branche `spec/<id>` avec `emet spec-branch integrate` et fait atterrir la spec une fois avec `emet spec-branch land` ; `wave` fait atterrir chaque vague seule, comme avant. Toute autre valeur échoue au chargement avec `"landing.unit" must be one of spec|wave`. `spec` exige `worktree.baseRef: "head"` dans les réglages de Claude Code (un réglage du harnais, pas une clé emet), que `emet preflight` et `emet doctor` vérifient. Voir l'[ADR-0037](../adr/0037-landing-per-spec.md).
 - `specMergeMethod` (par défaut `merge`) : la manière dont la PR de la spec est fusionnée : `merge`, `squash` ou `rebase`. `merge` garde un commit de merge par vague, de sorte qu'une vague peut être annulée ; `squash` et `rebase` conviennent à une branche principale qui n'autorise aucun commit de merge, au prix de cette annulation. Il ignore `pr.mergeMethod`. `emet doctor` avertit lorsque les réglages du dépôt ou le ruleset de la branche principale n'autorisent pas la méthode choisie.
 - `pushSpecBranch` (par défaut `true`) : pousse `spec/<id>` après chaque `emet spec-branch integrate`, sans ouvrir de PR. Mettez `false` pour garder la branche locale jusqu'à l'atterrissage final.
+- `holdIrreversible` (par défaut `true`) : un changement comportant un chemin de migration ou du SQL destructeur de données laisse l'atterrissage à une personne, même avec une CI au vert : la PR reste ouverte, le fichier est nommé et la promotion est ignorée. Une personne l'approuve en fusionnant la PR. Avec `unit` `spec`, les vagues continuent de s'intégrer et seul l'atterrissage final attend ; avec `unit` `wave`, le gate s'arrête ; avec `mode` `merge`, `emet land` refuse sans `--allow-irreversible`. Mettez `false` pour faire atterrir ces changements comme les autres.
 
 ## tracker
 
@@ -343,14 +344,14 @@ emet config set landing.mode=merge       # validated against the catalog and the
 emet config set landing.mode=merge --dry-run
 ```
 
-| Section du menu | Clés                                                                                                                                                                 |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracker         | [`tracker.kind`](#tracker)                                                                                                                                           |
-| Branches        | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
-| Landing         | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
-| Self-check      | [`commands.selfCheck`](#commands)                                                                                                                                    |
-| Schema          | [`schema.ownedPaths`](#schema)                                                                                                                                       |
-| Concurrency     | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+| Section du menu | Clés                                                                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tracker         | [`tracker.kind`](#tracker)                                                                                                                                                                                   |
+| Branches        | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                                                              |
+| Landing         | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`landing.holdIrreversible`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check      | [`commands.selfCheck`](#commands)                                                                                                                                                                            |
+| Schema          | [`schema.ownedPaths`](#schema)                                                                                                                                                                               |
+| Concurrency     | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                                                                       |
 
 Les valeurs de liste sont passées à `config set` séparées par des virgules, par exemple `commands.selfCheck="bun run check,bun run test"`. Une valeur que le catalogue ou le chargeur de configuration rejette termine avec le code `2`, liste les valeurs autorisées et n'écrit rien.
 
