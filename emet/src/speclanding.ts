@@ -223,6 +223,8 @@ async function landByPullRequest(
     root,
     "pr",
     "list",
+    "--base",
+    config.repo.trunk,
     "--head",
     state.branch,
     "--state",

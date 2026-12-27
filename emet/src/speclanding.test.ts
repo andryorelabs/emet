@@ -330,10 +330,11 @@ async function landWithStub(
     git(repo, "push", "-q", "origin", "main");
     git(repo, "fetch", "-q", "origin");
     const callsFile = path.join(binDirectory, "calls.log");
+    writeFileSync(callsFile, "");
     const stub = path.join(binDirectory, "gh");
     writeFileSync(
       stub,
-      `#!/bin/sh\nprintf '%s\\n---\\n' "$*" >> "${callsFile}"\nif [ "$1 $2" = "pr list" ]; then echo '${existingUrl}'; exit ${listExit}; fi\nif [ "$1 $2" = "pr create" ]; then echo https://github.com/o/r/pull/9; fi\nif [ "$1 $2" = "pr view" ]; then echo '${checksExit === 0 ? PASSING_ROLLUP : FAILING_ROLLUP}'; fi\n`,
+      `#!/bin/sh\nprintf '%s\\n---\\n' "$*" >> "${callsFile}"\ncase "$*" in *"--base main"*) ;; *"--base "*) [ "$2" = list ]; exit $?;; esac\nif [ "$1 $2" = "pr list" ]; then echo '${existingUrl}'; exit ${listExit}; fi\nif [ "$1 $2" = "pr create" ]; then echo https://github.com/o/r/pull/9; fi\nif [ "$1 $2" = "pr view" ]; then echo '${checksExit === 0 ? PASSING_ROLLUP : FAILING_ROLLUP}'; fi\n`,
     );
     chmodSync(stub, 0o755);
     process.env.PATH = `${binDirectory}:${originalPath ?? ""}`;
@@ -346,6 +347,15 @@ async function landWithStub(
     rmSync(remote, { recursive: true, force: true });
     rmSync(binDirectory, { recursive: true, force: true });
   }
+}
+
+function commitPolicy(branch: string, trunk: string): void {
+  git(repo, "checkout", "-q", "-B", branch, "main");
+  writeFileSync(
+    path.join(repo, "emet.config.json"),
+    JSON.stringify({ version: 1, repo: { trunk }, pr: { autoMerge: true } }),
+  );
+  git(repo, "commit", "-q", "-am", `policy of ${branch}`);
 }
 
 describe("land in pr mode edge cases", () => {
@@ -392,6 +402,35 @@ describe("land in pr mode edge cases", () => {
     expect(err).toContain("https://github.com/o/r/pull/9 stays open");
     expect(err).toContain("config in this checkout differs from origin/main");
     expect(readJournalSegments().events.some((event) => event.kind === "spec.land")).toBe(false);
+  });
+
+  test("a checkout trunk that names itself never merges the open PR into the real trunk", async () => {
+    const openPullRequest = "https://github.com/o/r/pull/5";
+    const { calls, code } = await landWithStub(
+      "github",
+      openPullRequest,
+      0,
+      0,
+      undefined,
+      false,
+      () => {
+        commitPolicy("e1", "e1");
+      },
+    );
+    expect(code).toBe(1);
+    expect(calls).toContain("--base e1");
+    expect(calls).not.toContain("pr merge");
+  });
+
+  test("a chain of trunks that ends at the real one is refused before any PR", async () => {
+    const { calls, code, err } = await landWithStub("github", "", 0, 0, undefined, false, () => {
+      commitPolicy("e2", "main");
+      commitPolicy("e1", "e2");
+      commitPolicy("spec-edit", "e1");
+    });
+    expect(code).toBe(1);
+    expect(err).toContain("the config at e2 names origin/main as trunk");
+    expect(calls).toBe("");
   });
 
   test("a policy pushed to trunk after the last fetch decides the landing", async () => {
