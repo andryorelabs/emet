@@ -2,7 +2,12 @@
  * Deterministic diff risk classifier behind review routing.
  *
  * Usage:
- *   emet assess --base <ref> --head <ref> [--risk-line <text>] [--quick]
+ *   emet assess --base <ref> --head <ref> [--risk-line <text>] [--quick] [--run <id>]
+ *
+ * Policy comes from the Trusted base (trunk), never from the checkout under review.
+ *
+ * `--run` records `{tier, head, base, irreversible}` in the run's `assess.json`, with `head` and
+ * `base` as full commit ids, for `emet gate` to read. Without it nothing is written.
  *
  * `--quick` adds `quickRejected` (true when the tier is `high`) to the JSON and exits 1 when it
  * is true. Without `--quick` the output and exit codes are unchanged.
@@ -19,18 +24,19 @@
  * is `passive` (reviewer null: no review) for docs-only or generated-only diffs (`linguist-generated`
  * paths; a lockfile change stays `high`), `high` when a changed path matches a
  * high-risk token (built-in or `review.highRiskPaths`) or an added line
- * matches a dangerous-sink pattern, and `medium` otherwise.
+ * matches a dangerous-sink pattern, and `medium` otherwise. A diff that can weaken the checks is
+ * `high` even when it is docs-only or generated: a protected file (see `PROTECTED_PATH_RULES`), a
+ * deleted test, an added skip or only marker, or more assertions removed than added.
  */
 
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { matchesAnyGlob } from "./afterspec";
 import { resolveCodexModel } from "./codex-models";
 import {
   ForgeConfigError,
-  loadForgeConfigWithDefaults,
   resolveRepoRoot,
   resolveAgentHostName,
   type ForgeConfig,
@@ -39,7 +45,11 @@ import {
 import { resolveBinaryOnPath } from "./dependencies";
 import { readEnv } from "./env";
 import { reportCaught } from "./errors";
+import { isObject } from "./narrow";
+import { present } from "./present";
 import { LOCKFILE_PATTERN, findGeneratedPaths } from "./reviewpackage";
+import { resolveRunDir, writeJsonAtomically } from "./runs";
+import { loadTrustedRepoConfig } from "./specbranch";
 
 type AssessTier = "passive" | "medium" | "high";
 
@@ -61,6 +71,15 @@ export interface AssessResult {
   readonly reviewer: ModelChoice | null;
   readonly browserVerify: BrowserVerify;
   readonly dualReview: DualReview;
+}
+
+/** What `--run` leaves in `.emet/runs/<run>/assess.json` for `emet gate`. */
+interface AssessRecord {
+  readonly tier: AssessTier;
+  /** Full commit id of the assessed head, so the gate can tell that HEAD moved. */
+  readonly head: string;
+  readonly base: string;
+  readonly irreversible: readonly string[];
 }
 
 /** Facts about the host that `classifyDiff` cannot derive from the diff or config. */
@@ -107,14 +126,27 @@ export async function detectAssessEnvironment(
   };
 }
 
+interface DiffLine {
+  readonly path: string;
+  readonly line: string;
+}
+
 export interface DiffInput {
+  /** Every changed path; a rename contributes both its old and its new path. */
   readonly paths: readonly string[];
-  readonly addedLines: readonly { readonly path: string; readonly line: string }[];
+  readonly addedLines: readonly DiffLine[];
+  /** Removed lines, under the file's new path, or its old one when it was deleted. */
+  readonly removedLines: readonly DiffLine[];
+  /** Deleted files, plus tests renamed to a path that is not a test. A renamed test is not here. */
+  readonly deletedPaths: readonly string[];
+  /** `package.json` files whose scripts or embedded check settings changed. */
+  readonly packageCheckPaths?: readonly string[];
   /** Changed paths marked `linguist-generated`; they never raise the tier, except lockfiles. */
   readonly generatedPaths?: readonly string[];
 }
 
-const USAGE = "usage: emet assess --base <ref> --head <ref> [--risk-line <text>] [--quick]";
+const USAGE =
+  "usage: emet assess --base <ref> --head <ref> [--risk-line <text>] [--quick] [--run <id>]";
 
 const DOC_EXTENSIONS = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 const DOC_DIRECTORIES = /(^|\/)(docs?|documentation)\//i;
@@ -146,6 +178,103 @@ const DANGEROUS_SINKS: readonly { readonly label: string; readonly pattern: RegE
   { label: "pipe to shell", pattern: /\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh\b/ },
   { label: "unsafe raw SQL", pattern: /\$queryRawUnsafe|\bexecuteRawUnsafe\b/ },
 ];
+
+/**
+ * Files that decide what passes; a change to one is `high` even when it is docs or generated.
+ * `docs/agents/codebase.md` is left out: it is a map every run may refresh, not a standard.
+ */
+const PROTECTED_PATH_RULES: readonly { readonly label: string; readonly pattern: RegExp }[] = [
+  { label: "emet config", pattern: /(^|\/)(emet|forge)\.config\.json$/ },
+  { label: ".gitattributes", pattern: /(^|\/)\.gitattributes$/ },
+  {
+    label: "host settings or hooks",
+    pattern:
+      /(^|\/)\.claude\/(settings[^/]*\.json$|hooks\/)|(^|\/)\.codex\/|(^|\/)hooks\.json$|(^|\/)(\.husky|\.githooks)\/|(^|\/)(\.mcp\.json|\.?lefthook[^/]*\.ya?ml|\.pre-commit-config\.yaml|\.lintstagedrc[^/]*|lint-staged\.config\.\w+)$/,
+  },
+  {
+    label: "agent standards",
+    pattern:
+      /(^|\/)(AGENTS|CLAUDE|GEMINI|CODING_STANDARDS|CONTRIBUTING)(\.\w+)?\.md$|(^|\/)(\.claude|\.agents)\/(agents|commands|rules|skills)\/|(^|\/)\.cursor\/rules\/|(^|\/)\.cursorrules$|(^|\/)copilot-instructions\.md$|(^|\/)docs\/agents\/(?!codebase\.md$)/,
+  },
+  {
+    label: "lint, type or test config",
+    pattern:
+      /(^|\/)([jt]sconfig[^/]*\.json|(eslint|oxlint|oxfmt|prettier|stylelint|commitlint|knip|vite|vitest|jest|playwright|cypress|karma|ava)\.config\.\w+|vitest\.workspace\.\w+|\.(eslint|oxlint|oxfmt|prettier|stylelint|commitlint|mocha|nyc|c8)(rc|ignore)[^/]*|biome\.jsonc?|knip\.jsonc?|turbo\.json|bunfig\.toml|pyproject\.toml|setup\.cfg|tox\.ini|pytest\.ini|mypy\.ini|\.?ruff\.toml|\.flake8|\.coveragerc|\.?codecov\.ya?ml|\.golangci\.\w+|\.?clippy\.toml|\.rubocop\.yml|\.rspec|phpunit\.xml(\.dist)?|phpstan\.neon(\.dist)?)$/,
+  },
+];
+
+/** `package.json` keys that decide what the checks run or accept. */
+const PACKAGE_CHECK_KEYS = [
+  "scripts",
+  "eslintConfig",
+  "prettier",
+  "stylelint",
+  "commitlint",
+  "lint-staged",
+  "husky",
+  "simple-git-hooks",
+  "jest",
+  "vitest",
+  "mocha",
+  "ava",
+  "nyc",
+  "c8",
+  "knip",
+] as const;
+
+const FIXTURE_DIRECTORIES = /(^|\/)(__fixtures__|[\w-]*fixtures?|testdata)\//i;
+const CODE_EXTENSIONS =
+  /\.([cm]?[jt]sx?|vue|svelte|py|go|rs|rb|java|kts?|scala|cs|php|swift|exs?|dart|sh|bats)$/;
+const TEST_FILE_NAMES =
+  /[._-](test|spec)s?(-d)?\.\w+$|(^|\/)test_[^/]+\.py$|(^|\/)conftest\.py$|[a-z\d]Tests?\.\w+$|\.bats$/;
+const TEST_DIRECTORIES = /(^|\/)(__tests__|tests?|spec|e2e)\//;
+
+const RUNNER = String.raw`(?<![\w.$])(?:test|it|describe|suite|specify|bench)`;
+const MARKER_NAMES = "(?:skip|only|todo|fixme|failing|fails|skipIf|runIf|todoIf|if)";
+
+/** Markers unambiguous enough to count in any code file. */
+const SKIP_MARKER = new RegExp(
+  String.raw`${RUNNER}(?:\.\w+)*(?:\.${MARKER_NAMES}\b|\[""\])|@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.skip\s*\(|@unittest\.skip|#\[ignore\b|^\s*@(?:Disabled|Ignore)\b`,
+);
+
+/** Markers that mean something else outside a test: `rows.skip(10)`, `fit(curve)`. */
+const TEST_FILE_SKIP_MARKER =
+  /(?<![\w.$])(?:xit|xtest|xdescribe|xcontext|fit|fdescribe|fcontext)\s*\(|^\s*\.(?:skip|only|todo|fixme|skipIf|failing|fails)\b|\b(?:t|b|ctx|context|this)\.(?:skip|Skip|Skipf|SkipNow|todo)\s*\(|\b(?:skip|only|todo)\s*:\s*(?:true\b|["'`])/;
+
+const ASSERTION =
+  /\b(?:expect|expectTypeOf|assert\w*(?:\.\w+)*!?)\s*\(|^\s*assert\s|\brequire\.[A-Z]\w*\s*\(|\bt\.(?:Error|Errorf|Fatal|Fatalf)\s*\(|\.should\b/g;
+
+/** Whether a runner collects the file as a test; documents and fixtures are not tests. */
+function isTestPath(filePath: string): boolean {
+  if (FIXTURE_DIRECTORIES.test(filePath) || !CODE_EXTENSIONS.test(filePath)) return false;
+  return TEST_FILE_NAMES.test(filePath) || TEST_DIRECTORIES.test(filePath);
+}
+
+/**
+ * Empties single-line string literals and drops comments. It sees one line at a
+ * time, so text inside a multi-line template literal still reads as code, which
+ * can only raise the tier.
+ */
+function maskStringsAndComments(line: string): string {
+  if (/^\s*(\*|\/\/)/.test(line)) return "";
+  return line.replaceAll(
+    /(["'`])(?:\\.|(?!\1)[^\\])*\1|\/\/.*$|\/\*.*?(?:\*\/|$)/g,
+    (_match, quote: string | undefined) => (quote === undefined ? "" : '""'),
+  );
+}
+
+function hasSkipMarker({ path: filePath, line }: DiffLine): boolean {
+  if (!CODE_EXTENSIONS.test(filePath) || FIXTURE_DIRECTORIES.test(filePath)) return false;
+  const code = maskStringsAndComments(line);
+  return SKIP_MARKER.test(code) || (isTestPath(filePath) && TEST_FILE_SKIP_MARKER.test(code));
+}
+
+function countAssertions(lines: readonly DiffLine[]): number {
+  return lines.reduce(
+    (total, { line }) => total + [...maskStringsAndComments(line).matchAll(ASSERTION)].length,
+    0,
+  );
+}
 
 function isDocPath(filePath: string): boolean {
   return (
@@ -210,12 +339,15 @@ function evaluateDualReview(
 
 const SAMPLE_PATHS = 3;
 
+function samplePaths(paths: ReadonlySet<string>): string {
+  const samples = [...paths].slice(0, SAMPLE_PATHS).join(", ");
+  return paths.size > SAMPLE_PATHS ? `${samples}, ...` : samples;
+}
+
 /** Groups `label -> paths` into one reason per label: a count and up to three sample paths. */
 function groupReasons(groups: ReadonlyMap<string, ReadonlySet<string>>): string[] {
   return [...groups].map(([label, paths]) => {
-    const samples = [...paths].slice(0, SAMPLE_PATHS).join(", ");
-    const more = paths.size > SAMPLE_PATHS ? ", ..." : "";
-    return `${label}: ${paths.size} ${paths.size === 1 ? "path" : "paths"} (${samples}${more})`;
+    return `${label}: ${paths.size} ${paths.size === 1 ? "path" : "paths"} (${samplePaths(paths)})`;
   });
 }
 
@@ -223,6 +355,41 @@ function addToGroup(groups: Map<string, Set<string>>, label: string, filePath: s
   const existing = groups.get(label);
   if (existing) existing.add(filePath);
   else groups.set(label, new Set([filePath]));
+}
+
+/** One reason per way the diff can weaken the checks that judge it; empty when there is none. */
+function findWeakenedChecks(input: DiffInput, generated: ReadonlySet<string>): string[] {
+  const groups = new Map<string, Set<string>>();
+  for (const filePath of input.paths) {
+    const rule = PROTECTED_PATH_RULES.find((candidate) => candidate.pattern.test(filePath));
+    if (rule) addToGroup(groups, `protected file (${rule.label})`, filePath);
+  }
+  for (const filePath of input.packageCheckPaths ?? []) {
+    addToGroup(groups, "protected file (package scripts or check settings)", filePath);
+  }
+  for (const filePath of input.deletedPaths) {
+    if (!generated.has(filePath) && isTestPath(filePath)) {
+      addToGroup(groups, "deleted test", filePath);
+    }
+  }
+  for (const added of input.addedLines) {
+    if (!generated.has(added.path) && hasSkipMarker(added)) {
+      addToGroup(groups, "added skip or only marker", added.path);
+    }
+  }
+  const inTests = ({ path: filePath }: DiffLine): boolean =>
+    !generated.has(filePath) && isTestPath(filePath);
+  const removedLines = input.removedLines.filter(inTests);
+  const removed = countAssertions(removedLines);
+  const added = countAssertions(input.addedLines.filter(inTests));
+  const reasons = groupReasons(groups);
+  if (removed > added) {
+    const files = new Set(
+      removedLines.filter((line) => countAssertions([line]) > 0).map((line) => line.path),
+    );
+    reasons.push(`assertions: ${removed} removed, ${added} added (${samplePaths(files)})`);
+  }
+  return reasons;
 }
 
 export function classifyDiff(
@@ -236,7 +403,8 @@ export function classifyDiff(
   const reviewable = input.paths.filter(
     (filePath) => !generated.has(filePath) || LOCKFILE_PATTERN.test(filePath),
   );
-  if (reviewable.every(isDocPath)) {
+  const weakenedChecks = findWeakenedChecks(input, generated);
+  if (weakenedChecks.length === 0 && reviewable.every(isDocPath)) {
     const reason =
       input.paths.length === 0
         ? "empty diff"
@@ -271,10 +439,10 @@ export function classifyDiff(
     if (sink) addToGroup(groups, `dangerous sink (${sink.label})`, filePath);
   }
 
-  if (groups.size > 0) {
+  if (weakenedChecks.length > 0 || groups.size > 0) {
     return {
       tier: "high",
-      reasons: groupReasons(groups),
+      reasons: [...weakenedChecks, ...groupReasons(groups)],
       reviewer: models.reviewer.high,
       browserVerify: evaluateBrowserVerify(input, config, models.reviewer.high, environment),
       dualReview: evaluateDualReview("high", config, environment),
@@ -317,22 +485,84 @@ export function applyRiskLine(
   return { tier, reasons, reviewer, browserVerify, dualReview };
 }
 
+function parseNameStatus(output: string): { paths: string[]; deletedPaths: string[] } {
+  const fields = output.split("\0").filter((entry) => entry.length > 0);
+  const paths: string[] = [];
+  const deletedPaths: string[] = [];
+  let index = 0;
+  while (index < fields.length) {
+    const status = present(fields[index]);
+    const filePath = present(fields[index + 1]);
+    paths.push(filePath);
+    index += 2;
+    if (status.startsWith("D")) deletedPaths.push(filePath);
+    if (status.startsWith("R") || status.startsWith("C")) {
+      const target = present(fields[index]);
+      paths.push(target);
+      index += 1;
+      if (status.startsWith("R") && isTestPath(filePath) && !isTestPath(target)) {
+        deletedPaths.push(filePath);
+      }
+    }
+  }
+  return { paths, deletedPaths };
+}
+
+/** The path of a `--- a/x` or `+++ b/x` header, without the tab git adds after a path with spaces. */
+function headerPath(line: string): string {
+  const name = line.slice("+++ ".length).replace(/\t$/, "");
+  return name === "/dev/null" ? "" : name.slice("b/".length);
+}
+
+/**
+ * Splits a unified diff into its added and removed lines. Hunk headers say how
+ * many lines follow, so content that looks like a file header cannot move the
+ * lines after it to another path.
+ */
+function parsePatch(patch: string): { addedLines: DiffLine[]; removedLines: DiffLine[] } {
+  const addedLines: DiffLine[] = [];
+  const removedLines: DiffLine[] = [];
+  let currentPath = "";
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const line of patch.split("\n")) {
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith("+")) {
+        addedLines.push({ path: currentPath, line: line.slice(1) });
+        newLeft -= 1;
+      } else if (line.startsWith("-")) {
+        removedLines.push({ path: currentPath, line: line.slice(1) });
+        oldLeft -= 1;
+      } else if (!line.startsWith("\\")) {
+        oldLeft -= 1;
+        newLeft -= 1;
+      }
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if (hunk) {
+      oldLeft = Number(hunk[1] ?? 1);
+      newLeft = Number(hunk[2] ?? 1);
+    } else if (line.startsWith("--- ")) {
+      currentPath = headerPath(line);
+    } else if (line.startsWith("+++ ")) {
+      currentPath = headerPath(line) || currentPath;
+    }
+  }
+  return { addedLines, removedLines };
+}
+
+/** Builds the input from `git diff -z --name-status` and `git diff -U0`. */
 export function parseDiffInput(
-  nameOnlyOutput: string,
+  nameStatusOutput: string,
   patch: string,
   generatedPaths: readonly string[] = [],
 ): DiffInput {
-  const paths = nameOnlyOutput.split("\0").filter((entry) => entry.length > 0);
-  const addedLines: { path: string; line: string }[] = [];
-  let currentPath = "";
-  for (const line of patch.split("\n")) {
-    if (line.startsWith("+++ ")) {
-      currentPath = line.startsWith("+++ b/") ? line.slice("+++ b/".length) : "";
-    } else if (line.startsWith("+") && currentPath) {
-      addedLines.push({ path: currentPath, line: line.slice(1) });
-    }
-  }
-  return { paths, addedLines, ...(generatedPaths.length > 0 ? { generatedPaths } : {}) };
+  return {
+    ...parseNameStatus(nameStatusOutput),
+    ...parsePatch(patch),
+    ...(generatedPaths.length > 0 ? { generatedPaths } : {}),
+  };
 }
 
 function readFlagValue(argv: readonly string[], flag: string): string | undefined {
@@ -342,21 +572,86 @@ function readFlagValue(argv: readonly string[], flag: string): string | undefine
   return value === undefined || value.startsWith("--") ? undefined : value;
 }
 
+/** Runs `git diff` with every user setting that would change its output overridden. */
 async function gitDiff(repoRoot: string, args: readonly string[]): Promise<string> {
-  const output = await Bun.$`git -C ${repoRoot} diff --no-color --no-ext-diff ${args}`
-    .nothrow()
-    .quiet();
+  const output =
+    await Bun.$`git -C ${repoRoot} -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ -M ${args}`
+      .nothrow()
+      .quiet();
   if (output.exitCode !== 0) {
     throw new ForgeConfigError(`emet assess: git diff failed: ${output.stderr.toString().trim()}`);
   }
   return output.stdout.toString();
 }
 
+/** The full id `ref` names now, so the diff and the record describe the same commits. */
+async function resolveCommit(repoRoot: string, ref: string): Promise<string> {
+  const output =
+    await Bun.$`git -C ${repoRoot} rev-parse --verify --quiet --end-of-options ${`${ref}^{}`}`
+      .nothrow()
+      .quiet();
+  if (output.exitCode !== 0) {
+    throw new ForgeConfigError(`emet assess: git diff failed: cannot resolve "${ref}"`);
+  }
+  return output.stdout.toString().trim();
+}
+
+/** The check settings of a `package.json` at a commit; null when it is not a JSON object. */
+async function readPackageChecks(
+  repoRoot: string,
+  commit: string,
+  filePath: string,
+): Promise<Record<string, unknown> | null> {
+  const shown = await Bun.$`git -C ${repoRoot} show ${`${commit}:${filePath}`}`.nothrow().quiet();
+  if (shown.exitCode !== 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(shown.stdout.toString());
+    if (!isObject(parsed)) return null;
+    return Object.fromEntries(
+      PACKAGE_CHECK_KEYS.filter((key) => parsed[key] !== undefined).map((key) => [
+        key,
+        parsed[key],
+      ]),
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** The changed `package.json` files whose check settings differ, or cannot be read, across the range. */
+async function findPackageCheckPaths(
+  repoRoot: string,
+  base: string,
+  head: string,
+  paths: readonly string[],
+): Promise<string[]> {
+  const manifests = paths.filter((filePath) => basename(filePath) === "package.json");
+  const changed = await Promise.all(
+    manifests.map(async (filePath) => {
+      const before = await readPackageChecks(repoRoot, base, filePath);
+      const after = await readPackageChecks(repoRoot, head, filePath);
+      return before === null || after === null || !Bun.deepEquals(before, after);
+    }),
+  );
+  return manifests.filter((_filePath, index) => changed[index]);
+}
+
+async function readDiffInput(repoRoot: string, base: string, head: string): Promise<DiffInput> {
+  const nameStatus = await gitDiff(repoRoot, ["-z", "--name-status", base, head, "--"]);
+  const patch = await gitDiff(repoRoot, ["-U0", base, head, "--"]);
+  const { paths } = parseNameStatus(nameStatus);
+  return {
+    ...parseDiffInput(nameStatus, patch, await findGeneratedPaths(paths, repoRoot)),
+    packageCheckPaths: await findPackageCheckPaths(repoRoot, base, head, paths),
+  };
+}
+
 export async function run(argv: string[]): Promise<void> {
   try {
     const base = readFlagValue(argv, "--base");
     const head = readFlagValue(argv, "--head");
-    if (!base || !head) {
+    const runId = readFlagValue(argv, "--run");
+    if (!base || !head || (argv.includes("--run") && !runId)) {
       console.error(USAGE);
       process.exitCode = 2;
       return;
@@ -364,12 +659,12 @@ export async function run(argv: string[]): Promise<void> {
     const repoRoot = await resolveRepoRoot();
     if (!repoRoot) throw new ForgeConfigError("emet assess: not inside a git repository");
 
-    const { config } = await loadForgeConfigWithDefaults(repoRoot);
-    const nameOnly = await gitDiff(repoRoot, ["-z", "--name-only", base, head, "--"]);
-    const patch = await gitDiff(repoRoot, ["-U0", base, head, "--"]);
-    const changedPaths = nameOnly.split("\0").filter((entry) => entry.length > 0);
-    const generatedPaths = await findGeneratedPaths(changedPaths, repoRoot);
-    const input = parseDiffInput(nameOnly, patch, generatedPaths);
+    const runDirectory = runId === undefined ? undefined : await resolveRunDir(repoRoot, runId);
+    const { config, note } = await loadTrustedRepoConfig(repoRoot);
+    if (note !== undefined) console.error(note);
+    const baseCommit = await resolveCommit(repoRoot, base);
+    const headCommit = await resolveCommit(repoRoot, head);
+    const input = await readDiffInput(repoRoot, baseCommit, headCommit);
     const environment = await detectAssessEnvironment();
     const classified = classifyDiff(input, config, environment);
     const riskLine = readFlagValue(argv, "--risk-line");
@@ -377,6 +672,15 @@ export async function run(argv: string[]): Promise<void> {
       riskLine === undefined
         ? classified
         : applyRiskLine(classified, riskLine, config, { input, environment });
+    if (runDirectory !== undefined) {
+      const record: AssessRecord = {
+        tier: result.tier,
+        head: headCommit,
+        base: baseCommit,
+        irreversible: [],
+      };
+      writeJsonAtomically(join(runDirectory, "assess.json"), record);
+    }
     if (argv.includes("--quick")) {
       const quickRejected = result.tier === "high";
       console.log(JSON.stringify({ ...result, quickRejected }, null, 2));
