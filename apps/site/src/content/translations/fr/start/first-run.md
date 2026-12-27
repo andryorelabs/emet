@@ -2,7 +2,7 @@
 title: Première exécution
 description: Vérifiez l'installation avec emet doctor et lancez emet pour la première fois.
 seoTitle: Première exécution d'emet
-sourceHash: 1b9afd26f7915456
+sourceHash: e8d8a3b54a19c16f
 ---
 
 Vérifiez l'installation avec `emet doctor` et lancez emet pour la première fois. Installez d'abord emet ; voir [Installation](install.md).
@@ -34,9 +34,13 @@ Lancez ensuite emet dans Claude Code (sur Codex, utilisez `$emet:run` au lieu de
 
 ```
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
+/emet:run --quick <describe the feature>      # one ticket, one worker
+/emet:run --direct <describe the feature>     # one ticket, no worker
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
+
+Sans drapeau de route, `/emet:run` propose une route (direct, quick ou full), dit pourquoi, et vous choisissez. Direct et quick conviennent à un changement qui tient dans un ticket. Voir [Routes](../concepts/runs-waves-specs.md#routes).
 
 ## Vérifier le résultat
 

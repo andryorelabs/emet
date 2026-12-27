@@ -2,7 +2,7 @@
 title: 실행, 웨이브, 스펙
 description: 실행, 웨이브, 스펙이 서로 어떻게 연결되고 각각 무엇을 담는지 설명합니다.
 seoTitle: emet의 실행, 웨이브, 스펙
-sourceHash: e43250ad3faa9a31
+sourceHash: a4a7d02fcd5d7e64
 ---
 
 실행, 웨이브, 스펙이 서로 어떻게 연결되는지 설명합니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따릅니다.
@@ -27,7 +27,17 @@ sourceHash: e43250ad3faa9a31
 
 실행 안에서는 **코디네이터**라는 세션 하나가 단계를 진행하고, 워커를 디스패치하고, 브랜치를 병합하며, 트래커에 쓸 수 있는 유일한 주체입니다. 워커는 트래커가 아니라 핸드오프 노트와 로컬 결과 파일로 보고합니다. [ADR-0005](../adr/0005-coordinator-is-the-single-tracker-writer.md)를 참고하세요.
 
+## 경로
+
+**경로**(Route)는 실행이 요청을 처리하는 방식입니다. `/emet:run`이 이유와 함께 하나를 제안하고, 선택은 사용자가 합니다.
+
+- **Direct**: 코디네이터가 하나뿐인 티켓을 직접 구현하며, 워커를 디스패치하지 않습니다.
+- **Quick**: 워커 하나가 하나뿐인 티켓을 구현합니다.
+- **Full**: 스펙을 필요한 만큼의 티켓과 웨이브로 나눕니다.
+
 **Quick run**은 작은 경우입니다. 티켓이 정확히 하나인 스펙 하나, 인터뷰 한 라운드, 그리고 저장소의 랜딩 단위와 상관없이 단독으로 랜딩하는 웨이브 하나입니다. [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md)를 참고하세요.
+
+**Direct run**은 하나뿐인 티켓을 코디네이터가 직접 구현하는 quick run입니다. 승인, verify, assess, 리뷰, 게이트, 랜딩은 quick run과 같고, 리뷰는 새 리뷰어가 합니다. 새 표면은 최대 `sizing.inlineMaxLines`줄까지이며, assess 등급이 `high`이면 **Stop**입니다. 자동으로 병합되지 않고 사람이 판단합니다. [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md)를 참고하세요.
 
 ## 전체가 맞물리는 방식
 

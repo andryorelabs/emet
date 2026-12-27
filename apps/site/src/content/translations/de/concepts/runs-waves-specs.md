@@ -2,7 +2,7 @@
 title: Läufe, Wellen und Specs
 description: Wie ein Lauf, eine Welle und eine Spec zusammenhängen und warum die Spec die Arbeitseinheit ist.
 seoTitle: Läufe, Wellen und Specs in emet
-sourceHash: e43250ad3faa9a31
+sourceHash: a4a7d02fcd5d7e64
 ---
 
 Wie ein Lauf, eine Welle und eine Spec zueinander stehen. Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md).
@@ -27,7 +27,17 @@ Ein **Lauf** ist eine Ausführung von `/emet:run` für eine Spec. Seine Lauf-ID 
 
 Innerhalb eines Laufs führt eine Sitzung, der **Koordinator**, die Phasen aus, schickt Worker los, führt deren Branches zusammen und ist der einzige Schreiber des Trackers. Worker berichten über eine Handoff-Notiz und eine lokale Ergebnisdatei, nie an den Tracker. Siehe [ADR-0005](../adr/0005-coordinator-is-the-single-tracker-writer.md).
 
+## Routen
+
+Eine **Route** ist der Weg, den ein Lauf für eine Anfrage nimmt. `/emet:run` schlägt eine vor und begründet sie, und du wählst.
+
+- **Direct**: Der Koordinator setzt das eine Ticket selbst um, und es wird kein Worker losgeschickt.
+- **Quick**: Ein Worker setzt das eine Ticket um.
+- **Full**: Die Spec wird in so viele Tickets und Wellen aufgeteilt, wie sie braucht.
+
 Ein **Quick-Lauf** ist der kleine Fall: eine Spec mit genau einem Ticket, eine Interviewrunde und eine Welle, die für sich landet, egal welche Landing-Einheit das Repository hat. Siehe [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
+
+Ein **Direct-Lauf** ist ein Quick-Lauf, dessen eines Ticket der Koordinator selbst umsetzt. Er durchläuft dieselbe Freigabe, dasselbe Verify, Assess, Review, Gate und Landing wie ein Quick-Lauf, und ein frischer Reviewer führt das Review durch. Er umfasst höchstens `sizing.inlineMaxLines` Zeilen neuer Oberfläche, und eine Assess-Stufe `high` ist ein **Stop**: Nichts wird automatisch gemergt, und eine Person entscheidet. Siehe [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
 ## Wie sie zusammenspielen
 
