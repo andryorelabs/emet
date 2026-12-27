@@ -51,6 +51,21 @@ describe("mailbox escalation", () => {
   });
 });
 
+const readCodexReference = (file: string): string =>
+  readFileSync(path.join(repoRoot, "codex/skills/run/references", file), "utf8");
+
+describe("Codex worker rules", () => {
+  test("Codex keeps the background Bash ban that Claude workers dropped", () => {
+    expect(readCodexReference("worker-prompt.md")).toContain("Never use `run_in_background: true`");
+    expect(readCodexReference("phases-6-7-dispatch.md")).toContain("never background `Bash`");
+  });
+
+  test("Codex workers are told to search with rg", () => {
+    expect(readCodexReference("worker-prompt.md")).toContain("references use `rg`");
+    expect(readCodexReference("phases-6-7-dispatch.md")).toContain("has no `LSP`");
+  });
+});
+
 describe("transformPrompt", () => {
   test("rewrites plugin-root paths to skill-relative references", () => {
     expect(transformPrompt("see `${CLAUDE_PLUGIN_ROOT}/emet/reference/worker-prompt.md`")).toBe(

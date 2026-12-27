@@ -94,6 +94,13 @@ close each ticket per `onPrMerge: coordinator`, and run
 `emet cleanup --run <runId>` as a separate call. `pr.autoMerge` off or anything
 flagged: leave the integration branch unmerged and report it.
 
+**Held irreversible change.** While `landing.holdIrreversible` is `true` (the
+default), a migration path or data-destroying SQL leaves the landing for a
+person, even with green CI: the gate answers `stop`, and in merge mode `emet
+land` refuses. Leave the PR open (or the branch unmerged), name the files, keep
+the tickets open and skip `emet promote`. A person approves a held PR by merging
+it; never pass `--allow-irreversible` unless the user says so.
+
 Never auto-merge a wave with anything flagged (see below), whatever
 `pr.autoMerge` says. Run the merge and the cleanup below as **separate Bash
 calls** — never chained with `&&` or `;` — so one being blocked can't stop

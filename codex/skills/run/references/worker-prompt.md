@@ -47,9 +47,7 @@ own — no forks, not even for a quick read-only lookup.
 
 When you need a decision only the coordinator can make, ask it with (`<runId>` and `<ticket>` are the run id and your ticket id from this prompt) `emet ask --run <runId> --ticket <ticket> --body "<question>"`, which prints `{"id":<n>}`. Then poll `emet ask --run <runId> --ticket <ticket> --wait <n>` until it exits 0 with the reply on stdout: exit 3 means the slice elapsed with no reply yet, so run it again; exit 4 means the wait budget is spent, so write a BLOCKED result with `emet results --write` and exit.
 
-- Never use `run_in_background: true` for anything: no completion notification
-  reaches you. Run it in the foreground, with a `timeout` wrapper if it might
-  hang. Never run E2E (`playwright test`, an `e2e` script): `emet guard` denies
+- Never use `run_in_background: true` for anything: no completion notification reaches you. Run it in the foreground, with a `timeout` wrapper if it might hang. Never run E2E (`playwright test`, an `e2e` script): `emet guard` denies
   it here, and the coordinator runs it once per wave. Report it as pending.
 - Run one simple `git` command per Bash call: no `&&`, `;`, pipe or `$(…)`
   around it, so one denied or failing command never hides another.
@@ -58,9 +56,9 @@ When you need a decision only the coordinator can make, ask it with (`<runId>` a
 - Locate before you `Read`: `rg -n '<symbol>'` (or `sg run -p '<pattern>' -l`)
   for "where is this used"; never `Read` a file over ~400 lines whole — locate,
   then `Read` with `offset`/`limit`; never `Read` a raw log or full
-  error-context file (`limit: 30` or `grep -o`). Do not look for an LSP tool — it never reaches a worker; to find references,
-  ask the coordinator with `emet ask`. Batch independent tool calls in one message;
-  read each file once.
+  error-context file (`limit: 30` or `grep -o`). For definitions and
+  references use `rg`; if it does not answer, ask the coordinator with `emet ask`. Batch independent tool
+  calls in one message; read each file once.
 - Load every skill in your ticket's `## Project skills` by invoking it as a skill
   (or `Read` `.claude/skills/<name>/SKILL.md`); follow them alongside `tdd`. If
   one conflicts with the ticket's own hand-off, the ticket wins — record the

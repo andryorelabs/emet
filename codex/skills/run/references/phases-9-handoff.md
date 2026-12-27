@@ -43,7 +43,8 @@ spent waiting on workers is never blocked.
 merged clean (not left open, not flagged), run the after-spec step chosen by
 `handoff.afterSpec` before the final report: `emet promote --spec <spec-id>`.
 Always run it, also when `handoff.afterSpec` is `none`, because its printed
-outcome carries `mode`, `rule`, `reason` and `deployCheck`. Pass `--no-promote`
+outcome carries `mode`, `rule`, `reason` and `deployCheck`. The one exception:
+skip the whole step when the landing is held for an irreversible change. Pass `--no-promote`
 through when this session was started with it; the same goes for a spec held
 with `emet promote --spec <spec-id> --hold`: the mode is then `none`, so
 say that the step was skipped and why. `handoff.afterSpec` is a mode or an
