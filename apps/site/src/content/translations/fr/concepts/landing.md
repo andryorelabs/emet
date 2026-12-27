@@ -2,7 +2,7 @@
 title: Atterrissage
 description: Comment une spec atterrit, par défaut en une seule pull request.
 seoTitle: Atterrissage d'une spec dans emet
-sourceHash: 11d51c9132097b57
+sourceHash: ca8fc2d258ef120b
 ---
 
 Comment une spec atterrit, par défaut en une seule pull request. Les termes suivent [GLOSSARY.md](../../GLOSSARY.md).
@@ -26,6 +26,18 @@ Un **Quick run** atterrit toujours par vague, car il n'a qu'une seule vague. Voi
 ## Pull request ou fusion locale
 
 Indépendamment de l'unité, `landing.mode` choisit comment le travail arrive sur le trunk. `pr` ouvre une pull request et nécessite `gh`. `merge` fusionne localement avec `emet land` ou `emet spec-branch land` et ne pousse jamais, la commande d'autocontrôle du dépôt remplaçant la CI. Voir l'[ADR-0010](../adr/0010-local-merge-landing.md).
+
+## Les changements irréversibles attendent une personne
+
+Un chemin de migration ou du SQL qui détruit des données ne s'annule pas en annulant son commit. `landing.holdIrreversible` (`true` par défaut) laisse donc un tel atterrissage à une personne :
+
+- Avec `landing.unit: spec`, les vagues sont toujours intégrées et seul l'atterrissage final attend. La pull request reste ouverte et nomme le fichier, et l'étape de promotion est sautée.
+- Avec `landing.unit: wave`, le gate s'arrête à cette vague.
+- En mode `merge`, `emet land` refuse sauf si vous passez `--allow-irreversible`.
+
+Vous approuvez une pull request retenue en la fusionnant. Avec la clé à `false`, un tel changement atterrit comme un autre. Voir l'[ADR-0055](../adr/0055-irreversible-changes-wait-for-a-person.md).
+
+Les commandes d'atterrissage lisent cette clé et les autres clés de politique dans la [base de confiance](review-and-gates.md#policy-comes-from-the-trusted-base). Quand le tronc indique `pr.autoMerge: false`, elles ne fusionnent pas.
 
 ## À quoi s'attendre
 

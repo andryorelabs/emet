@@ -2,7 +2,7 @@
 title: Exécuter emet sur Codex
 description: "Utilisez Codex comme Agent host d'emet : installez le plugin, configurez agentHost, approuvez une seule fois et connaissez les limites."
 seoTitle: Exécuter emet sur Codex
-sourceHash: 71c6c7d0686a6725
+sourceHash: 55529ca03a718486
 ---
 
 Exécutez le pipeline d'emet sur Codex CLI plutôt que sur Claude Code. Les termes suivent [GLOSSARY.md](../../GLOSSARY.md) ; le produit dans lequel une exécution tourne est l'**Agent host**. Retour à l'[index de la documentation](../README.md).
@@ -85,9 +85,9 @@ Avec l'installation autonome, les hooks sont de simples entrées dans `hooks.jso
 
 :::steps
 
-1. Exécutez `emet doctor .`. Sur l'hôte Codex, il signale un `codex` plus ancien que `codex.minVersion`, une option `--json` ou `--output-schema` manquante sur `codex exec`, des hooks non approuvés et l'absence de `mattpocock-skills`.
+1. Exécutez `emet doctor .`. Sur l'hôte Codex, il signale une option `--json` ou `--output-schema` manquante sur `codex exec`, des hooks non approuvés et l'absence de `mattpocock-skills`.
 2. Corrigez ce qu'il signale en suivant l'entrée correspondante du [dépannage](../troubleshooting.md#codex-host), puis relancez-le jusqu'à ce qu'il ne signale plus d'échec.
 
 :::
 
-Limites connues : l'effort `ultra` n'est jamais envoyé et est rejeté dans la configuration, et `codex.sandbox` vaut par défaut `danger-full-access` pour que les workers puissent committer ; définissez-le sur `"workspace-write"` pour conserver le bac à sable, et les workers ne pourront alors plus committer. Voir l'[ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) et le [rapport de sonde](../research/codex-probe-report.md).
+Limites connues : l'effort `ultra` n'est jamais envoyé et est rejeté dans la configuration, et `codex.sandbox` vaut par défaut `danger-full-access` pour que les workers puissent committer ; définissez-le sur `"workspace-write"` pour conserver le bac à sable, et les workers ne pourront alors plus committer. Les workers Codex ne peuvent pas exécuter Bash en arrière-plan, faute de notification de fin ; `emet guard` le refuse. Voir l'[ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) et le [rapport de sonde](../research/codex-probe-report.md).

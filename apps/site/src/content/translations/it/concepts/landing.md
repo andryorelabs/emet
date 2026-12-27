@@ -2,7 +2,7 @@
 title: Landing
 description: Come una spec arriva sul trunk, per impostazione predefinita in un'unica pull request.
 seoTitle: Landing di una spec in emet
-sourceHash: 11d51c9132097b57
+sourceHash: ca8fc2d258ef120b
 ---
 
 Come una spec arriva sul trunk, per impostazione predefinita in un'unica pull request. I termini seguono [GLOSSARY.md](../../GLOSSARY.md).
@@ -26,6 +26,18 @@ Una **Quick run** atterra sempre per ondata, perché ha esattamente un'ondata. V
 ## Pull request o merge locale
 
 Indipendentemente dall'unità, `landing.mode` sceglie come il lavoro arriva sul trunk. `pr` apre una pull request e richiede `gh`. `merge` unisce in locale con `emet land` o `emet spec-branch land` e non fa mai push, con il comando di self-check del repository al posto della CI. Vedi [ADR-0010](../adr/0010-local-merge-landing.md).
+
+## Le modifiche irreversibili attendono una persona
+
+Un percorso di migrazione o SQL che distrugge dati non si può annullare ripristinando il commit, quindi `landing.holdIrreversible` (predefinito `true`) lascia un atterraggio del genere a una persona:
+
+- Con `landing.unit: spec` le ondate continuano a integrarsi e attende solo l'atterraggio finale. La pull request resta aperta e nomina il file, e il passaggio di promozione viene saltato.
+- Con `landing.unit: wave` il gate si ferma a quell'ondata.
+- In modalità `merge`, `emet land` rifiuta a meno che non passi `--allow-irreversible`.
+
+Una pull request trattenuta si approva facendone il merge. Con la chiave a `false`, una modifica del genere atterra come le altre. Vedi [ADR-0055](../adr/0055-irreversible-changes-wait-for-a-person.md).
+
+I comandi di atterraggio leggono questa e le altre chiavi di policy dalla [base attendibile](review-and-gates.md#policy-comes-from-the-trusted-base). Quando il trunk indica `pr.autoMerge: false`, non fanno il merge.
 
 ## Cosa aspettarsi
 

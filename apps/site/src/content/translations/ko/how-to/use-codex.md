@@ -2,7 +2,7 @@
 title: Codex에서 emet 실행하기
 description: Codex CLI 쪽 설치, 에이전트 호스트 선택, 단일 승인, 업데이트 후 해야 할 일, 알려진 한계를 설명합니다.
 seoTitle: Codex에서 emet 실행하기
-sourceHash: 71c6c7d0686a6725
+sourceHash: 55529ca03a718486
 ---
 
 Claude Code 대신 Codex CLI에서 emet 파이프라인을 실행합니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따르며, 실행이 동작하는 제품을 **에이전트 호스트**라고 부릅니다. [문서 색인](../README.md)으로 돌아갑니다.
@@ -85,9 +85,9 @@ emet은 계획 이후 단 한 번만 승인을 요청합니다. Codex에서는 �
 
 :::steps
 
-1. `emet doctor .`를 실행합니다. Codex 호스트에서는 `codex.minVersion`보다 오래된 `codex`, `codex exec`에서 빠진 `--json` 또는 `--output-schema` 플래그, 신뢰하지 않은 훅, 그리고 빠진 `mattpocock-skills`를 보고합니다.
+1. `emet doctor .`를 실행합니다. Codex 호스트에서는 `codex exec`에서 빠진 `--json` 또는 `--output-schema` 플래그, 신뢰하지 않은 훅, 그리고 빠진 `mattpocock-skills`를 보고합니다.
 2. [문제 해결](../troubleshooting.md#codex-호스트)의 해당 항목에 따라 보고된 문제를 고친 뒤, 실패가 보고되지 않을 때까지 다시 실행합니다.
 
 :::
 
-알려진 한계: 추론 강도 `ultra`는 전송되지 않으며 설정에서 거부됩니다. `codex.sandbox`의 기본값은 워커가 커밋할 수 있도록 `danger-full-access`입니다. 샌드박스를 유지하려면 `"workspace-write"`로 설정하세요. 그러면 워커는 커밋할 수 없습니다. [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md)와 [프로브 보고서](../research/codex-probe-report.md)를 참고하세요.
+알려진 한계: 추론 강도 `ultra`는 전송되지 않으며 설정에서 거부됩니다. `codex.sandbox`의 기본값은 워커가 커밋할 수 있도록 `danger-full-access`입니다. 샌드박스를 유지하려면 `"workspace-write"`로 설정하세요. 그러면 워커는 커밋할 수 없습니다. Codex 워커는 완료 알림을 받지 못하므로 Bash를 백그라운드에서 실행할 수 없으며, `emet guard`가 이를 거부합니다. [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md)와 [프로브 보고서](../research/codex-probe-report.md)를 참고하세요.

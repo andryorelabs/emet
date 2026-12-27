@@ -2,7 +2,7 @@
 title: 在 Codex 上运行 emet
 description: 介绍如何安装 Codex 一侧、选择 Agent 宿主、唯一的一次批准以及已知限制。
 seoTitle: 在 Codex 上运行 emet
-sourceHash: 71c6c7d0686a6725
+sourceHash: 55529ca03a718486
 ---
 
 在 Codex CLI 而不是 Claude Code 上运行 emet 流水线。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)；运行所在的产品称为 **Agent 宿主**。返回[文档索引](../README.md)。
@@ -85,9 +85,9 @@ emet 只在计划之后请求一次批准。在 Codex 上它是一个钩子。
 
 :::steps
 
-1. 运行 `emet doctor .`。在 Codex 宿主上，它会报告早于 `codex.minVersion` 的 `codex`、`codex exec` 缺少 `--json` 或 `--output-schema` 标志、未被信任的钩子，以及缺少 `mattpocock-skills`。
+1. 运行 `emet doctor .`。在 Codex 宿主上，它会报告`codex exec` 缺少 `--json` 或 `--output-schema` 标志、未被信任的钩子，以及缺少 `mattpocock-skills`。
 2. 使用[故障排除](../troubleshooting.md#codex-host)中对应的条目修复它报告的问题，然后再次运行，直到不再报告失败。
 
 :::
 
-已知限制：推理强度 `ultra` 绝不会被发送，并且在配置中会被拒绝；`codex.sandbox` 默认为 `danger-full-access`，以便 worker 可以提交；把它设为 `"workspace-write"` 即可保留沙箱，此时 worker 无法提交。参见 [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) 和[探测报告](../research/codex-probe-report.md)。
+已知限制：推理强度 `ultra` 绝不会被发送，并且在配置中会被拒绝；`codex.sandbox` 默认为 `danger-full-access`，以便 worker 可以提交；把它设为 `"workspace-write"` 即可保留沙箱，此时 worker 无法提交。Codex 的 worker 收不到完成通知，因此不能在后台运行 Bash；`emet guard` 会拒绝。参见 [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) 和[探测报告](../research/codex-probe-report.md)。

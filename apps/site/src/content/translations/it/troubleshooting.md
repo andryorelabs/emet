@@ -2,7 +2,7 @@
 title: Risoluzione dei problemi
 description: Errori di emet doctor ed emet preflight, raggruppati per ciò che si vede, ciascuno con causa e soluzione.
 seoTitle: Risoluzione dei problemi di emet doctor e preflight
-sourceHash: c82ec8e2c28c92a7
+sourceHash: f611bb8480daa780
 ---
 
 Risolvi gli errori di `emet doctor` ed `emet preflight`, raggruppati per ciò che si vede, ciascuno con causa e passaggi di soluzione. I termini seguono [GLOSSARY.md](../GLOSSARY.md). Per come i controlli si combinano, vedi l'[architettura](concepts/architecture.md).
@@ -232,11 +232,11 @@ Un repo che ha ancora solo `forge.config.json`, `.forge/` o variabili `FORGE_*` 
 
 Questi casi valgono quando `agentHost` è `"codex"`. Vedi [Eseguire emet su Codex](how-to/use-codex.md).
 
-**Un `codex` più vecchio di `codex.minVersion`.** `emet doctor .` lo segnala. Installa la CLI `codex` alla versione indicata da `codex.minVersion` (predefinita `0.167.0`) o successiva, poi riesegui `emet doctor .`.
+**Un `codex` più vecchio di `codex.minVersion`.** `emet doctor` non confronta le versioni. Esegui `codex --version` e, se è più vecchio di `codex.minVersion` (predefinita `0.167.0`), installa una CLI `codex` più recente.
 
 **Un flag `--json` o `--output-schema` mancante.** `emet doctor .` segnala un `codex exec` che non documenta uno dei due flag; emet si affida a entrambi per avviare worker e revisori. Installa una versione di `codex` che li documenti ancora.
 
-**Un modello configurato non è elencato.** emet risolve i modelli rispetto a `models_cache.json` nella home dell'esecuzione, altrimenti nella tua vera home di Codex (sola lettura). Uno slug non elencato viene sostituito e la sostituzione viene registrata. Se non si risolve nulla, `emet review-run` fallisce prima della chiamata al modello, indicando il ruolo e gli slug elencati. Imposta uno slug elencato in `codex.models`; vedi il [riferimento della configurazione](reference/configuration.md#codex).
+**Un modello configurato non è elencato.** emet risolve i modelli rispetto a `models_cache.json` nella home dell'esecuzione, altrimenti nella tua vera home di Codex (sola lettura). Uno slug non elencato viene sostituito e la sostituzione viene registrata. Se non si risolve nulla, `emet review-run` avvisa, indicando il ruolo e gli slug elencati, e lascia che Codex scelga il suo modello predefinito. Imposta uno slug elencato in `codex.models`; vedi il [riferimento della configurazione](reference/configuration.md#codex).
 
 ## Verifica
 

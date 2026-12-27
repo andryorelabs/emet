@@ -2,7 +2,7 @@
 title: Eseguire emet su Codex
 description: "Usa Codex come Agent host di emet: installa il plugin, imposta agentHost, approva una sola volta e conosci i limiti."
 seoTitle: Eseguire emet su Codex
-sourceHash: 71c6c7d0686a6725
+sourceHash: 55529ca03a718486
 ---
 
 Esegui la pipeline di emet su Codex CLI invece che su Claude Code. I termini seguono [GLOSSARY.md](../../GLOSSARY.md); il prodotto in cui viene eseguita una run è l'**Agent host**. Torna all'[indice della documentazione](../README.md).
@@ -85,9 +85,9 @@ Con l'installazione standalone gli hook sono semplici voci in `hooks.json` e res
 
 :::steps
 
-1. Esegui `emet doctor .`. Sull'host Codex segnala un `codex` più vecchio di `codex.minVersion`, un flag `--json` o `--output-schema` mancante in `codex exec`, hook non approvati e un `mattpocock-skills` assente.
+1. Esegui `emet doctor .`. Sull'host Codex segnala un flag `--json` o `--output-schema` mancante in `codex exec`, hook non approvati e un `mattpocock-skills` assente.
 2. Correggi ciò che segnala usando la voce corrispondente in [Risoluzione dei problemi](../troubleshooting.md#codex-host), poi eseguilo di nuovo finché non segnala alcun errore.
 
 :::
 
-Limiti noti: l'impegno `ultra` non viene mai inviato ed è rifiutato nella configurazione, e `codex.sandbox` ha come valore predefinito `danger-full-access` affinché i worker possano fare commit; impostalo su `"workspace-write"` per mantenere la sandbox, e i worker allora non possono fare commit. Vedi [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) e il [report della sonda](../research/codex-probe-report.md).
+Limiti noti: l'impegno `ultra` non viene mai inviato ed è rifiutato nella configurazione, e `codex.sandbox` ha come valore predefinito `danger-full-access` affinché i worker possano fare commit; impostalo su `"workspace-write"` per mantenere la sandbox, e i worker allora non possono fare commit. I worker Codex non possono eseguire Bash in background, perché non ricevono notifiche di completamento; `emet guard` lo nega. Vedi [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) e il [report della sonda](../research/codex-probe-report.md).
