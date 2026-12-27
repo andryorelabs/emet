@@ -268,3 +268,65 @@ describe("--per-ticket", () => {
     process.exitCode = original ?? 0;
   });
 });
+
+const marker = (character: string): string => character.repeat(7);
+
+function rangeAdding(name: string, before: string, after: string): [string, string] {
+  git("checkout", "-q", "-B", "conflicts", base);
+  const from = commitFile(name, before);
+  return [from, commitFile(name, after)];
+}
+
+describe("buildReviewPackage conflict markers", () => {
+  test.each(["<", "=", ">", "|"])(
+    "refuses an added %s marker, naming file and line",
+    async (character) => {
+      const [from, to] = rangeAdding(
+        `m${character.charCodeAt(0)}.txt`,
+        "one\ntwo\n",
+        `one\ntwo\n${marker(character)}\n`,
+      );
+      const result = await buildReviewPackage(from, to, repo);
+      expect(result).toMatchObject({ ok: false, problem: "conflict-markers" });
+      if (result.ok) return;
+      expect(result.detail).toContain(`m${character.charCodeAt(0)}.txt:3`);
+    },
+  );
+
+  test("names every marker across hunks and files, generated ones included", async () => {
+    git("checkout", "-q", "-B", "conflicts", base);
+    const from = commitFile("many file.txt", "a\nb\nc\nd\ne\n");
+    writeFileSync(path.join(repo, ".gitattributes"), "gen.txt linguist-generated\n");
+    writeFileSync(path.join(repo, "gen.txt"), `${marker(">")} theirs\n`);
+    const to = commitFile(
+      "many file.txt",
+      `${marker("<")} HEAD\na\nb\nc\nd\n++ x\n${marker("=")}\n`,
+    );
+    const result = await buildReviewPackage(from, to, repo);
+    expect(result).toMatchObject({ ok: false, problem: "conflict-markers" });
+    if (result.ok) return;
+    expect(result.detail).toContain("many file.txt:1,");
+    expect(result.detail).toContain("many file.txt:7");
+    expect(result.detail).toContain("gen.txt:1");
+  });
+
+  test("accepts longer runs, mid-line markers, and markers that are only removed", async () => {
+    const [from, to] = rangeAdding(
+      "ok.txt",
+      `${marker("<")} old\n`,
+      `========\ntext ${marker(">")}\n${marker("=")}x\n`,
+    );
+    const result = await buildReviewPackage(from, to, repo);
+    expect(result.ok).toBe(true);
+  });
+
+  test("the CLI exits 3 for both package modes", () => {
+    const [from, to] = rangeAdding("cli.txt", "a\n", `${marker("<")} HEAD\n`);
+    const cli = path.join(import.meta.dir, "reviewpackage.ts");
+    for (const flags of [[], ["--per-ticket"]]) {
+      const result = Bun.spawnSync(["bun", cli, from, to, ...flags], { cwd: repo });
+      expect(result.exitCode).toBe(3);
+      expect(result.stderr.toString()).toContain("cli.txt:1");
+    }
+  });
+});

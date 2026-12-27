@@ -8,7 +8,9 @@
  * empty, `head` is not a descendant of `base`, or the package exceeds
  * `review.maxPackageBytes` after exclusions (problem `oversized`), so a
  * reviewer is never handed a package that cannot be the worker's actual
- * output or that is too large to read. A deleted file shows its header only,
+ * output or that is too large to read. It also exits 3 naming every
+ * `file:line` whose added line starts with a merge conflict marker (problem
+ * `conflict-markers`). A deleted file shows its header only,
  * never its body. `--per-ticket` writes one package per `Refs:` ticket.
  */
 
@@ -25,7 +27,7 @@ const USAGE = `usage: emet review-package <base> <head> [--out <file>]\n       e
 
 const EXIT_BAD_RANGE = commandOutcomes["review-package"].badRange;
 
-type RangeProblem = "unresolvable" | "not-descendant" | "empty" | "oversized";
+type RangeProblem = "unresolvable" | "not-descendant" | "empty" | "oversized" | "conflict-markers";
 
 /** Matches the lockfiles whose diff body never reaches a reviewer. */
 export const LOCKFILE_PATTERN =
@@ -34,6 +36,9 @@ export const LOCKFILE_PATTERN =
 const DEFAULT_CONTEXT_LINES = 3;
 const DEFAULT_MAX_PACKAGE_BYTES = 204_800;
 const MAX_LISTED_PACKAGE_NAMES = 50;
+
+/** The rule `git diff --check` applies: seven marker characters, then space or end of line. */
+const CONFLICT_MARKER_PATTERN = /^(<{7}|={7}|>{7}|\|{7})(\s|$)/;
 
 /** Size and context knobs, from `review.contextLines` and `review.maxPackageBytes`. */
 export interface ReviewPackageOptions {
@@ -135,6 +140,45 @@ interface Commit {
 
 type Failure = Extract<ReviewPackage, { ok: false }>;
 
+/** `file:line` of every added line in `range` that starts with a conflict marker. */
+async function findConflictMarkers(cwd: string, range: string): Promise<string[]> {
+  const diff = await runGit(
+    [
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      "--inter-hunk-context=0",
+      "-U0",
+      range,
+    ],
+    cwd,
+  );
+  const found: string[] = [];
+  let file = "";
+  let lineNumber = 0;
+  let inHeader = true;
+  for (const line of diff.stdout.split("\n")) {
+    const hunkStart = /^@@ -\S+ \+(\d+)/.exec(line)?.[1];
+    if (line.startsWith("diff --git ")) {
+      inHeader = true;
+    } else if (hunkStart !== undefined) {
+      inHeader = false;
+      lineNumber = Number(hunkStart);
+    } else if (inHeader) {
+      if (line.startsWith("+++ b/")) file = line.slice("+++ b/".length).replace(/\t$/, "");
+    } else if (line.startsWith("+")) {
+      if (CONFLICT_MARKER_PATTERN.test(line.slice(1))) found.push(`${file}:${lineNumber}`);
+      lineNumber++;
+    }
+  }
+  return found;
+}
+
 async function resolveRange(
   base: string,
   head: string,
@@ -169,6 +213,14 @@ async function resolveRange(
     .map(parseCommit);
   if (commits.length === 0) {
     return { ok: false, problem: "empty", detail: `no commits in ${range}` };
+  }
+  const markers = await findConflictMarkers(cwd, range);
+  if (markers.length > 0) {
+    return {
+      ok: false,
+      problem: "conflict-markers",
+      detail: `merge conflict markers added at ${markers.join(", ")}`,
+    };
   }
   return { cwd, range, commits };
 }
