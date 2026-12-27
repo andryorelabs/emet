@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { claudeHost } from "./agenthost-claude";
 import { writeCompletionEvent } from "./runs";
-import { readLastStepFor, run, transcriptParsers } from "./usage";
+import { findRepeatedCall, readLastStepFor, run, transcriptParsers } from "./usage";
 
 const originalCwd = process.cwd();
 const originalHome = process.env.HOME;
@@ -24,6 +24,11 @@ const assistantTurn = (
 ) => ({
   type: "assistant",
   message: { usage: { input_tokens: inputTokens, ...usageExtras }, content },
+});
+
+const messageLine = (content: unknown[], id?: string) => ({
+  type: "assistant",
+  message: { id, usage: { input_tokens: 1, cache_read_input_tokens: 1_000_000 }, content },
 });
 
 const toolUse = (id: string, name: string, input: Record<string, unknown> = {}) => ({
@@ -104,6 +109,27 @@ afterEach(() => {
 });
 
 describe("run --file", () => {
+  test("counts a repeated message id once and scans the tool blocks of every line", async () => {
+    const transcript = path.join(sandbox, "repeated.jsonl");
+    writeFileSync(
+      transcript,
+      jsonl(
+        messageLine([toolUse("a", "Bash")], "m1"),
+        messageLine([toolUse("b", "Grep")], "m1"),
+        messageLine([], "m1"),
+        messageLine([]),
+        messageLine([]),
+        { type: "user", message: { content: [toolResult("a", "x"), toolResult("b", "y")] } },
+      ),
+    );
+
+    await run(["--file", transcript]);
+
+    expect(output()).toMatch(/turns\D+3\b/);
+    expect(output()).toContain("Bash");
+    expect(output()).toContain("Grep");
+  });
+
   test("reports turns, cache reads, contexts, boundaries, top tool results and oversized reads", async () => {
     const bigFile = path.join(sandbox, "big.txt");
     writeFileSync(bigFile, "line\n".repeat(500));
@@ -351,6 +377,83 @@ describe("run --stalled", () => {
     await run(["--stalled", "--project-dir", sandbox]);
     expect(process.exitCode).toBe(0);
     expect(output()).toContain("--stalled OK");
+  });
+});
+
+const shellCall = (id: string, command: string, result: string) => [
+  { type: "assistant", message: { content: [toolUse(id, "Bash", { command })] } },
+  { type: "user", message: { content: [toolResult(id, result)] } },
+];
+
+const repeated = (times: number, prefix = "r") =>
+  Array.from({ length: times }, (_, index) => shellCall(`${prefix}${index}`, "ls", "same")).flat();
+
+const stalledReport = async (...events: unknown[]): Promise<string> => {
+  const directory = projectDirectory();
+  const subagents = path.join(directory, "s1", "subagents");
+  mkdirSync(subagents, { recursive: true });
+  writeFileSync(path.join(directory, "s1.jsonl"), jsonl(assistantTurn(1, 0)));
+  writeFileSync(path.join(subagents, "agent-a.jsonl"), jsonl(...events));
+  await run(["--stalled", "--project-dir", sandbox, "--session", "s1"]);
+  return output();
+};
+
+const completed = (index: number, result: string) => ({
+  type: "item.completed",
+  item: {
+    id: `item_${index}`,
+    type: "command_execution",
+    command: "ls",
+    aggregated_output: result,
+    exit_code: 0,
+  },
+});
+
+describe("run --stalled looping detection", () => {
+  test("lists a fresh worker repeating one call and result 8 times as looping", async () => {
+    const text = await stalledReport(...repeated(8));
+    expect(text).toContain("1 subagent(s) looping");
+    expect(text).toContain("agent-a  Bash repeated 8 times");
+    expect(text).toContain("report only");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("seven repeats are not a loop", async () => {
+    const text = await stalledReport(...repeated(7));
+    expect(text).not.toContain("looping");
+    expect(process.exitCode).toBe(0);
+  });
+
+  test.each([
+    ["result", shellCall("x", "ls", "changed")],
+    ["input", shellCall("x", "pwd", "same")],
+  ])("a different %s breaks the run", async (_label, other) => {
+    const text = await stalledReport(...repeated(7), ...other, ...repeated(7, "s"));
+    expect(text).not.toContain("looping");
+  });
+
+  test("a loop the worker has since left is not reported", async () => {
+    const text = await stalledReport(...repeated(8), ...shellCall("x", "pwd", "moved on"));
+    expect(text).not.toContain("looping");
+  });
+
+  test("an unanswered repeat does not clear the loop", async () => {
+    const [pendingCall] = shellCall("p", "ls", "same");
+    const text = await stalledReport(...repeated(9), "noise", pendingCall);
+    expect(text).toContain("Bash repeated 9 times");
+  });
+});
+
+describe("findRepeatedCall on codex events", () => {
+  const message = { type: "item.completed", item: { id: "m", type: "agent_message", text: "hm" } };
+
+  test("counts identical completed items, ignoring ids and messages", () => {
+    const events = Array.from({ length: 8 }, (_, index) => completed(index, "same"));
+    expect(findRepeatedCall(jsonl(...events, message))).toEqual({
+      tool: "command_execution",
+      count: 8,
+    });
+    expect(findRepeatedCall(jsonl(...events, completed(9, "other")))).toBeNull();
   });
 });
 

@@ -2,7 +2,7 @@
 title: emet mit Codex ausführen
 description: "Codex als Agent host für emet nutzen: Plugin installieren, agentHost setzen, einmal freigeben und die Grenzen kennen."
 seoTitle: emet mit Codex ausführen
-sourceHash: 71c6c7d0686a6725
+sourceHash: 55529ca03a718486
 ---
 
 Die emet-Pipeline auf der Codex CLI statt auf Claude Code ausführen. Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md); das Produkt, in dem ein Lauf ausgeführt wird, ist der **Agent host**. Zurück zum [Dokumentationsindex](../README.md).
@@ -85,9 +85,9 @@ Bei der eigenständigen Installation sind die Hooks einfache Einträge in `hooks
 
 :::steps
 
-1. Führe `emet doctor .` aus. Auf dem Codex-Host meldet es ein `codex`, das älter als `codex.minVersion` ist, ein fehlendes Flag `--json` oder `--output-schema` bei `codex exec`, nicht vertraute Hooks und ein fehlendes `mattpocock-skills`.
+1. Führe `emet doctor .` aus. Auf dem Codex-Host meldet es ein fehlendes Flag `--json` oder `--output-schema` bei `codex exec`, nicht vertraute Hooks und ein fehlendes `mattpocock-skills`.
 2. Behebe das Gemeldete anhand des passenden Eintrags in der [Fehlerbehebung](../troubleshooting.md#codex-host) und führe es erneut aus, bis es keine Fehler meldet.
 
 :::
 
-Bekannte Grenzen: Der Aufwand `ultra` wird nie gesendet und in der Konfiguration abgelehnt, und `codex.sandbox` ist standardmäßig `danger-full-access`, damit Worker committen können; setze es auf `"workspace-write"`, um die Sandbox zu behalten, dann können Worker nicht committen. Siehe [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) und den [Probe-Bericht](../research/codex-probe-report.md).
+Bekannte Grenzen: Der Aufwand `ultra` wird nie gesendet und in der Konfiguration abgelehnt, und `codex.sandbox` ist standardmäßig `danger-full-access`, damit Worker committen können; setze es auf `"workspace-write"`, um die Sandbox zu behalten, dann können Worker nicht committen. Codex-Worker dürfen Bash nicht im Hintergrund ausführen, da sie keine Abschlussmeldung erhalten; `emet guard` verweigert es. Siehe [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) und den [Probe-Bericht](../research/codex-probe-report.md).

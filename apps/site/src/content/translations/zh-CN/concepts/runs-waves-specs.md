@@ -2,7 +2,7 @@
 title: 运行、波次与规格
 description: 一次运行、一个波次和一份规格之间如何相互关联。
 seoTitle: emet 中的运行、波次与规格
-sourceHash: e43250ad3faa9a31
+sourceHash: a4a7d02fcd5d7e64
 ---
 
 一次运行、一个波次和一份规格之间如何相互关联。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。
@@ -27,7 +27,17 @@ sourceHash: e43250ad3faa9a31
 
 在一次运行中，由一个会话，即 **Coordinator**（协调者），负责推进各个阶段、派发工作者、合并他们的分支，并且是唯一写入跟踪器的角色。工作者通过交接笔记和本地结果文件报告，从不向跟踪器报告。参见 [ADR-0005](../adr/0005-coordinator-is-the-single-tracker-writer.md)。
 
+## 路线
+
+**Route**（路线）是一次运行处理请求所走的方式。`/emet:run` 会提出一条路线并说明理由，由你选择。
+
+- **Direct**：协调者自己实现唯一的工单，不派发任何工作者。
+- **Quick**：由一个工作者实现唯一的工单。
+- **Full**：按需要把规格拆分为多个工单和波次。
+
 **Quick run**（快速运行）是小型情形：一份规格恰好只有一个工单、一轮访谈和一个自行落地的波次，无论仓库的落地单位是什么。参见 [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md)。
+
+**Direct run**（直接运行）是由协调者自己实现唯一工单的快速运行。它与快速运行经过同样的批准、verify、assess、评审、关卡和落地，评审由一个全新的评审者完成。新增表面最多为 `sizing.inlineMaxLines` 行，assess 等级为 `high` 时即为 **Stop**：不会自动合并，由人来裁决。参见 [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md)。
 
 ## 它们如何配合
 

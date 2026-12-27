@@ -4,7 +4,7 @@ import path from "node:path";
 import type { AgentHostName } from "./agenthost";
 import { recordAttention } from "./attention";
 import { listReservations, type Reservation } from "./claims";
-import { resolveRepoRoot } from "./config";
+import { DEFAULT_FORGE_CONFIG, loadForgeConfig, resolveRepoRoot } from "./config";
 import {
   detectAgentHost,
   evaluateApprovalGate,
@@ -40,7 +40,7 @@ const SLASH_COMMANDS: readonly string[] = [`/${PRODUCT}`, `/${LEGACY_PRODUCT}`];
 /**
  * `emet guard` — a Claude Code `PreToolUse` hook that blocks the three
  * harness-level failure modes real `/emet` runs have hit repeatedly (see
- * `reference/incidents.md`'s bug-report drafts): a worker backgrounding a
+ * `reference/incidents.md`'s bug-report drafts): a Codex worker backgrounding a
  * `Bash` command it means to wait on (it gets no completion notification,
  * so it stalls unattended), `ScheduleWakeup` replaying a slash command
  * while background work is in flight (indistinguishable from a human
@@ -77,6 +77,14 @@ function optionalString(
   return typeof value === "string" ? { [key]: value } : {};
 }
 
+function backgroundTaskIds(value: Record<string, unknown>): string[] {
+  const tasks = value.background_tasks;
+  if (!Array.isArray(tasks)) return [];
+  return tasks.flatMap((task: unknown) =>
+    isObject(task) && typeof task.id === "string" ? [task.id] : [],
+  );
+}
+
 function hasBackgroundTasks(value: Record<string, unknown>): boolean {
   const tasks = value.background_tasks;
   if (Array.isArray(tasks)) return tasks.length > 0;
@@ -92,6 +100,9 @@ function toStopHookInput(value: unknown): StopHookInput {
     ...optionalString(value, "agent_transcript_path"),
     ...optionalString(value, "last_assistant_message"),
     ...(hasBackgroundTasks(value) ? { background_tasks_running: true } : {}),
+    ...(backgroundTaskIds(value).length > 0
+      ? { background_task_ids: backgroundTaskIds(value) }
+      : {}),
     ...(typeof value.stop_hook_active === "boolean"
       ? { stop_hook_active: value.stop_hook_active }
       : {}),
@@ -109,9 +120,9 @@ function deny(reason: string): GuardVerdict {
 }
 
 /**
- * A worker never gets a completion notification for its own `Bash
- * run_in_background: true` call — that channel is wired to the top-level
- * session only. Scoped to an `/emet` agent worktree's own cwd (rather than
+ * A Codex worker never gets a completion notification for its own backgrounded
+ * `Bash` call, while Claude Code notifies a subagent, so only Codex is denied.
+ * Scoped to an `/emet` agent worktree's own cwd (rather than
  * every `Bash` call everywhere) since an ordinary interactive session
  * backgrounding something is a legitimate, supported pattern this hook has
  * no business blocking.
@@ -120,13 +131,13 @@ export function checkBackgroundBashInWorktree(
   input: PreToolUseHookInput,
   host: AgentHostName = "claude",
 ): GuardVerdict {
-  if (input.tool_name !== "Bash") return ALLOW;
+  if (host !== "codex" || input.tool_name !== "Bash") return ALLOW;
   if (input.tool_input?.run_in_background !== true) return ALLOW;
   if (!isAgentWorktreeFor(host, input.cwd)) return ALLOW;
 
   return deny(
-    `${GUARD_PREFIX} a /${PRODUCT} worker gets no completion notification for a backgrounded Bash ` +
-      "process (that channel only reaches the top-level session) — run this in the " +
+    `${GUARD_PREFIX} a /${PRODUCT} Codex worker gets no completion notification for a backgrounded ` +
+      "Bash process — run this in the " +
       "foreground, wrapped in `timeout` if it might hang. See reference/incidents.md.",
   );
 }
@@ -234,7 +245,7 @@ export async function checkCodeReviewFanoutWithSiblingRun(
   return deny(
     `${GUARD_PREFIX} another /${PRODUCT} coordinator has a live worker slot on this host right now ` +
       `(check "${BINARY} slots") — run code-review in a single pass with no finder-roster fan-out ` +
-      "instead (e.g. --level medium or lower); the fan-out has repeatedly hung under host " +
+      "instead (the bundled `/code-review medium`, or lower); the fan-out has repeatedly hung under host " +
       "contention from a sibling wave. See reference/incidents.md.",
   );
 }
@@ -293,6 +304,7 @@ export interface StopHookInput {
   readonly agent_transcript_path?: string;
   readonly last_assistant_message?: string;
   readonly background_tasks_running?: boolean;
+  readonly background_task_ids?: readonly string[];
 }
 
 export type StopVerdict =
@@ -331,16 +343,70 @@ function isAgentWorktreeCwd(cwd: string | undefined): cwd is string {
   return typeof cwd === "string" && isAgentWorktreeFor(detectAgentHost(), cwd);
 }
 
+async function gitOutput(cwd: string, ...args: string[]): Promise<string | null> {
+  const result = await Bun.$`git -C ${cwd} ${args}`.nothrow().quiet();
+  return result.exitCode === 0 ? result.stdout.toString().trim() : null;
+}
+
+async function existingRefs(cwd: string, refs: readonly string[]): Promise<string[]> {
+  const found = await Promise.all(
+    refs.map((ref) => gitOutput(cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`)),
+  );
+  return refs.filter((_, index) => found[index] !== null);
+}
+
+/** The configured trunk's local and remote refs; when neither exists, the first common default. */
+async function trunkRefs(cwd: string): Promise<string[]> {
+  const root = await gitOutput(cwd, "rev-parse", "--show-toplevel");
+  const loaded = root === null ? null : await loadForgeConfig(root);
+  const { remote, trunk } =
+    loaded?.status === "ok" ? loaded.config.repo : DEFAULT_FORGE_CONFIG.repo;
+  const configured = await existingRefs(cwd, [
+    `refs/remotes/${remote}/${trunk}`,
+    `refs/heads/${trunk}`,
+  ]);
+  if (configured.length > 0) return configured;
+  const defaults = ["origin/HEAD", "origin/main", "main", "origin/master", "master"];
+  return (await existingRefs(cwd, defaults)).slice(0, 1);
+}
+
+/** Commits on `HEAD` that neither trunk nor any `spec/*` tip already has. */
 async function countNewCommits(cwd: string): Promise<number | null> {
-  for (const base of ["origin/HEAD", "origin/main", "main", "origin/master", "master"]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- git and gh calls stay sequential to keep output and side effects ordered
-    const result = await Bun.$`git -C ${cwd} rev-list --count ${base}..HEAD`.nothrow().quiet();
-    if (result.exitCode === 0) {
-      const count = Number(result.stdout.toString().trim());
-      if (Number.isSafeInteger(count)) return count;
-    }
+  const specTips = await gitOutput(cwd, "for-each-ref", "--format=%(refname)", "refs/heads/spec/");
+  const bases = [...(await trunkRefs(cwd)), ...(specTips?.split("\n").filter(Boolean) ?? [])];
+  if (bases.length === 0) return null;
+  const output = await gitOutput(cwd, "rev-list", "--count", "HEAD", "--not", ...bases);
+  const count = Number(output ?? Number.NaN);
+  return Number.isSafeInteger(count) ? count : null;
+}
+
+function launchedTaskId(line: string): string | null {
+  try {
+    const entry: unknown = JSON.parse(line);
+    if (!isObject(entry) || !isObject(entry.toolUseResult)) return null;
+    const id = entry.toolUseResult.backgroundTaskId;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
   }
-  return null;
+}
+
+/**
+ * The harness lists the parent session's background tasks, sibling workers
+ * included, so a worker is waiting only when one of them was launched in its
+ * own transcript. An unreadable transcript counts as not waiting.
+ */
+function isWaitingOnOwnBackgroundCommand(input: StopHookInput): boolean {
+  const running = new Set(input.background_task_ids);
+  const transcript = input.agent_transcript_path;
+  if (running.size === 0 || transcript === undefined || !existsSync(transcript)) return false;
+  return readFileSync(transcript, "utf8")
+    .split("\n")
+    .some((line) => {
+      if (!line.includes("backgroundTaskId")) return false;
+      const id = launchedTaskId(line);
+      return id !== null && running.has(id);
+    });
 }
 
 /** Handoff notes from the worker's `.emet/` and legacy `.forge/` run dirs. */
@@ -380,8 +446,8 @@ const DEFAULT_SUBAGENT_STOP_DEPENDENCIES: SubagentStopDependencies = {
  * Blocks a worktree worker's first stop when it has no new commit or its
  * handoff note carries no `state` section. `stop_hook_active` means the harness
  * is already continuing because of a previous block, so that stop is allowed.
- * A closing question or running background tasks never excuse a worker: that
- * allowance belongs to the main-session Stop hook only.
+ * A closing question never excuses a worker, and neither do background tasks
+ * unless the worker's own command is still running: it is then left to wait.
  */
 export async function checkSubagentStop(
   input: StopHookInput,
@@ -389,6 +455,7 @@ export async function checkSubagentStop(
 ): Promise<StopVerdict> {
   if (input.stop_hook_active === true) return STOP_ALLOW;
   if (!isAgentWorktreeCwd(input.cwd)) return STOP_ALLOW;
+  if (isWaitingOnOwnBackgroundCommand(input)) return STOP_ALLOW;
 
   const problems: string[] = [];
   const commits = await dependencies.countNewCommits(input.cwd);
@@ -464,11 +531,6 @@ export interface CompletionEventDependencies {
   readonly now: () => Date;
 }
 
-async function gitOutput(cwd: string, ...args: string[]): Promise<string | null> {
-  const result = await Bun.$`git -C ${cwd} ${args}`.nothrow().quiet();
-  return result.exitCode === 0 ? result.stdout.toString().trim() : null;
-}
-
 export async function resolveWorktreeEventOwner(cwd: string): Promise<CompletionEventOwner | null> {
   const topLevel = await gitOutput(cwd, "rev-parse", "--show-toplevel");
   const listing = await gitOutput(cwd, "worktree", "list", "--porcelain");
@@ -497,7 +559,9 @@ const DEFAULT_COMPLETION_EVENT_DEPENDENCIES: CompletionEventDependencies = {
 /**
  * Writes `<git-common-dir>/<run dir>/runs/<run>/events/<ticket>.json` for a stop
  * inside an emet-owned worktree, so `emet usage --stalled` and `emet gate`
- * decide from events plus git state instead of transcript prose. Best
+ * decide from events plus git state instead of transcript prose. A worker
+ * stopping to wait on its own background command has not finished, so it
+ * records nothing. Best
  * effort: a failure here is logged and never changes the stop verdict.
  */
 export async function recordCompletionEvent(
@@ -508,6 +572,7 @@ export async function recordCompletionEvent(
 ): Promise<void> {
   try {
     if (typeof input.cwd !== "string") return;
+    if (event === "SubagentStop" && isWaitingOnOwnBackgroundCommand(input)) return;
     const owner = await dependencies.resolveOwner(input.cwd);
     if (!owner) return;
     const commonDirectory = await dependencies.resolveCommonDirectory(input.cwd);

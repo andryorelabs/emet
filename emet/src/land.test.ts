@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -153,6 +153,67 @@ describe("land", () => {
     const before = git(repo, "rev-parse", "main");
     expect(await refusalOf()).toContain("autoMerge");
     expect(git(repo, "rev-parse", "main")).toBe(before);
+  });
+
+  test("trunk's config decides over a loosened checkout, which the output names", async () => {
+    writeConfig({ landing: { mode: "merge" }, pr: { autoMerge: false } });
+    setUpIntegrationBranch();
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ landing: { mode: "merge" }, pr: { autoMerge: true } }),
+    );
+    const before = git(repo, "rev-parse", "main");
+    const error = spyOn(console, "error").mockImplementation(() => undefined);
+    const refusal = await refusalOf();
+    const printed = error.mock.calls.map((call) => String(call[0])).join("\n");
+    error.mockRestore();
+    expect(refusal).toContain("autoMerge");
+    expect(printed).toContain("config in this checkout differs from main");
+    expect(git(repo, "rev-parse", "main")).toBe(before);
+  });
+
+  test("refuses a chain of trunks that ends at the real one, and exits 1", async () => {
+    writeConfig({ landing: { mode: "merge" }, pr: { autoMerge: false } });
+    setUpIntegrationBranch();
+    for (const [branch, trunk] of [
+      ["e2", "main"],
+      ["e1", "e2"],
+    ] as const) {
+      git(repo, "checkout", "-q", "-b", branch, "main");
+      writeConfig({ repo: { trunk }, landing: { mode: "merge" }, pr: { autoMerge: true } });
+    }
+    git(repo, "checkout", "-q", "main");
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ repo: { trunk: "e1" }, landing: { mode: "merge" } }),
+    );
+    const before = git(repo, "rev-parse", "main");
+    expect(await refusalOf()).toContain("the config at e2 names main as trunk");
+    const original = process.cwd();
+    const previousExit = process.exitCode;
+    const error = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      process.chdir(repo);
+      await run(["--spec", "demo", "--branch", "wave-1", "--tickets", "demo-01"]);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      error.mockRestore();
+      process.chdir(original);
+      process.exitCode = previousExit ?? 0;
+    }
+    expect(git(repo, "rev-parse", "main")).toBe(before);
+  });
+
+  test("an uncommitted config still lands when trunk has none", async () => {
+    git(repo, "rm", "-q", "forge.config.json");
+    git(repo, "commit", "-q", "-m", "drop config");
+    setUpIntegrationBranch();
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ landing: { mode: "merge" } }),
+    );
+    const result = await land({ ...baseOptions, cwd: repo });
+    expect(result.trunk).toBe(git(repo, "rev-parse", "main"));
   });
 });
 
@@ -384,5 +445,45 @@ describe("land phase file", () => {
       process.chdir(original);
       process.exitCode = previousExit ?? 0;
     }
+  });
+});
+
+function setUpMigration(): string {
+  git(repo, "checkout", "-q", "-b", "wave-1");
+  mkdirSync(path.join(repo, "migrations"));
+  commitFile(repo, "migrations/1.sql", "CREATE TABLE a (id int);\n", "migration");
+  git(repo, "checkout", "-q", "main");
+  return git(repo, "rev-parse", "main");
+}
+
+describe("land with an irreversible change", () => {
+  test("refuses, names the file and leaves trunk where it was", async () => {
+    const before = setUpMigration();
+    const refusal = await refusalOf();
+    expect(refusal).toContain("migrations/1.sql");
+    expect(refusal).toContain("--allow-irreversible");
+    expect(git(repo, "rev-parse", "main")).toBe(before);
+  });
+
+  test("lands with --allow-irreversible", async () => {
+    setUpMigration();
+    const options = parseLandArguments([
+      "--spec",
+      "demo",
+      "--branch",
+      "wave-1",
+      "--tickets",
+      "demo-01",
+      "--allow-irreversible",
+    ]);
+    await land({ ...options, cwd: repo });
+    expect(git(repo, "ls-files", "migrations")).toBe("migrations/1.sql");
+  });
+
+  test("lands without the flag when trunk turns the hold off", async () => {
+    writeConfig({ landing: { mode: "merge", holdIrreversible: false } });
+    setUpMigration();
+    await land({ ...baseOptions, cwd: repo });
+    expect(git(repo, "ls-files", "migrations")).toBe("migrations/1.sql");
   });
 });

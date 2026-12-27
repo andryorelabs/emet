@@ -1,6 +1,6 @@
 /**
  * `emet metrics --run <id> | --spec <id>`: tokens, API-equivalent dollars and
- * wall time per worker, wave and spec, split by cause, read from Claude Code
+ * wall time per role, worker, wave and spec, split by cause, read from Claude Code
  * transcripts (JSONL), plus each ticket's estimated context budget against its
  * actual peak context. A figure with no data behind it is omitted, never shown
  * as zero. Read-only. The usage fields read here are the same ones `usage.ts`
@@ -42,12 +42,13 @@ interface Rates {
 }
 
 /**
- * USD per million tokens, first-party API rates (claude-api skill, cached 2026-10-06).
+ * USD per million tokens, first-party API rates (claude-api skill, cached 2026-10-06; Opus 5.6 from the pricing docs, 2026-12-27).
  * Cache creation is 1.25x input; cache read defaults to 0.1x input unless `cacheRead` is set.
  * Entries are matched in order, so the specific Claude 5 ids come before the family fallbacks.
  */
 const RATES_BY_MODEL_MARKER: readonly (readonly [string, Rates])[] = [
   ["fable", { input: 10, output: 50, cacheRead: 0.25 }],
+  ["opus-5-6", { input: 4, output: 20, cacheRead: 0.2 }],
   ["opus-5-5", { input: 4, output: 20, cacheRead: 0.2 }],
   ["sonnet-5", { input: 2, output: 10, cacheRead: 0.2 }],
   ["haiku-5", { input: 0.1, output: 0.5 }],
@@ -78,12 +79,26 @@ function numberOr0(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
+/**
+ * The key that makes one API message count once: Claude Code writes one line
+ * per content block, each repeating the message's `usage`. A message without
+ * an id is its own entry.
+ */
+export function usageKey(message: Record<string, unknown>): string | symbol {
+  return typeof message.id === "string" ? message.id : Symbol("unidentified message");
+}
+
+interface MessageUsage {
+  readonly model: string;
+  readonly tokens: TokenTotals;
+}
+
 function parseClaudeJsonlMetrics(text: string): TranscriptMetrics {
+  const messages = new Map<string | symbol, MessageUsage>();
   let inputTokens = 0;
   let outputTokens = 0;
   let cacheReadTokens = 0;
   let cacheCreationTokens = 0;
-  let turns = 0;
   let peakContext = 0;
   let cost = 0;
   let firstMs = Number.POSITIVE_INFINITY;
@@ -122,9 +137,11 @@ function parseClaudeJsonlMetrics(text: string): TranscriptMetrics {
     };
     const model = message.model;
     const modelName = typeof model === "string" ? model : "";
-    if (modelName) models.add(modelName);
+    messages.set(usageKey(message), { model: modelName, tokens: turn });
+  }
 
-    turns += 1;
+  for (const { model, tokens: turn } of messages.values()) {
+    if (model) models.add(model);
     inputTokens += turn.inputTokens;
     outputTokens += turn.outputTokens;
     cacheReadTokens += turn.cacheReadTokens;
@@ -133,7 +150,7 @@ function parseClaudeJsonlMetrics(text: string): TranscriptMetrics {
       peakContext,
       turn.inputTokens + turn.cacheReadTokens + turn.cacheCreationTokens,
     );
-    cost += claudeJsonlCostUsd(modelName, turn);
+    cost += claudeJsonlCostUsd(model, turn);
   }
 
   return {
@@ -141,7 +158,7 @@ function parseClaudeJsonlMetrics(text: string): TranscriptMetrics {
     outputTokens,
     cacheReadTokens,
     cacheCreationTokens,
-    turns,
+    turns: messages.size,
     peakContext,
     costUsd: cost,
     wallMs: Number.isFinite(firstMs) ? lastMs - firstMs : 0,
@@ -472,8 +489,20 @@ type GroupMetrics = TokenTotals & {
   readonly byCause?: ByCause;
 };
 
+const ROLES = ["coordinator", "worker", "reviewer"] as const;
+
+export type Role = (typeof ROLES)[number];
+
+/** The usage of one coordinator or reviewer transcript, counted in the wave it served. */
+export interface RoleUsage {
+  readonly role: Exclude<Role, "worker">;
+  readonly wave: number;
+  readonly metrics: TranscriptMetrics;
+}
+
 export interface RunMetrics {
   readonly runId: string;
+  readonly roles: Partial<Record<Role, GroupMetrics>>;
   readonly tickets: readonly TicketMetrics[];
   readonly waves: ReadonlyMap<number, GroupMetrics>;
   readonly run: GroupMetrics;
@@ -504,12 +533,14 @@ function sumGroup(members: readonly TranscriptMetrics[]): GroupMetrics {
 /**
  * With a timeline per wave, wall time and causes come from the merged
  * transcripts. Without one, waves run in sequence, so a wave's wall time is its
- * slowest ticket and the run's is the sum of waves.
+ * slowest ticket and the run's is the sum of waves. Wave and run tokens and cost
+ * cover every role.
  */
 export function aggregateRun(
   runId: string,
   tickets: readonly TicketMetrics[],
   timelines: ReadonlyMap<number, Timeline> = new Map(),
+  usages: readonly RoleUsage[] = [],
 ): RunMetrics {
   const byWave = new Map<number, TicketMetrics[]>();
   for (const ticket of tickets)
@@ -519,19 +550,31 @@ export function aggregateRun(
     const members = present(byWave.get(wave));
     const timeline = timelines.get(wave);
     waves.set(wave, {
-      ...sumGroup(members),
+      ...sumGroup([
+        ...members,
+        ...usages.filter((usage) => usage.wave === wave).map((usage) => usage.metrics),
+      ]),
       ...(timeline === undefined
         ? { wallMs: Math.max(...members.map((member) => member.wallMs)) }
         : timing([timeline])),
     });
   }
   const spans = [...waves.keys()].flatMap((wave) => timelines.get(wave) ?? []);
+  const roles: Partial<Record<Role, GroupMetrics>> = {};
+  for (const role of ROLES) {
+    const members =
+      role === "worker"
+        ? tickets
+        : usages.filter((usage) => usage.role === role).map((usage) => usage.metrics);
+    if (members.length > 0) roles[role] = sumGroup(members);
+  }
   return {
     runId,
     tickets,
     waves,
+    roles,
     run: {
-      ...sumGroup(tickets),
+      ...sumGroup([...tickets, ...usages.map((usage) => usage.metrics)]),
       ...(spans.length === 0
         ? { wallMs: [...waves.values()].reduce((sum, wave) => sum + wave.wallMs, 0) }
         : timing(spans)),
@@ -596,6 +639,12 @@ export function formatMetricsSummary(metrics: RunMetrics, scope = "run"): string
   };
   addGroup(total, metrics.run);
   for (const [wave, group] of metrics.waves) addGroup(`Wave ${wave}`, group);
+  lines.push("", "| Role | Tokens | $ |", "| --- | --- | --- |");
+  for (const role of ROLES) {
+    const group = metrics.roles[role];
+    if (group === undefined) continue;
+    lines.push(`| ${role} | ${formatTokens(totalTokens(group))} | $${group.costUsd.toFixed(2)} |`);
+  }
   lines.push(
     "",
     "| Ticket | Wave | Tokens | $ | Wall | By cause | Context budget |",
@@ -821,6 +870,18 @@ function windowOfRun(runId: string, runs: readonly RunSpan[], coordinator: strin
   return { from: boundary(index), to: boundary(index + 1) };
 }
 
+/** The lines of a transcript stamped inside the window of one run. */
+function linesWithin(text: string, window: Window): string {
+  if (window === WHOLE_SESSION) return text;
+  return text
+    .split("\n")
+    .filter((line) => {
+      const at = parseRecord(line)?.at;
+      return at !== undefined && at >= window.from && at < window.to;
+    })
+    .join("\n");
+}
+
 function startsWithin(file: string, { from, to }: Window): boolean {
   const span = timelineOf(readFileSync(file, "utf8"), false, () => []);
   return span !== null && span.start >= from && span.start < to;
@@ -830,6 +891,8 @@ interface SessionTimelines {
   readonly coordinator: Timeline | null;
   readonly reviews: readonly Timeline[];
   readonly window: Window;
+  readonly coordinatorText: string;
+  readonly reviewerTexts: readonly string[];
   readonly isTranscriptMissing: boolean;
 }
 
@@ -850,17 +913,29 @@ function readSession({ subagents, runId, runs, hasCauses }: SessionInput): Sessi
       ? readFileSync(file, "utf8")
       : null;
   const window = windowOfRun(runId, runs, text ?? "");
-  const reviews = sessionAgents(subagents)
+  const reviewers = sessionAgents(subagents)
     .filter((agent) => agent.agentType.endsWith("emet-reviewer"))
-    .flatMap((agent) => read(readFileSync(agent.file, "utf8"), "review") ?? [])
-    .filter((review) => review.start >= window.from && review.start < window.to);
+    .flatMap((agent) => {
+      const source = readFileSync(agent.file, "utf8");
+      const review = read(source, "review");
+      const isInWindow = review !== null && review.start >= window.from && review.start < window.to;
+      return isInWindow ? [{ source, review }] : [];
+    });
+  const reviews = reviewers.map((reviewer) => reviewer.review);
   const whole = text === null ? null : read(text, "implementing");
   const clipped = whole && clip(whole, window);
   const coordinator = clipped && {
     ...clipped,
     intervals: markFixWindow(clipped.intervals, reviews),
   };
-  return { coordinator, reviews, window, isTranscriptMissing: text === null };
+  return {
+    coordinator,
+    reviews,
+    window,
+    coordinatorText: text === null ? "" : linesWithin(text, window),
+    reviewerTexts: reviewers.map((reviewer) => reviewer.source),
+    isTranscriptMissing: text === null,
+  };
 }
 
 interface Scope {
@@ -913,6 +988,7 @@ function entriesOfRun(
 interface Collected {
   readonly tickets: readonly TicketMetrics[];
   readonly timelines: ReadonlyMap<number, Timeline>;
+  readonly usages: readonly RoleUsage[];
   readonly missing: readonly string[];
   readonly unavailable: readonly string[];
 }
@@ -932,6 +1008,11 @@ function collect(input: CollectInput): Collected {
   const transcripts = new Map<string, Map<string, number>>();
   const waveTimelines = new Map<number, Timeline[]>();
   const unavailable: string[] = [];
+  const usages: RoleUsage[] = [];
+  const addUsage = (role: RoleUsage["role"], wave: number, text: string): void => {
+    const metrics = parseTranscriptMetrics(text, format);
+    if (metrics.turns > 0) usages.push({ role, wave, metrics });
+  };
   const addTimelines = (wave: number, timelines: readonly Timeline[]): void => {
     waveTimelines.set(wave, [...(waveTimelines.get(wave) ?? []), ...timelines]);
   };
@@ -963,12 +1044,10 @@ function collect(input: CollectInput): Collected {
     }
     for (const [directory, wave] of sessions) {
       const runs = runsOfSession(directory, runsDirectories, commonDirectory);
-      const { coordinator, reviews, isTranscriptMissing } = readSession({
-        subagents: directory,
-        runId,
-        runs,
-        hasCauses,
-      });
+      const session = readSession({ subagents: directory, runId, runs, hasCauses });
+      const { coordinator, reviews, isTranscriptMissing } = session;
+      addUsage("coordinator", wave, session.coordinatorText);
+      for (const text of session.reviewerTexts) addUsage("reviewer", wave, text);
       if (isTranscriptMissing) unavailable.push(`coordinator transcript of ${runId}`);
       addTimelines(wave, [...(coordinator === null ? [] : [coordinator]), ...reviews]);
     }
@@ -1017,7 +1096,7 @@ function collect(input: CollectInput): Collected {
   const timelines = new Map(
     [...waveTimelines].map(([wave, list]) => [wave, mergeTimelines(list)] as const),
   );
-  return { tickets, timelines, missing, unavailable };
+  return { tickets, timelines, usages, missing, unavailable };
 }
 
 export async function run(argv: string[], host: AgentHost = claudeHost): Promise<void> {
@@ -1048,7 +1127,7 @@ export async function run(argv: string[], host: AgentHost = claudeHost): Promise
     return;
   }
 
-  const { tickets, timelines, missing, unavailable } = collect({
+  const { tickets, timelines, usages, missing, unavailable } = collect({
     scope,
     plan: readPlanEntries(ticketsPath),
     runsDirectories,
@@ -1062,12 +1141,13 @@ export async function run(argv: string[], host: AgentHost = claudeHost): Promise
     process.exitCode = 1;
     return;
   }
-  const metrics = aggregateRun(scope.id, tickets, timelines);
+  const metrics = aggregateRun(scope.id, tickets, timelines, usages);
   console.log(
     argv.includes("--json")
       ? JSON.stringify({
           spec: { id: scope.id, ...metrics.run },
           wave: Object.fromEntries(metrics.waves),
+          role: metrics.roles,
           worker: metrics.tickets,
           missing,
           unavailable,

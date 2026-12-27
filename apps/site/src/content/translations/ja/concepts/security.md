@@ -2,7 +2,7 @@
 title: セキュリティ
 description: 無人の実行が引き起こしうる被害を、emet がどのように抑えるかを説明します。
 seoTitle: emet のセキュリティモデル
-sourceHash: 359a25043b1d24d9
+sourceHash: a27537a0a3d55a65
 ---
 
 無人の実行が引き起こしうる被害を、emet がどのように抑えるかを説明します。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。脆弱性を報告するには、[SECURITY.md](../../.github/SECURITY.md) を参照してください。
@@ -29,13 +29,21 @@ Codex CLI では、`workspace-write` サンドボックスがリンクされた�
 
 ## ガードがカバーするもの
 
-**`emet guard`**（`emet/src/guard-destructive.ts`）は、ホストにインストールされる PreToolUse フックです。破壊的なシェルコマンドと SQL クライアントを拒否し、`env`、`sudo`、`timeout`、`xargs` などのラッパーを見通し、実行ディレクトリを保護します。
+**`emet guard`**（`emet/src/guard-destructive.ts`）は、ホストにインストールされる PreToolUse フックです。破壊的なシェルコマンドと SQL クライアントを拒否し、`env`、`sudo`、`timeout`、`xargs` などのラッパーを見通し、実行ディレクトリを保護します。Claude Code のワーカーは、終了時にホストから通知されるため Bash をバックグラウンドで実行でき、自分のコマンドを待つために停止したワーカーは完了として記録されません。Codex のワーカーには通知が届かないため、ガードはこれを拒否します。
 
 **`rm-guard`**（`.claude/hooks/rm-guard.ts`）は、このリポジトリ自身の Bash 向け PreToolUse フックです。コマンドを `;`、`&&`、`||`、パイプ、改行で分割し（`sh -c` の中のテキストも含みます）、すべての対象が `/tmp` または OS の一時ディレクトリの厳密に下に解決されない限り、再帰的な強制 `rm`（`-rf`、`-fr`、`-r -f`、`--recursive --force`）を拒否します。リポジトリの内側は一覧に含まれないため、`.emet/` の下での再帰的な強制削除も拒否されます。`$`、バッククォート、`~` を使う対象は、解決できないため拒否されます。
 
 `.claude/settings.json` の**プッシュの拒否**は、`git push origin main` と `git push origin develop`、および `HEAD:main` と `HEAD:develop` の形式をブロックします。`pre-push` Git フックは、同じ ref と、許可されたパターンに合わない任意のブランチ名を拒否します。タグのプッシュは許可されます。
 
 **ルールセット**は、GitHub 上で同じルールを強制します。`main` と `develop` の削除と non-fast-forward の禁止、必須チェック、保護された `v*` タグです。[development.md](../development.md#rulesets) を参照してください。
+
+## 実行が緩められないもの
+
+- **ポリシー。** ゲートとランディングのコマンドは、レビュー対象の作業ではなく信頼できるベースから設定を読みます。
+- **チェック。** テストのスキップや lint 設定の編集のように、自分を判定する仕組みを弱める diff は `high` としてレビューされます。
+- **取り消せない変更。** マイグレーションやデータを破壊する SQL は、`landing.holdIrreversible` が `false` でない限り、人がマージするのを待ちます。
+
+[レビューとゲート](review-and-gates.md)と[ランディング](landing.md#irreversible-changes-wait-for-a-person)を参照してください。
 
 ## カバーしないもの
 

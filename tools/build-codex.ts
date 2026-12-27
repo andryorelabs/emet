@@ -145,10 +145,21 @@ const RULES: readonly Rule[] = [
     replacement: "Just before each `emet dispatch` call",
   },
   {
-    pattern: /Do \*\*not\*\* instruct workers to use `LSP`[\s\S]*?does\s+have `LSP`\./,
+    pattern: /Workers use `LSP` when it loads,[\s\S]*?the worker prompt states both\./,
     replacement:
-      "Do **not** instruct workers to use `LSP`: it is not available to a Codex worker. A worker that needs a real `findReferences` asks the coordinator with `emet ask`.",
+      "A Codex worker has no `LSP` and searches with `rg`. A worker that needs a decision asks the coordinator with `emet ask`. Workers never dispatch agents of their own, and never background `Bash` (no completion notification reaches them); the worker prompt states both.",
   },
+  {
+    pattern: /Background `Bash` \(`run_in_background: true`\) is allowed:[\s\S]*?`\.output` file\./,
+    replacement:
+      "Never use `run_in_background: true` for anything: no completion notification reaches you. Run it in the foreground, with a `timeout` wrapper if it might hang.",
+  },
+  {
+    pattern:
+      /use `LSP` when it loads \(`ToolSearch\("select:LSP"\)`\), else `rg`;\s+if neither answers,/g,
+    replacement: "use `rg`; if it does not answer,",
+  },
+  { pattern: /the bundled `\/code-review medium`/g, replacement: "the `code-review` skill" },
   {
     pattern: /The coordinator's own forks[\s\S]*?retry loop on `ListAgents`\./,
     replacement:
@@ -186,10 +197,6 @@ const RULES: readonly Rule[] = [
   {
     pattern: /`subagent_type`\s+or\s+`isolation:\s*"worktree"`/g,
     replacement: "the way it is dispatched",
-  },
-  {
-    pattern: /Do not call\s+`ToolSearch\("select:LSP"\)`/g,
-    replacement: "Do not look for an LSP tool",
   },
   { pattern: /`ToolSearch\("select:LSP"\)`/g, replacement: "a tool search for LSP" },
   {

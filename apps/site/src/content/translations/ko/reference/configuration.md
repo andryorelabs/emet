@@ -229,6 +229,7 @@ Claude Code 호스트의 역할별 모델과 추론 강도이며, Codex 호스�
 - `unit`(기본값 `spec`): `spec`은 각 웨이브를 `emet spec-branch integrate`로 브랜치 `spec/<id>`에 통합하고 `emet spec-branch land`로 스펙을 한 번만 랜딩합니다. `wave`는 기존처럼 웨이브를 하나씩 따로 랜딩합니다. 그 밖의 값은 `"landing.unit" must be one of spec|wave` 오류와 함께 로드에 실패합니다. `spec`에는 Claude Code 설정(emet 키가 아니라 하네스 설정)의 `worktree.baseRef: "head"`가 필요하며, `emet preflight`와 `emet doctor`가 이를 확인합니다. [ADR-0037](../adr/0037-landing-per-spec.md)을 참고하세요.
 - `specMergeMethod`(기본값 `merge`): 스펙 PR을 병합하는 방식으로, `merge`, `squash`, `rebase` 중 하나입니다. `merge`는 웨이브마다 병합 커밋을 하나씩 남기므로 웨이브를 되돌릴 수 있습니다. `squash`와 `rebase`는 병합 커밋을 허용하지 않는 트렁크에 적합하지만, 그 되돌리기를 포기해야 합니다. `pr.mergeMethod`는 무시됩니다. 저장소 설정이나 트렁크 룰셋이 선택한 방식을 허용하지 않으면 `emet doctor`가 경고합니다.
 - `pushSpecBranch`(기본값 `true`): `emet spec-branch integrate`마다 PR을 열지 않고 `spec/<id>`를 푸시합니다. 최종 랜딩까지 브랜치를 로컬에 두려면 `false`로 설정합니다.
+- `holdIrreversible`(기본값 `true`): 마이그레이션 경로나 데이터를 파괴하는 SQL이 포함된 변경은 CI가 통과해도 랜딩을 사람에게 맡깁니다. PR은 열린 상태로 남고, 해당 파일이 표시되며, promote는 건너뜁니다. 사람이 PR을 병합하여 승인합니다. `unit`이 `spec`이면 웨이브는 계속 통합되고 마지막 랜딩만 대기합니다. `unit`이 `wave`이면 게이트가 멈춥니다. `mode`가 `merge`이면 `emet land`는 `--allow-irreversible` 없이는 거부합니다. `false`로 설정하면 이런 변경도 다른 변경처럼 랜딩합니다.
 
 ## tracker
 
@@ -345,14 +346,14 @@ emet config set landing.mode=merge       # validated against the catalog and the
 emet config set landing.mode=merge --dry-run
 ```
 
-| 메뉴 섹션   | 키                                                                                                                                                                   |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracker     | [`tracker.kind`](#tracker)                                                                                                                                           |
-| Branches    | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
-| Landing     | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
-| Self-check  | [`commands.selfCheck`](#commands)                                                                                                                                    |
-| Schema      | [`schema.ownedPaths`](#schema)                                                                                                                                       |
-| Concurrency | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+| 메뉴 섹션   | 키                                                                                                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tracker     | [`tracker.kind`](#tracker)                                                                                                                                                                                   |
+| Branches    | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                                                              |
+| Landing     | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`landing.holdIrreversible`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check  | [`commands.selfCheck`](#commands)                                                                                                                                                                            |
+| Schema      | [`schema.ownedPaths`](#schema)                                                                                                                                                                               |
+| Concurrency | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                                                                       |
 
 목록 값은 `config set`에 쉼표로 구분해 전달합니다. 예를 들어 `commands.selfCheck="bun run check,bun run test"`입니다. 카탈로그나 설정 로더가 거부한 값은 `2`로 종료하고, 허용되는 값을 나열하며, 아무것도 쓰지 않습니다.
 

@@ -2,7 +2,7 @@
 title: Review e gate
 description: Come la doppia review e i gate decidono se il lavoro può atterrare.
 seoTitle: Review e gate in emet
-sourceHash: 6efa20526c00a453
+sourceHash: 12f8825c1bb79b9a
 ---
 
 Come la doppia review e i gate decidono se il lavoro può atterrare. I termini seguono [GLOSSARY.md](../../GLOSSARY.md).
@@ -16,6 +16,8 @@ Quanta review riceve un'ondata dipende dal suo rischio. `emet assess` classifica
 - `passive`: un diff solo di documentazione. Nessun reviewer viene eseguito.
 - `medium`: una normale modifica ai sorgenti. Viene eseguito un reviewer.
 - `high`: il diff tocca terreno rischioso come autenticazione, pagamenti, CI, migrazioni o sink pericolosi. Queste ondate ricevono la **Dual review** (doppia review).
+
+Anche un diff che modifica ciò che lo giudica è `high`: la configurazione di emet, `.gitattributes`, le impostazioni o gli hook dell'host, i file di standard per agenti, la configurazione di lint, tipi o test, gli script di `package.json`, un test eliminato, un marcatore skip o only aggiunto, o più asserzioni rimosse che aggiunte. Un test rinominato non è un'eliminazione. Le motivazioni indicano cosa è stato trovato.
 
 ## Dual review nel livello high
 
@@ -32,6 +34,7 @@ La CLI verifica ciò che il reviewer afferma:
 - **Verdetti di copertura.** Per ogni requisito il reviewer dichiara met, partial o unmet. Un `met` deve indicare un test. Un `met` il cui file di test o nome del test manca, o un requisito senza verdetto, diventa un rilievo `verification-gap` aperto. La CLI non esegue test da sola; lo fa la suite completa sul branch di integrazione.
 - **Rilievi preesistenti.** Un rilievo su una riga che l'ondata non ha aggiunto o modificato viene riportato ma non blocca mai il gate.
 - **Opzioni dell'utente.** Un requisito che hai scelto esplicitamente è contrassegnato come opzione dell'utente. Un rilievo contro di esso blocca a ogni livello e gravità, anche su una riga non toccata, e comporta un round di correzione, non un arresto di per sé.
+- **Rilievi respinti.** `emet review --ticket <t> --reject <id> --why <reason>` segna un rilievo come `rejected`. Non blocca più, viene contato a parte e resta ignorato se segnalato di nuovo, e il registro conserva il motivo. Le opzioni dell'utente e i rilievi `intent_gap` non possono essere respinti.
 
 ## Il gate decide
 
@@ -41,6 +44,14 @@ Le fasi non decidono mai da sole che il lavoro possa procedere. `emet gate` legg
 - `hold`: manca qualcosa che emet può risolvere da solo, come rilievi che può correggere o un controllo ancora in corso.
 - `stop`: una persona deve pronunciarsi prima che l'esecuzione prosegua.
 - `defer`: il ticket ha fallito troppi tentativi; viene messo da parte e il resto dell'ondata continua.
+
+Sopra il livello `passive`, il gate richiede un registro di revisione per il commit revisionato. Prende il livello dal record scritto da `emet assess`, non dal chiamante, e trattiene quando `HEAD` si è spostato dopo la revisione senza una nuova verifica.
+
+## La policy viene dalla base attendibile
+
+`emet gate`, `assess`, `land`, `spec-branch land`, `chain` e `self-check` leggono `emet.config.json` dalla **base attendibile** (Trusted base): la revisione del trunk (`<remote>/<trunk>`, o il trunk locale quando `landing.mode` è `merge`), mai la punta del branch della spec. Un'ondata quindi non può allentare le impostazioni di revisione, gate, budget, pull request o suite completa che la giudicano.
+
+La configurazione del checkout viene usata solo quando la base attendibile non ne ha una, perciò una modifica alla configurazione ha effetto dopo essere atterrata sul trunk. Vedi [ADR-0054](../adr/0054-gate-reads-policy-from-the-trusted-base.md).
 
 ## Round di correzione
 

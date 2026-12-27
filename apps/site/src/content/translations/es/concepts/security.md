@@ -2,7 +2,7 @@
 title: Seguridad
 description: Cómo limita emet el daño que puede causar una ejecución desatendida.
 seoTitle: Modelo de seguridad de emet
-sourceHash: 359a25043b1d24d9
+sourceHash: a27537a0a3d55a65
 ---
 
 Cómo limita emet el daño que puede causar una ejecución desatendida. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md). Para reportar una vulnerabilidad, consulta [SECURITY.md](../../.github/SECURITY.md).
@@ -29,13 +29,21 @@ Solo el coordinador escribe en el tracker ([ADR-0005](../adr/0005-coordinator-is
 
 ## Qué cubren los guards
 
-**`emet guard`** (`emet/src/guard-destructive.ts`) es un hook PreToolUse instalado en el host. Deniega comandos de shell y clientes SQL destructivos, atravesando envoltorios como `env`, `sudo`, `timeout` y `xargs`, y protege el directorio de la ejecución.
+**`emet guard`** (`emet/src/guard-destructive.ts`) es un hook PreToolUse instalado en el host. Deniega comandos de shell y clientes SQL destructivos, atravesando envoltorios como `env`, `sudo`, `timeout` y `xargs`, y protege el directorio de la ejecución. Los workers en Claude Code pueden ejecutar Bash en segundo plano, porque el host les avisa cuando termina, y un worker que se detiene a esperar su propio comando no se registra como terminado. Los workers de Codex no reciben ningún aviso, así que el guard se lo deniega.
 
 **`rm-guard`** (`.claude/hooks/rm-guard.ts`) es el propio hook PreToolUse de este repo sobre Bash. Divide un comando en `;`, `&&`, `||`, tuberías y saltos de línea, incluido el texto dentro de `sh -c`, y deniega cualquier `rm` recursivo forzado (`-rf`, `-fr`, `-r -f`, `--recursive --force`) salvo que cada destino se resuelva estrictamente bajo `/tmp` o el directorio temporal del sistema. Nada dentro del repo está en la lista, así que un borrado recursivo forzado bajo `.emet/` también se deniega. Los destinos que usan `$`, comillas invertidas o `~` se deniegan porque no se pueden resolver.
 
 **Las denegaciones de push** en `.claude/settings.json` bloquean `git push origin main` y `git push origin develop`, y las formas `HEAD:main` y `HEAD:develop`. El hook de Git `pre-push` rechaza las mismas refs y cualquier nombre de rama fuera de los patrones permitidos. Los push de tags están permitidos.
 
 **Los rulesets** aplican las mismas reglas en GitHub: sin borrado ni non-fast-forward en `main` y `develop`, checks obligatorios y tags `v*` protegidos. Consulta [development.md](../development.md#rulesets).
+
+## Lo que una ejecución no puede relajar
+
+- **Política.** La compuerta y los comandos de aterrizaje leen la configuración de la base de confianza, no del trabajo en revisión.
+- **Comprobaciones.** Un diff que debilita aquello que lo juzga, como una prueba omitida o una configuración de lint editada, se revisa como `high`.
+- **Cambios irreversibles.** Una migración o un SQL que destruye datos espera a que una persona lo fusione, salvo que `landing.holdIrreversible` sea `false`.
+
+Consulta [Revisión y compuertas](review-and-gates.md) y [Aterrizaje](landing.md#irreversible-changes-wait-for-a-person).
 
 ## Qué no cubren
 

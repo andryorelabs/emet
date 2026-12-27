@@ -2,7 +2,7 @@
 title: Codex で emet を実行する
 description: Codex CLI 側のインストール、エージェントホストの選択、単一の承認、更新後の手順を説明します。
 seoTitle: Codex で emet を実行する
-sourceHash: 71c6c7d0686a6725
+sourceHash: 55529ca03a718486
 ---
 
 Claude Code の代わりに Codex CLI で emet のパイプラインを実行します。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。実行が動作する製品を**エージェントホスト**と呼びます。[ドキュメント索引](../README.md)に戻ります。
@@ -85,9 +85,9 @@ emet が求める承認は、計画の後の 1 回だけです。Codex ではフ
 
 :::steps
 
-1. `emet doctor .` を実行します。Codex ホストでは、`codex.minVersion` より古い `codex`、`codex exec` の `--json` または `--output-schema` フラグの欠落、信頼されていないフック、`mattpocock-skills` の欠落を報告します。
+1. `emet doctor .` を実行します。Codex ホストでは、`codex exec` の `--json` または `--output-schema` フラグの欠落、信頼されていないフック、`mattpocock-skills` の欠落を報告します。
 2. [トラブルシューティング](../troubleshooting.md#codex-host)の該当する項目に従って報告された問題を修正し、失敗が報告されなくなるまで再実行します。
 
 :::
 
-既知の制限: エフォート `ultra` は送信されず、設定では拒否されます。`codex.sandbox` の既定は `danger-full-access` で、ワーカーがコミットできるようにするためです。サンドボックスを維持するには `"workspace-write"` に設定してください。その場合、ワーカーはコミットできません。[ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) と[プローブレポート](../research/codex-probe-report.md)を参照してください。
+既知の制限: エフォート `ultra` は送信されず、設定では拒否されます。`codex.sandbox` の既定は `danger-full-access` で、ワーカーがコミットできるようにするためです。サンドボックスを維持するには `"workspace-write"` に設定してください。その場合、ワーカーはコミットできません。Codex のワーカーは完了通知を受け取れないため、Bash をバックグラウンドで実行できません。`emet guard` が拒否します。[ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) と[プローブレポート](../research/codex-probe-report.md)を参照してください。

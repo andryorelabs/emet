@@ -2,7 +2,7 @@
 title: 初回の実行
 description: emet doctor でインストールを確認し、emet を初めて実行します。
 seoTitle: emet の初回実行
-sourceHash: 1b9afd26f7915456
+sourceHash: e8d8a3b54a19c16f
 ---
 
 `emet doctor` でインストールを確認し、emet を初めて実行します。先に emet をインストールしてください。[インストール](install.md)を参照してください。
@@ -34,9 +34,13 @@ emet preflight     # confirms the repo is dispatch-ready
 
 ```
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
+/emet:run --quick <describe the feature>      # one ticket, one worker
+/emet:run --direct <describe the feature>     # one ticket, no worker
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
+
+ルートのフラグを指定しない場合、`/emet:run` はルート（ダイレクト、クイック、フル）を理由とともに提案し、あなたが選びます。ダイレクトとクイックは、1 つのチケットに収まる変更向けです。詳しくはこちら: [ルート](../concepts/runs-waves-specs.md#ルート).
 
 ## 結果を確認する
 

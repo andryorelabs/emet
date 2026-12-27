@@ -8,6 +8,7 @@
  *   emet review --ticket <ticket> --rule <what> --why <why> --cost <cost>
  *   emet review --rulings (--ticket <ticket> | --run <id> | --spec <id>)
  *   emet review --ticket <ticket> --recheck --verdicts <file|->
+ *   emet review --ticket <ticket> --reject <findingId> --why <reason>
  *
  * `--run` and `--spec` given while recording are stored with the ledger.
  *
@@ -33,7 +34,8 @@ const USAGE = `usage: ${BINARY} review --ticket <ticket> --findings <file|-> [--
        ${BINARY} review --ticket <ticket> --escalate --model <model>
        ${BINARY} review --ticket <ticket> --rule <what> --why <why> --cost <cost>
        ${BINARY} review --rulings (--ticket <ticket> | --run <id> | --spec <id>)
-       ${BINARY} review --ticket <ticket> --recheck --verdicts <file|->`;
+       ${BINARY} review --ticket <ticket> --recheck --verdicts <file|->
+       ${BINARY} review --ticket <ticket> --reject <findingId> --why <reason>`;
 
 const KINDS = ["intent_gap", "bad_plan", "patch", "defer"] as const;
 const SEVERITIES = ["blocker", "critical", "major", "minor", "nit"] as const;
@@ -43,6 +45,7 @@ type Severity = (typeof SEVERITIES)[number];
 const AGREEMENTS = ["both", "single"] as const;
 const VERDICTS = ["met", "partial", "unmet"] as const;
 const VERIFICATION_GAP_PREFIX = "VG-";
+const LEDGER_STATUSES = ["open", "deferred", "resolved", "rejected"] as const;
 
 export interface Finding {
   readonly id: string;
@@ -66,9 +69,10 @@ export interface CoverageVerdict {
 }
 
 interface LedgerFinding extends Finding {
-  readonly status: "open" | "deferred" | "resolved";
+  readonly status: (typeof LEDGER_STATUSES)[number];
   readonly round: number;
   readonly deferReason?: string;
+  readonly rejectReason?: string;
 }
 
 export interface Ruling {
@@ -84,6 +88,8 @@ export interface Ledger {
   readonly findings: readonly LedgerFinding[];
   readonly rulings: readonly Ruling[];
   readonly base?: string;
+  /** The reviewed commit: set by a findings round and updated by a recheck. */
+  readonly head?: string;
   readonly coverage?: readonly CoverageVerdict[];
   readonly run?: string;
   readonly spec?: string;
@@ -329,6 +335,22 @@ function citesPriorFinding(claim: string, priorIds: readonly string[]): boolean 
   return priorIds.some((priorId) => claim.split(/[^\w-]+/).includes(priorId));
 }
 
+/** User options and intent gaps need a person, so no rejection covers them. */
+function isRejectable(entry: Finding): boolean {
+  return entry.userOption === undefined && entry.kind !== "intent_gap";
+}
+
+/** True when the ledger rejected a finding with this id and file. */
+function matchesRejected(ledger: Ledger, reported: Finding, repoRoot?: string): boolean {
+  const file = normalizeFindingPath(reported.file, repoRoot);
+  return ledger.findings.some(
+    (entry) =>
+      entry.status === "rejected" &&
+      entry.id === reported.id &&
+      normalizeFindingPath(entry.file, repoRoot) === file,
+  );
+}
+
 export function recordRound(
   ledger: Ledger,
   findings: readonly Finding[],
@@ -343,13 +365,18 @@ export function recordRound(
   const round = ledger.rounds + 1;
   const priorIds = ledger.findings.map((entry) => entry.id);
   const keptIds = new Set(
-    ledger.findings.filter((entry) => entry.status !== "deferred").map((entry) => entry.id),
+    ledger.findings
+      .filter((entry) => entry.status !== "deferred" && entry.status !== "rejected")
+      .map((entry) => entry.id),
   );
   const changed = new Set(options.changedFiles);
   const added: LedgerFinding[] = [];
   for (const reported of triageOrder(findings)) {
+    const rejectedBefore = matchesRejected(ledger, reported, options.repoRoot);
+    if (rejectedBefore && isRejectable(reported)) continue;
     const entry = withPreexisting(reported, options.addedLines, options.repoRoot);
-    const exempt = round === 1 || !isBlocking(entry.severity) || keptIds.has(entry.id);
+    const exempt =
+      round === 1 || rejectedBefore || !isBlocking(entry.severity) || keptIds.has(entry.id);
     if (exempt || citesPriorFinding(entry.claim, priorIds) || changed.has(entry.file)) {
       added.push({ ...entry, status: "open", round });
       continue;
@@ -365,6 +392,10 @@ export function recordRound(
   const reportedIds = new Set(findings.map((entry) => entry.id));
   const carried: LedgerFinding[] = [];
   for (const entry of ledger.findings) {
+    if (entry.status === "rejected") {
+      carried.push(entry);
+      continue;
+    }
     if (reportedIds.has(entry.id)) continue;
     if (isVerificationGap(entry.id)) {
       carried.push(entry);
@@ -424,10 +455,15 @@ export function recordCoverage(
   verdicts: readonly CoverageVerdict[],
   options: CoverageOptions,
 ): RoundResult {
-  const gaps = coverageGaps(verdicts, options, ledger.rounds);
+  const rejectedIds = new Set(
+    ledger.findings.filter((entry) => entry.status === "rejected").map((entry) => entry.id),
+  );
+  const gaps = coverageGaps(verdicts, options, ledger.rounds).filter(
+    (gap) => !rejectedIds.has(gap.id),
+  );
   const producedIds = new Set(gaps.map((gap) => gap.id));
   const kept = ledger.findings.flatMap((entry): LedgerFinding[] => {
-    if (!isVerificationGap(entry.id)) return [entry];
+    if (!isVerificationGap(entry.id) || entry.status === "rejected") return [entry];
     if (producedIds.has(entry.id)) return [];
     return [entry.status === "open" ? { ...entry, status: "resolved" } : entry];
   });
@@ -585,6 +621,23 @@ export function parseVerdicts(text: string): RecheckVerdict[] {
   });
 }
 
+/** Rejects one finding: it stops blocking and the ledger keeps the reason. */
+export function rejectFinding(ledger: Ledger, id: string, why: string): RoundResult {
+  const matches = ledger.findings.filter((entry) => entry.id === id);
+  const target = matches.find((entry) => entry.status !== "rejected") ?? matches[0];
+  if (target === undefined) return { ok: false, reason: `no finding ${id} in this ledger` };
+  if (!isRejectable(target)) {
+    return {
+      ok: false,
+      reason: `${id} cannot be rejected: user options and intent gaps need a person's decision`,
+    };
+  }
+  const findings = ledger.findings.map((entry) =>
+    entry === target ? { ...entry, status: "rejected" as const, rejectReason: why } : entry,
+  );
+  return { ok: true, ledger: { ...ledger, findings } };
+}
+
 export function nextEscalationModel(
   escalation: Readonly<Record<string, string>>,
   model: string,
@@ -602,12 +655,10 @@ export function formatRulings(ledger: Ledger): string {
     .join("\n");
 }
 
-const LEDGER_STATUSES = ["open", "deferred", "resolved"] as const;
-
 function parseLedgerFinding(raw: unknown, index: number): LedgerFinding {
   const finding = parseFinding(raw, index);
   if (!isRecord(raw)) throw new ForgeConfigError(`ledger finding ${index} must be an object`);
-  const { status, round, deferReason } = raw;
+  const { status, round, deferReason, rejectReason } = raw;
   if (!isOneOf(LEDGER_STATUSES, status) || typeof round !== "number") {
     throw new ForgeConfigError(`ledger finding ${finding.id}: bad status or round`);
   }
@@ -616,6 +667,7 @@ function parseLedgerFinding(raw: unknown, index: number): LedgerFinding {
     status,
     round,
     ...(typeof deferReason === "string" ? { deferReason } : {}),
+    ...(typeof rejectReason === "string" ? { rejectReason } : {}),
   };
 }
 
@@ -630,7 +682,18 @@ function parseRuling(raw: unknown, index: number): Ruling {
 
 function parseLedger(parsed: unknown): Ledger {
   if (!isRecord(parsed)) throw new ForgeConfigError("ledger must be a JSON object");
-  const { ticket, rounds, findings, rulings, fixRounds, base, coverage, run: runId, spec } = parsed;
+  const {
+    ticket,
+    rounds,
+    findings,
+    rulings,
+    fixRounds,
+    base,
+    head,
+    coverage,
+    run: runId,
+    spec,
+  } = parsed;
   if (typeof ticket !== "string" || typeof rounds !== "number") {
     throw new ForgeConfigError("ledger needs a string ticket and a numeric rounds");
   }
@@ -644,6 +707,7 @@ function parseLedger(parsed: unknown): Ledger {
     findings: findings.map(parseLedgerFinding),
     rulings: rulings.map(parseRuling),
     ...(typeof base === "string" ? { base } : {}),
+    ...(typeof head === "string" ? { head } : {}),
     ...(Array.isArray(coverage) ? { coverage: coverage.map(parseCoverageVerdict) } : {}),
     ...(typeof runId === "string" ? { run: runId } : {}),
     ...(typeof spec === "string" ? { spec } : {}),
@@ -851,6 +915,18 @@ async function readAddedLines(repoRoot: string, base: string, head: string): Pro
   return parseAddedLines(output.stdout.toString());
 }
 
+/** The checkout's HEAD commit; undefined in a repository without commits. */
+async function findHead(repoRoot: string): Promise<string | undefined> {
+  const output = await Bun.$`git -C ${repoRoot} rev-parse --verify --quiet ${"HEAD^{commit}"}`
+    .nothrow()
+    .quiet();
+  return output.exitCode === 0 ? output.stdout.toString().trim() : undefined;
+}
+
+function withHead(ledger: Ledger, head: string | undefined): Ledger {
+  return head === undefined ? ledger : { ...ledger, head };
+}
+
 const DEFAULT_FIX_ROUNDS = 2;
 
 function fixRoundsCap(budgets: object): number {
@@ -893,8 +969,17 @@ function runMerge(argv: readonly string[]): void {
   }
 }
 
-function printOpen(header: string, open: readonly Finding[]): void {
-  console.log(`${header} open ${open.length}`);
+/** The open count, plus the rejected count when there is one. */
+function formatCounts(ledger: Ledger): string {
+  const count = (status: LedgerFinding["status"]) =>
+    ledger.findings.filter((entry) => entry.status === status).length;
+  const rejected = count("rejected");
+  return `open ${count("open")}${rejected > 0 ? ` rejected ${rejected}` : ""}`;
+}
+
+function printOpen(header: string, ledger: Ledger): void {
+  const open = triageOrder(ledger.findings.filter((entry) => entry.status === "open"));
+  console.log(`${header} ${formatCounts(ledger)}`);
   for (const entry of open) console.log(formatFindingLine(entry));
 }
 
@@ -963,6 +1048,22 @@ export async function run(argv: string[]): Promise<void> {
       return;
     }
 
+    if (argv.includes("--reject")) {
+      const id = readFlagValue(argv, "--reject");
+      const why = readFlagValue(argv, "--why");
+      if (!id || !why)
+        throw new ForgeConfigError(`${BINARY} review: --reject needs <findingId> and --why`);
+      const rejected = rejectFinding(ledger, id, why);
+      if (!rejected.ok) {
+        console.error(rejected.reason);
+        process.exitCode = 1;
+        return;
+      }
+      saveLedger(roots, rejected.ledger);
+      console.log(`rejected ${id} ${formatCounts(rejected.ledger)}`);
+      return;
+    }
+
     if (argv.includes("--recheck")) {
       const verdictSource = readFlagValue(argv, "--verdicts");
       if (!verdictSource) {
@@ -979,12 +1080,10 @@ export async function run(argv: string[]): Promise<void> {
         process.exitCode = 1;
         return;
       }
-      saveLedger(roots, rechecked.ledger);
-      const stillOpen = triageOrder(
-        rechecked.ledger.findings.filter((entry) => entry.status === "open"),
-      );
-      printOpen(`fixRound ${rechecked.ledger.fixRounds}`, stillOpen);
-      process.exitCode = stillOpen.length > 0 ? 1 : 0;
+      const reviewed = head ?? (await findHead(repoRoot));
+      saveLedger(roots, withHead(rechecked.ledger, reviewed));
+      printOpen(`fixRound ${rechecked.ledger.fixRounds}`, rechecked.ledger);
+      process.exitCode = rechecked.ledger.findings.some((entry) => entry.status === "open") ? 1 : 0;
       return;
     }
 
@@ -1007,7 +1106,7 @@ export async function run(argv: string[]): Promise<void> {
         (verdict) =>
           `${verdict} ${(recorded.ledger.coverage ?? []).filter((entry) => entry.verdict === verdict).length}`,
       );
-      console.log(`coverage ${counts.join(" ")} open ${open.length}`);
+      console.log(`coverage ${counts.join(" ")} ${formatCounts(recorded.ledger)}`);
       process.exitCode = open.length > 0 ? 1 : 0;
       return;
     }
@@ -1034,11 +1133,13 @@ export async function run(argv: string[]): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    saveLedger(roots, base === undefined ? result.ledger : { ...result.ledger, base });
+    const reviewed = head ?? (await findHead(repoRoot));
+    const stored = withHead(result.ledger, reviewed);
+    saveLedger(roots, base === undefined ? stored : { ...stored, base });
     const activeSpec = readPhase(repoRoot)?.spec ?? null;
     writePhase(repoRoot, { phase: "review", wave: null, spec: activeSpec, runId: null });
     const open = triageOrder(result.ledger.findings.filter((entry) => entry.status === "open"));
-    printOpen(`round ${result.ledger.rounds}`, open);
+    printOpen(`round ${result.ledger.rounds}`, result.ledger);
     process.exitCode = open.length > 0 ? 1 : 0;
   } catch (error: unknown) {
     process.exitCode = reportCaught(error, 3);

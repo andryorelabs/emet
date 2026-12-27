@@ -2,7 +2,7 @@
 title: Revisión y compuertas
 description: Cómo la revisión dual y las compuertas deciden si el trabajo puede aterrizar.
 seoTitle: Revisión y compuertas en emet
-sourceHash: 6efa20526c00a453
+sourceHash: 12f8825c1bb79b9a
 ---
 
 Cómo la revisión dual y las compuertas deciden si el trabajo puede aterrizar. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md).
@@ -16,6 +16,8 @@ La cantidad de revisión que recibe una oleada depende de su riesgo. `emet asses
 - `passive`: un diff solo de documentación. No se ejecuta ningún revisor.
 - `medium`: un cambio de código ordinario. Se ejecuta un revisor.
 - `high`: el diff toca terreno de riesgo como autenticación, pagos, CI, migraciones o sumideros peligrosos. Estas oleadas reciben la **Revisión dual**.
+
+Un diff que cambia aquello que lo juzga también es `high`: la configuración de emet, `.gitattributes`, los ajustes o hooks del host, los archivos de estándares para agentes, la configuración de lint, tipos o pruebas, los scripts de `package.json`, una prueba eliminada, una marca skip u only añadida, o más aserciones quitadas que añadidas. Una prueba renombrada no es una eliminación. Las razones nombran lo encontrado.
 
 ## Revisión dual en el nivel high
 
@@ -32,6 +34,7 @@ La CLI verifica lo que afirma el revisor:
 - **Veredictos de cobertura.** Para cada requisito el revisor dice met, partial o unmet. Un `met` debe nombrar una prueba. Un `met` cuyo archivo de prueba o nombre de prueba falta, o un requisito sin veredicto, se convierte en un hallazgo `verification-gap` abierto. La CLI no ejecuta pruebas por sí misma; lo hace la suite completa en la rama de integración.
 - **Hallazgos preexistentes.** Un hallazgo sobre una línea que la oleada no añadió ni cambió se informa, pero nunca bloquea la compuerta.
 - **Opciones del usuario.** Un requisito que elegiste explícitamente se marca como opción del usuario. Un hallazgo en su contra bloquea en todos los niveles y severidades, incluso sobre una línea sin tocar, y da lugar a una ronda de corrección, no a una detención por sí solo.
+- **Hallazgos rechazados.** `emet review --ticket <t> --reject <id> --why <reason>` marca un hallazgo como `rejected`. Deja de bloquear, se cuenta aparte y se sigue ignorando si vuelve a informarse, y el libro de registro conserva el motivo. Las opciones del usuario y los hallazgos `intent_gap` no se pueden rechazar.
 
 ## La compuerta decide
 
@@ -41,6 +44,14 @@ Las fases nunca deciden por sí solas que el trabajo pueda continuar. `emet gate
 - `hold`: falta algo que emet puede resolver por sí mismo, como hallazgos que puede corregir o una comprobación aún en curso.
 - `stop`: una persona debe resolver antes de que la ejecución continúe.
 - `defer`: el ticket falló demasiados intentos; se aparta y el resto de la oleada continúa.
+
+Por encima del nivel `passive`, la compuerta necesita un registro de revisión para el commit revisado. Toma el nivel del registro que escribió `emet assess`, no de quien la llama, y retiene cuando `HEAD` avanzó después de la revisión sin una nueva comprobación.
+
+## La política viene de la base de confianza
+
+`emet gate`, `assess`, `land`, `spec-branch land`, `chain` y `self-check` leen `emet.config.json` de la **base de confianza** (Trusted base): la revisión de la rama troncal (`<remote>/<trunk>`, o la rama troncal local cuando `landing.mode` es `merge`), nunca la punta de la rama de spec. Así, una oleada no puede relajar los ajustes de revisión, compuerta, presupuestos, pull request o suite completa que la juzgan.
+
+La configuración del checkout solo se usa cuando la base de confianza no tiene ninguna, de modo que un cambio de configuración surte efecto después de aterrizar en la rama troncal. Consulta el [ADR-0054](../adr/0054-gate-reads-policy-from-the-trusted-base.md).
 
 ## Rondas de corrección
 

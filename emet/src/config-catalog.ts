@@ -148,6 +148,18 @@ export const CONFIG_CATALOG: readonly ConfigKeySpec[] = [
     docs: `${DOCS_PAGE}#landing`,
   },
   {
+    path: "landing.holdIrreversible",
+    section: "landing",
+    label: "Hold irreversible changes",
+    explanation: "Whether a change that cannot be undone leaves the landing for a person.",
+    effect:
+      "true holds a landing with a migration path or data-destroying SQL until a person approves it. false lands it like any other change.",
+    type: "boolean",
+    default: true,
+    example: "false",
+    docs: `${DOCS_PAGE}#landing`,
+  },
+  {
     path: "handoff.afterSpec",
     section: "landing",
     label: "After the last wave",

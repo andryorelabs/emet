@@ -4,8 +4,8 @@ description: One-shot feature pipeline — interview, spec, tickets, one OK, the
 
 ## Modes
 
-Parse `$ARGUMENTS` for a leading `--draft`, `--dispatch <spec-id>` or `--quick`
-flag and for `--no-promote` before anything else. When `$ARGUMENTS` carries
+Parse `$ARGUMENTS` for a leading `--draft`, `--dispatch <spec-id>`, `--quick` or
+`--direct` flag and for `--no-promote` before anything else. When `$ARGUMENTS` carries
 `--no-promote` (anywhere among the leading flags, e.g. also `--dispatch <id>
 --no-promote`), remove it from FEATURE and, once the spec id exists (end of
 Phase 5, or at the start of `--dispatch`), run `emet promote --spec <spec-id>
@@ -21,6 +21,9 @@ Phase 5, or at the start of `--dispatch`), run `emet promote --spec <spec-id>
 - **`--quick <feature>`**: a Quick run, one folded ticket and one landing. Read
   `${CLAUDE_PLUGIN_ROOT}/emet/reference/phases-quick.md` instead of Phases 1–5;
   rejected with `--draft` or `--dispatch`.
+- **`--direct <feature>`**: a Direct run, a quick run you implement yourself, with
+  no worker. Read `${CLAUDE_PLUGIN_ROOT}/emet/reference/phases-direct.md`;
+  rejected with `--quick`, `--draft` or `--dispatch`.
 - **`--draft <feature>`**: run Phases 0–5 and then stop (see the note at the
   end of Phase 5). Nothing gets dispatched; the run ends with a spec issue
   and its tickets sitting in the tracker, ready for `--dispatch` later, in
@@ -32,6 +35,12 @@ Phase 5, or at the start of `--dispatch`), run `emet promote --spec <spec-id>
   `--draft` run, in this session or another. This mode also resumes a run
   interrupted mid-wave: the frontier recomputes from the tracker's live
   state, so tickets already done don't re-dispatch.
+
+**Route.** With no flag above, the plan proposes a **Route** and says why:
+`direct` for one ticket with at most `sizing.inlineMaxLines` of new surface, no
+screen and no high-risk path; `quick` for one ticket with no screen; `full`
+otherwise. The user picks. For `direct` or `quick`, follow that route's
+reference from the approval on, with the plan cut to one `folded` ticket.
 
 ## 0. Repo gate
 

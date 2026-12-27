@@ -22,6 +22,18 @@ A **Quick run** always lands per wave, because it has exactly one wave. See [ADR
 
 Independent of the unit, `landing.mode` picks how work reaches trunk. `pr` opens a pull request and needs `gh`. `merge` merges locally with `emet land` or `emet spec-branch land` and never pushes, with the repository's self-check command standing in for CI. See [ADR-0010](../adr/0010-local-merge-landing.md).
 
+## Irreversible changes wait for a person
+
+A migration path or data-destroying SQL cannot be undone by reverting its commit, so `landing.holdIrreversible` (default `true`) leaves such a landing for a person:
+
+- With `landing.unit: spec` the waves still integrate and only the final landing waits. The pull request stays open and names the file, and the promotion step is skipped.
+- With `landing.unit: wave` the gate stops at that wave.
+- In `merge` mode `emet land` refuses unless you pass `--allow-irreversible`.
+
+Approve a held pull request by merging it. With the key `false`, such a change lands like any other. See [ADR-0055](../adr/0055-irreversible-changes-wait-for-a-person.md).
+
+The landing commands read this and the other policy keys from the [trusted base](review-and-gates.md#policy-comes-from-the-trusted-base). When trunk says `pr.autoMerge: false`, they do not merge.
+
 ## What to expect
 
 - A defect that only CI catches surfaces at the final landing, after later waves built on it.

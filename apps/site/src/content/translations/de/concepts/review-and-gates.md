@@ -2,7 +2,7 @@
 title: Review und Gates
 description: Wie das duale Review und die Gates entscheiden, ob Arbeit landen kann.
 seoTitle: Review und Gates in emet
-sourceHash: 6efa20526c00a453
+sourceHash: 12f8825c1bb79b9a
 ---
 
 Wie das duale Review und die Gates entscheiden, ob Arbeit landen kann. Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md).
@@ -16,6 +16,8 @@ Wie viel Review eine Welle bekommt, hängt von ihrem Risiko ab. `emet assess` or
 - `passive`: ein reiner Doku-Diff. Es läuft kein Reviewer.
 - `medium`: eine gewöhnliche Quelltextänderung. Ein Reviewer läuft.
 - `high`: der Diff berührt riskantes Terrain wie Authentifizierung, Zahlungen, CI, Migrationen oder gefährliche Senken. Diese Wellen bekommen das **Duale Review**.
+
+Ein Diff, der das ändert, was ihn beurteilt, ist ebenfalls `high`: die emet-Konfiguration, `.gitattributes`, Host-Einstellungen oder Hooks, Standarddateien für Agenten, Lint-, Typ- oder Testkonfiguration, `package.json`-Skripte, ein gelöschter Test, eine hinzugefügte Skip- oder Only-Markierung oder mehr entfernte als hinzugefügte Assertions. Ein umbenannter Test gilt nicht als Löschung. Die Begründungen nennen, was gefunden wurde.
 
 ## Duales Review in der Stufe high
 
@@ -32,6 +34,7 @@ Die CLI verifiziert, was der Reviewer behauptet:
 - **Abdeckungsurteile.** Für jede Anforderung sagt der Reviewer erfüllt, teilweise oder nicht erfüllt (`met`, `partial`, `unmet`). Ein `met` muss einen Test nennen. Ein `met`, dessen Testdatei oder Testname fehlt, oder eine Anforderung ohne Urteil wird zu einem offenen Befund `verification-gap`. Die CLI führt selbst keine Tests aus; das tut die vollständige Suite auf dem Integrations-Branch.
 - **Bereits vorhandene Befunde.** Ein Befund in einer Zeile, die die Welle nicht hinzugefügt oder geändert hat, wird gemeldet, blockiert das Gate aber nie.
 - **Nutzeroptionen.** Eine Anforderung, die du ausdrücklich gewählt hast, wird als Nutzeroption markiert. Ein Befund dagegen blockiert in jeder Stufe und Schwere, auch in einer unberührten Zeile, und bringt eine Fix-Runde, nicht von selbst einen Stopp.
+- **Abgelehnte Befunde.** `emet review --ticket <t> --reject <id> --why <reason>` markiert einen Befund als `rejected`. Er blockiert nicht mehr, wird separat gezählt und bleibt ignoriert, wenn er erneut gemeldet wird; das Ledger behält die Begründung. Benutzeroptionen und `intent_gap`-Befunde können nicht abgelehnt werden.
 
 ## Das Gate entscheidet
 
@@ -41,6 +44,14 @@ Die Phasen entscheiden nie selbst, dass Arbeit weitergehen darf. `emet gate` lie
 - `hold`: Es fehlt etwas, das emet selbst lösen kann, etwa behebbare Befunde oder eine noch laufende Prüfung.
 - `stop`: Eine Person muss entscheiden, bevor der Lauf weitergeht.
 - `defer`: Das Ticket ist zu oft gescheitert; es wird beiseitegelegt, und der Rest der Welle läuft weiter.
+
+Oberhalb der Stufe `passive` braucht das Gate ein Review-Ledger für den geprüften Commit. Es nimmt die Stufe aus dem Datensatz von `emet assess`, nicht vom Aufrufer, und hält, wenn sich `HEAD` nach dem Review ohne Nachprüfung verschoben hat.
+
+## Die Richtlinie stammt aus der vertrauenswürdigen Basis
+
+`emet gate`, `assess`, `land`, `spec-branch land`, `chain` und `self-check` lesen `emet.config.json` aus der **vertrauenswürdigen Basis** (Trusted base): dem Trunk-Stand (`<remote>/<trunk>` oder dem lokalen Trunk, wenn `landing.mode` `merge` ist), nie von der Spitze des Spec-Branch. Eine Welle kann so die Einstellungen für Review, Gate, Budgets, Pull Request oder vollständige Suite, die sie beurteilen, nicht lockern.
+
+Die Konfiguration des Checkouts wird nur verwendet, wenn die vertrauenswürdige Basis keine hat. Eine Konfigurationsänderung wirkt also erst, nachdem sie auf dem Trunk gelandet ist. Siehe [ADR-0054](../adr/0054-gate-reads-policy-from-the-trusted-base.md).
 
 ## Fix-Runden
 

@@ -2,7 +2,7 @@
 title: Executar o emet no Codex
 description: Como instalar o lado do Codex, escolher o host do agente, a aprovação única e os limites conhecidos.
 seoTitle: Executar o emet no Codex
-sourceHash: 71c6c7d0686a6725
+sourceHash: 55529ca03a718486
 ---
 
 Execute o pipeline do emet no Codex CLI em vez do Claude Code. Os termos seguem o [GLOSSARY.md](../../GLOSSARY.md); o produto em que uma execução roda é o **host do agente**. Volte ao [índice da documentação](../README.md).
@@ -85,9 +85,9 @@ Com a instalação independente, os hooks são entradas comuns em `hooks.json` e
 
 :::steps
 
-1. Execute `emet doctor .`. No host Codex ele informa um `codex` mais antigo que `codex.minVersion`, a falta da flag `--json` ou `--output-schema` em `codex exec`, hooks sem confiança e a ausência do `mattpocock-skills`.
+1. Execute `emet doctor .`. No host Codex ele informa a falta da flag `--json` ou `--output-schema` em `codex exec`, hooks sem confiança e a ausência do `mattpocock-skills`.
 2. Corrija o que ele informar usando a entrada correspondente em [Solução de problemas](../troubleshooting.md#codex-host) e execute-o de novo até que não informe falhas.
 
 :::
 
-Limites conhecidos: o esforço `ultra` nunca é enviado e é rejeitado na configuração, e `codex.sandbox` tem como padrão `danger-full-access` para que os workers possam fazer commit; defina-o como `"workspace-write"` para manter o sandbox, e os workers então não conseguem fazer commit. Veja o [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) e o [relatório de sondagem](../research/codex-probe-report.md).
+Limites conhecidos: o esforço `ultra` nunca é enviado e é rejeitado na configuração, e `codex.sandbox` tem como padrão `danger-full-access` para que os workers possam fazer commit; defina-o como `"workspace-write"` para manter o sandbox, e os workers então não conseguem fazer commit. Workers do Codex não podem rodar Bash em segundo plano, pois não recebem aviso de conclusão; o `emet guard` nega isso. Veja o [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) e o [relatório de sondagem](../research/codex-probe-report.md).

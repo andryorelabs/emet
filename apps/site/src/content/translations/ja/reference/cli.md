@@ -2,7 +2,7 @@
 title: CLI リファレンス
 description: すべての emet サブコマンド、ゲートと記録の表、終了コード、環境変数を説明します。
 seoTitle: emet CLI リファレンス
-sourceHash: 27148dde969daecd
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 すべての `emet` サブコマンド、ゲートと記録、終了コード、環境変数です。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。[README](../../README.md) に戻る。すべてのコマンドは `--help` で使い方を表示します。
@@ -275,7 +275,7 @@ Orca がデスクトップウィンドウを `blocked` と報告した場合も�
 
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` は、渡されたゲートフラグで `emet gate` を実行し、判定が `chain` の場合にのみ次のウェーブを開始します。`--wave` は終了したウェーブではなく、起動するウェーブの番号です。
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` は、渡されたゲートフラグで `emet gate` を実行し、判定が `chain` の場合にのみ次のウェーブを開始します。`--wave` は終了したウェーブではなく、起動するウェーブの番号です。ゲートと同じく、ポリシーは[信頼できるベース](../concepts/review-and-gates.md#policy-comes-from-the-trusted-base)から読みます。
 
 起動する前に、準備状況（ホストのメモリの余裕、リポジトリと `/tmp` の空きディスクと inode、`orca` CLI）を確認し、起動後は子セッションが一覧にあることを確認します。それ以外の判定、準備に関するブロッキングの問題（`low-memory`、`low-disk`、`low-inodes`、`orca-unavailable`）、または同じスペックとウェーブの既存セッションがある場合は、理由を表示して何も起動せず、終了コード 1 で終了します。
 
@@ -326,7 +326,7 @@ spec の ID にはハイフンを含められます（`spec-AO-123`）。保存�
 
 ### `emet usage`
 
-セッションの使用量を報告します。
+セッションの使用量を報告します。トランスクリプトが同じ API メッセージを複数行に繰り返していても、1 回だけ数えます。
 
 - `--session <id>` または `--file <path>`
 - `--stalled [--minutes N]`: 停止したワーカーを一覧表示します。
@@ -346,11 +346,11 @@ spec の ID にはハイフンを含められます（`spec-AO-123`）。保存�
 
 ### `emet metrics`
 
-`emet metrics --run <id> | --spec <id> [--json]` は、セッションのトランスクリプトから、ワーカーごと、ウェーブごと、および実行または spec 全体のトークン、API 換算コスト、経過時間を報告します。チケットごとに見積もったコンテキスト予算と、各ワーカーが実際に使った量の比較も行います。その要約は実行の最終レポートの末尾に載ります。
+`emet metrics --run <id> | --spec <id> [--json]` は、セッションのトランスクリプトから、ワーカーごと、ウェーブごと、および実行または spec 全体のトークン、API 換算コスト、経過時間を報告します。チケットごとに見積もったコンテキスト予算と、各ワーカーが実際に使った量の比較も行います。その要約は実行の最終レポートの末尾に載ります。ロール(coordinator、worker、reviewer)ごとの内訳も出します。コーディネーターとレビュアーの使用量は実行の時間枠に切り詰められ、各 API メッセージは 1 回だけ数えます。
 
 - `--run <id>`: 1 つの実行。
 - `--spec <id>`: spec のすべてのウェーブ実行。
-- `--json`: `spec`（指定した実行または spec の合計）、`wave`、`worker`、`missing`、`unavailable` を出力します。
+- `--json`: `spec`（指定した実行または spec の合計）、`wave`、`role`、`worker`、`missing`、`unavailable` を出力します。
 
 経過時間は原因別の `byCause` に分けられます。原因は、実装、レビュー、修正ラウンド、CI と E2E の待ち、クレームやスロットの待ち、人の待ち、アイドルです。この内訳には Claude Code のトランスクリプトが必要です。データのない数値は省略し、ゼロとして表示することはありません。
 
@@ -416,8 +416,11 @@ spec の ID にはハイフンを含められます（`spec-AO-123`）。保存�
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` は、差分を `passive`、`medium`、`high` に分類し、ティア、理由、推奨されるレビュアーのモデルとエフォートを JSON で表示します。[モデルとエフォート](../../README.md#models--effort)と [`review`](configuration.md#review) を参照してください。
+`emet assess --base <ref> --head <ref> [--run <id>]` は、差分を `passive`、`medium`、`high` に分類し、ティア、理由、推奨されるレビュアーのモデルとエフォートを JSON で表示します。[モデルとエフォート](../../README.md#models--effort)と [`review`](configuration.md#review) を参照してください。設定は信頼できるベースから読みます。
 
+emet の設定、`.gitattributes`、ホストの設定やフック、エージェント向けの標準ファイル、lint・型・テストの設定、`package.json` のスクリプトを編集する diff は `high` です。テストを削除する、skip や only のマーカーを追加する、追加より多くのアサーションを削除する diff も同じです。
+
+- `--run <id>`: 段階をゲート用に `.emet/runs/<run-id>/assess.json` へ記録します。この記録はこのフラグを指定した場合にだけ書き込まれます。
 - `--quick`: JSON に `"quickRejected": true|false` も含まれ、ティアが `high` の場合はコマンドが終了コード 1（**Quick run** の **Stop**: 自動マージなし、PR は開いたまま）、それ以外は 0 で終了します。`--quick` がない場合、出力と終了コードは変わりません。
 
 JSON には 2 つの判定も含まれます。
@@ -427,7 +430,9 @@ JSON には 2 つの判定も含まれます。
 
 ### `emet land`
 
-`emet land --spec <s> --branch <integration> --tickets <id,...>` は、統合ブランチをローカルのトランクにマージします（`landing.mode` が `merge`）。CI の代わりに `commands.selfCheck` が使われ、何もプッシュされません。
+`emet land --spec <s> --branch <integration> --tickets <id,...>` は、統合ブランチをローカルのトランクにマージします（`landing.mode` が `merge`）。CI の代わりに `commands.selfCheck` が使われ、何もプッシュされません。ポリシーはチェックアウトではなくローカルの trunk から読みます。
+
+- `--allow-irreversible`: [`landing.holdIrreversible`](configuration.md#landing) が `true` の間、マイグレーションやデータを破壊する SQL をマージするのに必要です。
 
 ### `emet spec-branch`
 
@@ -437,7 +442,7 @@ JSON には 2 つの判定も含まれます。
 - `integrate --wave <n> --branch <integration> --tickets a,b`: ウェーブブランチを `--no-ff` とトレーラー `Emet-Wave` および `Emet-Tickets` 付きで `spec/<id>` にマージし、ウェーブを記録し、`spec.integrate` を追記します。`landing.pushSpecBranch` が true の場合は、PR を開かずにブランチをプッシュします。
 - `status`: `branch`、`tip`、統合済みのウェーブとチケット、`behindTrunk` を表示します。ブランチが存在しない場合は `exists: false` を終了コード 0 で表示します。ウェーブが欠けている場合はトレーラーから `branch.json` を再構築します。
 - `sync`: トランクをブランチにマージします。リベースはせず、競合した場合は中止してパスを一覧表示し、ゼロ以外で終了します。
-- `land [--partial]`: 同期したうえで、`pr` モードではブランチをプッシュし、チケットごとに `Closes` の行を付けた PR を 1 つ開き、そのチェックを待って、`landing.specMergeMethod`（既定はマージコミットで、`pr.mergeMethod` は無視されます）でマージします。`merge` モードでは、`--no-ff` でローカルのトランクにマージし、プッシュは行いません。`spec.land` を追記します。
+- `land [--partial]`: 同期したうえで、`pr` モードではブランチをプッシュし、チケットごとに `Closes` の行を付けた PR を 1 つ開き、そのチェックを待って、`landing.specMergeMethod`（既定はマージコミットで、`pr.mergeMethod` は無視されます）でマージします。`merge` モードでは、`--no-ff` でローカルのトランクにマージし、プッシュは行いません。`spec.land` を追記します。ポリシーは trunk から読みます。そこが `pr.autoMerge: false` の場合や、[取り消せない変更](../concepts/landing.md#irreversible-changes-wait-for-a-person)がある場合はマージしません。
 - `abandon --force`: `abandoned/spec-<id>` にタグを付け、ブランチを削除し、`spec.abandon` を追記し、ローカルトラッカーの統合済みチケットを `ready-for-agent` に戻します。`--force` がない場合は拒否します。
 
 `integrate`、`sync`、`land` は、別のクリーンなワークツリーが `spec/<id>` を保持していても動作し、そのワークツリーは fast-forward されます。プッシュに失敗すると、マージはローカルにあることと再実行の方法がメッセージで示されます。
@@ -465,6 +470,8 @@ JSON には 2 つの判定も含まれます。
 Claude Code の `PreToolUse` フックです。標準入力のフックの JSON を読みます（Codex 形式は [Codex ホスト](#codex-ホスト)の項を参照）。`emet self install` が `~/.claude/settings.json` に組み込みます。無人実行で失敗の引き金になることが知られているいくつかの操作をブロックします（`emet/src/guard.ts` を参照）。
 
 ワーカーのワークツリー内では、`playwright test` と `bun run test:e2e` のような `e2e` パッケージスクリプトも拒否します。E2E はコーディネーターがウェーブ統合時にウェーブごとに 1 回実行します。
+
+Claude Code のワーカーは Bash をバックグラウンドで実行できますが、Codex のワーカーはできません。
 
 ## ローカルトラッカー
 
@@ -526,7 +533,7 @@ Claude Code の `PreToolUse` フックです。標準入力のフックの JSON 
 
 ### Codex での `emet guard`
 
-`EMET_AGENT_HOST=codex` の場合、`emet guard` は Codex のフック入力を読み、`apply_patch` のパスを `.emet/surface.json` と照合し、プロンプトの行 `approve <id>` が来るまで承認ゲートを閉じたままにします。
+`EMET_AGENT_HOST=codex` の場合、`emet guard` は Codex のフック入力を読み、`apply_patch` のパスを `.emet/surface.json` と照合し、プロンプトの行 `approve <id>` が来るまで承認ゲートを閉じたままにします。ワーカーの worktree ではバックグラウンドの Bash を拒否します。
 
 ## ゲートと記録
 
@@ -595,12 +602,15 @@ Claude Code の `PreToolUse` フックです。標準入力のフックの JSON 
 
 - `--merge <a.json> <b.json>`（`--ticket` なし）: `--findings -` 用に、マージした指摘の配列を 1 つ表示します。2 つの指摘は、`s` を共有するか、行が最大 3 行以内の同じ `file` を共有するとペアになり、ペアは最初のファイルの `id`、より高い重大度、`agreement: "both"` を保持します。ペアにならない指摘は `agreement: "single"` になり、2 つ目のファイルの id が衝突する場合は `X-` を前置します。`userOption` の指摘が捨てられることはありません。
 - `--recheck --verdicts <file>`: 修正ラウンドを終了します。開始時に開いていた指摘だけが評価され、指摘が `resolved` になるのは判定を通じてのみで、recheck は `budgets.fixRounds` に数えられます（使い切った場合は、上限を示して終了コード 1）。閉じた指摘だけを挙げる判定は、何も変更しません。
+- `--reject <findingId> --why <reason>`: 指摘を `rejected` にします。以後はブロックせず、別に数えられ、再び報告されても無視されます。ユーザーオプションと `intent_gap` の指摘は却下できません。
 - `--escalate`: 次のモデルティアに移ります。
 - `--rule` と `--rulings`: レポートと PR 本文のための「Rulings I made」を記録し、一覧表示します。`--rulings` は `--ticket <t>`、またはチケットをまとめて集計する `--run <id>` か `--spec <id>` を受け付けます。
 
 ### `emet gate`
 
 マージまたはチェーン: `emet gate <ticket> --tier … --ci … --integration …` は、`merge`、`hold`、`chain`、`stop`、`defer` のいずれかを、理由とともに JSON で表示します。verify の記録、未解決の指摘、リスクティア、CI、統合スイート、予算を読みます。`hold` には `next` が付きます: `fix-findings`、`rerun-failed-specs`、`rerun-ci`、`report-infrastructure` のいずれかです。[`gate`](configuration.md#gate) を参照してください。`--run` を省略すると、そのチケットのうち cleanup が閉じていない、最も新しくディスパッチされた実行を使います。
+
+ゲートと `emet self-check` は、ポリシーを[信頼できるベース](../concepts/review-and-gates.md#policy-comes-from-the-trusted-base)から読みます。`passive` より上では、ゲートはレビュー対象の `HEAD` のレビュー台帳がない場合や、再確認なしで `HEAD` が動いた場合に保留し、段階は `emet assess` の記録から取ります。
 
 - `--no-record`: 判定をジャーナルに残しません。
 

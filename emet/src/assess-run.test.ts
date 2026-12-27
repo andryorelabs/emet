@@ -51,6 +51,21 @@ async function runAssess(
   }
 }
 
+async function assessLast(...extra: string[]): Promise<unknown> {
+  const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD", ...extra]);
+  return JSON.parse(result.logs[0] ?? "");
+}
+
+async function commitPackage(value: unknown): Promise<void> {
+  await commitFile("package.json", JSON.stringify(value));
+}
+
+async function commitConfig(value: unknown): Promise<void> {
+  await commitFile("emet.config.json", JSON.stringify(value));
+}
+
+const recordPath = (): string => path.join(repo, ".git/.emet/runs/run-1/assess.json");
+
 describe("assess run()", () => {
   test("missing --base or --head prints usage and exits 2", async () => {
     const result = await runAssess(["--base", "HEAD"]);
@@ -202,10 +217,7 @@ describe("assess run()", () => {
   });
 
   test("dualReview is false for a medium tier", async () => {
-    await Bun.write(
-      path.join(repo, "emet.config.json"),
-      JSON.stringify({ version: 1, review: { dual: "auto" } }),
-    );
+    await commitConfig({ version: 1, review: { dual: "auto" } });
     await commitFile("src/app.ts", "export const a = 1\n");
     const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
@@ -228,6 +240,116 @@ describe("assess run()", () => {
     expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({
       tier: "passive",
       reasons: ["generated-only diff"],
+    });
+  });
+
+  test("a diff that adds test.skip( is high and the reason names it", async () => {
+    await commitFile("src/a.test.ts", 'test("a", run);\n');
+    await commitFile("src/a.test.ts", 'test.skip("a", run);\n');
+    expect(await assessLast()).toMatchObject({
+      tier: "high",
+      reasons: ["added skip or only marker: 1 path (src/a.test.ts)"],
+    });
+  });
+
+  test("a deleted test is high and a renamed one is not", async () => {
+    await commitFile("src/a.test.ts", 'test("a", () => {\n  expect(1).toBe(1);\n});\n');
+    await Bun.$`git -C ${repo} config diff.renames false`.quiet();
+    await Bun.$`git -C ${repo} mv src/a.test.ts src/b.test.ts`.quiet();
+    await Bun.$`git -C ${repo} commit -q -m rename`.quiet();
+    expect(await assessLast()).toMatchObject({ tier: "medium" });
+    await Bun.$`git -C ${repo} rm -q src/b.test.ts`.quiet();
+    await Bun.$`git -C ${repo} commit -q -m delete`.quiet();
+    expect(await assessLast()).toMatchObject({
+      tier: "high",
+      reasons: expect.arrayContaining(["deleted test: 1 path (src/b.test.ts)"]) as unknown,
+    });
+  });
+
+  test("the user's diff prefix and path quoting settings hide nothing", async () => {
+    await Bun.$`git -C ${repo} config diff.noprefix true`.quiet();
+    await commitFile("src/ñandú.test.ts", 'test.only("a", run);\n');
+    expect(await assessLast()).toMatchObject({ tier: "high" });
+  });
+
+  test("package.json is high for scripts and check settings, not for dependencies", async () => {
+    await commitPackage({ scripts: { test: "bun test" } });
+    await commitPackage({ scripts: { test: "bun test" }, dependencies: { a: "1.0.0" } });
+    expect(await assessLast()).toMatchObject({ tier: "medium" });
+    await commitPackage({ scripts: { test: "true" }, dependencies: { a: "1.0.0" } });
+    expect(await assessLast()).toMatchObject({ tier: "high" });
+    await commitPackage({ scripts: { test: "true" }, jest: { bail: 1 } });
+    expect(await assessLast()).toMatchObject({ tier: "high" });
+    await commitFile("package.json", "{ not json");
+    expect(await assessLast()).toMatchObject({ tier: "high" });
+  });
+
+  describe("trusted base", () => {
+    test("trunk's config decides, not the one the wave edited", async () => {
+      await commitConfig({ version: 1, review: { highRiskPaths: ["billing"] } });
+      await Bun.$`git -C ${repo} checkout -q -b wave`.quiet();
+      await commitConfig({ version: 1, review: { highRiskPaths: [] } });
+      await commitFile("src/billing.ts", "export const a = 1\n");
+      const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
+      expect(JSON.parse(result.logs[0] ?? "")).toMatchObject({ tier: "high" });
+      expect(result.errors.join("\n")).toContain("differs from main");
+    });
+
+    test("in merge mode local trunk decides over the remote one", async () => {
+      await commitConfig({ version: 1, landing: { mode: "merge" } });
+      await Bun.$`git -C ${repo} update-ref refs/remotes/origin/main HEAD`.quiet();
+      await commitConfig({
+        version: 1,
+        landing: { mode: "merge" },
+        review: { highRiskPaths: ["billing"] },
+      });
+      await Bun.$`git -C ${repo} checkout -q -b wave`.quiet();
+      await commitFile("src/billing.ts", "export const a = 1\n");
+      expect(await assessLast()).toMatchObject({ tier: "high" });
+    });
+
+    test("an invalid config on trunk is an error, not the checkout's say", async () => {
+      await commitFile("emet.config.json", "{ not json");
+      await Bun.$`git -C ${repo} checkout -q -b wave`.quiet();
+      await commitConfig({ version: 1 });
+      const result = await runAssess(["--base", "HEAD~1", "--head", "HEAD"]);
+      expect(result.code).toBe(2);
+      expect(result.logs).toEqual([]);
+    });
+  });
+
+  describe("--run", () => {
+    test("records the final tier with the resolved commits", async () => {
+      await commitFile("src/app.ts", "export const a = 1\n");
+      const shas = await Bun.$`git -C ${repo} rev-parse HEAD HEAD~1`.quiet().text();
+      const [head, base] = shas.trim().split("\n");
+      await assessLast("--run", "run-1", "--risk-line", "Risk: item 1 (shared caller)");
+      expect(await Bun.file(recordPath()).json()).toEqual({
+        tier: "high",
+        head,
+        base,
+        irreversible: [],
+      });
+    });
+
+    test("a rejected quick run is recorded too", async () => {
+      await commitFile(".github/workflows/ci.yml", "name: ci\n");
+      await assessLast("--quick", "--run", "run-1");
+      expect(await Bun.file(recordPath()).json()).toMatchObject({ tier: "high" });
+    });
+
+    test("without --run nothing is written", async () => {
+      await commitFile("src/app.ts", "export const a = 1\n");
+      await assessLast();
+      expect(await Bun.file(recordPath()).exists()).toBe(false);
+    });
+
+    test("a missing or unsafe run id fails before any output", async () => {
+      const missing = await runAssess(["--base", "HEAD", "--head", "HEAD", "--run"]);
+      expect(missing.code).toBe(2);
+      const unsafe = await runAssess(["--base", "HEAD", "--head", "HEAD", "--run", "../x"]);
+      expect(unsafe.code).not.toBe(0);
+      expect([...missing.logs, ...unsafe.logs]).toEqual([]);
     });
   });
 });

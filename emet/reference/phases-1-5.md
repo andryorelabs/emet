@@ -9,7 +9,7 @@ Reach a shared understanding of $ARGUMENTS by calling the Skill tool twice —
 `grilling` then `domain-modeling` (terminology per `docs/agents/domain.md`); `grill-with-docs` is
 user-invocable only, so call its two skills directly. Any `GLOSSARY.md`/`docs/adr/` edit `domain-modeling`
 proposes is **not written yet** — note it in the plan file, apply in Phase 5.
-Before the first round run `emet memory search --json "<feature title>"`; when `available` is true and results exist, write the relevant lessons under `## Prior lessons` in the plan file; when `available` is false, note it in one line and go on.
+Before the first round run `emet memory search --json "<keywords>"` with 2-3 keywords in the language of the memories; when `available` is true and results exist, write the relevant lessons under `## Prior lessons` in the plan file; when `available` is false, note it in one line and go on.
 
 Interview in **frontier rounds**, not one question at a time. Each round asks
 every currently unblocked decision together; each carries a `➡️` recommended
@@ -33,7 +33,7 @@ published in Phase 5.
 
 If real fog remains — open questions that talking can't resolve, because they
 need a prototype or a decision nobody can make from a chair — tell the user to
-run the `prototype`/`wayfinder` skill themselves (user-invocable only)
+run the `prototype` or `wayfinder` skill (`wayfinder` is user-invocable only)
 instead of faking certainty in a spec, and stop here. `wayfinder` is
 HITL and never runs inside Phases 5–9. If
 adopted, its map/tickets use `docs/agents/issue-tracker.md`'s "Wayfinding
@@ -172,6 +172,7 @@ Write the complete plan to the plan file: the spec, every ticket with its
 blockers and `## Project skills` picks, and **who's doing what** — tickets
 unassigned (a worker takes them) vs assigned to a human (skipped entirely).
 The whole dispatch plan is visible before anything launches.
+With no route flag, the plan opens with the proposed **Route** and why (see the main command file).
 
 Call `ExitPlanMode` to request approval. This **is** the one OK — nothing
 below this line asks another question (aside from the one design-publish
