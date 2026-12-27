@@ -8,6 +8,7 @@
  *
  * `--run` records `{tier, head, base, irreversible}` in the run's `assess.json`, with `head` and
  * `base` as full commit ids, for `emet gate` to read. Without it nothing is written.
+ * `irreversible` lists the files a landing cannot undo by reverting: see `irreversibleChanges`.
  *
  * `--quick` adds `quickRejected` (true when the tier is `high`) to the JSON and exits 1 when it
  * is true. Without `--quick` the output and exit codes are unchanged.
@@ -152,6 +153,8 @@ const DOC_EXTENSIONS = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 const DOC_DIRECTORIES = /(^|\/)(docs?|documentation)\//i;
 const DOC_FILES = /(^|\/)(LICENSE|CHANGELOG|CONTRIBUTING|AUTHORS)(\.[a-z]+)?$/i;
 
+const MIGRATION_NAME = /(^|[^a-z])migrations?([^a-z]|$)/i;
+
 const HIGH_RISK_PATH_RULES: readonly { readonly label: string; readonly pattern: RegExp }[] = [
   {
     label: "auth",
@@ -166,7 +169,7 @@ const HIGH_RISK_PATH_RULES: readonly { readonly label: string; readonly pattern:
   },
   { label: "installer", pattern: /(^|[^a-z])install(er)?([^a-z]|$)/i },
   { label: "lockfile", pattern: LOCKFILE_PATTERN },
-  { label: "migration", pattern: /(^|[^a-z])migrations?([^a-z]|$)/i },
+  { label: "migration", pattern: MIGRATION_NAME },
 ];
 
 const DANGEROUS_SINKS: readonly { readonly label: string; readonly pattern: RegExp }[] = [
@@ -221,6 +224,23 @@ const PACKAGE_CHECK_KEYS = [
   "c8",
   "knip",
 ] as const;
+
+/** A directory only migrations live in, or a file name only a migration tool gives. */
+const MIGRATION_LOCATION =
+  /(^|[^a-z])migrations?\/|(^|\/)db\/migrate\/|(^|\/)alembic\/versions\/|(^|\/)drizzle\/\d+_[^/]*\.sql$|(^|\/)[VUR][\d._]*__[^/]+\.sql$/i;
+
+const DATA_DESTROYING_SQL: readonly RegExp[] = [
+  /\bDROP\s+(?:TABLE|DATABASE|SCHEMA|COLUMN|TABLESPACE|MATERIALIZED\s+VIEW)\b/i,
+  /\bALTER\s+TABLE\s[^;]*?\bDROP\s+(?!(?:CONSTRAINT|INDEX|KEY|PRIMARY|FOREIGN|CHECK|DEFAULT|NOT|IDENTITY|EXPRESSION|PARTITION)\b)["`[\w]/i,
+  /\bTRUNCATE\s+TABLE\b/i,
+  /\bTRUNCATE\s+["`[]?[A-Za-z_]/,
+  /\bDELETE\s+FROM\s+[\w."`[\]${}]+\s*(?:[;"'`)]|$)/,
+];
+/** Outside a `.sql` file, lower case `truncate` is a CSS class and `delete from` a button label. */
+const DATA_DESTROYING_SQL_FILE: readonly RegExp[] = DATA_DESTROYING_SQL.map(
+  (pattern) => new RegExp(pattern.source, "i"),
+);
+const COMMENT_LINE = /^\s*(?:--(?:\s|$)|\/\/|#|\*(?!\/))/;
 
 const FIXTURE_DIRECTORIES = /(^|\/)(__fixtures__|[\w-]*fixtures?|testdata)\//i;
 const CODE_EXTENSIONS =
@@ -390,6 +410,44 @@ function findWeakenedChecks(input: DiffInput, generated: ReadonlySet<string>): s
     reasons.push(`assertions: ${removed} removed, ${added} added (${samplePaths(files)})`);
   }
   return reasons;
+}
+
+/** Whether a file can reach a real database: documents and fixtures cannot. */
+function canRun(filePath: string): boolean {
+  return !DOC_EXTENSIONS.test(filePath) && !FIXTURE_DIRECTORIES.test(filePath);
+}
+
+function isMigrationPath(filePath: string): boolean {
+  if (MIGRATION_LOCATION.test(filePath)) return true;
+  return MIGRATION_NAME.test(filePath) && !isTestPath(filePath);
+}
+
+function destroysData(filePath: string, sql: string): boolean {
+  const patterns = /\.sql$/i.test(filePath) ? DATA_DESTROYING_SQL_FILE : DATA_DESTROYING_SQL;
+  return patterns.some((pattern) => pattern.test(sql));
+}
+
+/**
+ * The changed files whose effect a revert cannot undo: migration paths and
+ * files that gain data-destroying SQL. Documents, fixtures and tests do not
+ * count, but a file in a migrations directory does whatever its name looks
+ * like. Generated files count too, since a generated migration still runs.
+ */
+export function irreversibleChanges(input: DiffInput): readonly string[] {
+  const statements = new Map<string, string[]>();
+  for (const { path: filePath, line } of input.addedLines) {
+    if (!canRun(filePath) || isTestPath(filePath) || COMMENT_LINE.test(line)) continue;
+    const lines = statements.get(filePath);
+    if (lines) lines.push(line);
+    else statements.set(filePath, [line]);
+  }
+  const destructive = [...statements]
+    .filter(([filePath, lines]) => destroysData(filePath, lines.join("\n")))
+    .map(([filePath]) => filePath);
+  const migrations = input.paths.filter(
+    (filePath) => canRun(filePath) && isMigrationPath(filePath),
+  );
+  return [...new Set([...migrations, ...destructive])];
 }
 
 export function classifyDiff(
@@ -646,6 +704,30 @@ async function readDiffInput(repoRoot: string, base: string, head: string): Prom
   };
 }
 
+/**
+ * The irreversible files that landing `head` would bring to `base`. It compares
+ * `base` with the tree the merge would give, so work already on `base`, even
+ * squashed, and changes only `base` has do not count. When the two conflict it
+ * reads everything `head` changed since they diverged.
+ */
+export async function findIrreversibleLanding(
+  repoRoot: string,
+  base: string,
+  head: string,
+): Promise<readonly string[]> {
+  const merged = await Bun.$`git -C ${repoRoot} merge-tree --write-tree ${base} ${head}`
+    .nothrow()
+    .quiet();
+  const range =
+    merged.exitCode === 0 ? [base, merged.stdout.toString().trim()] : ["--merge-base", base, head];
+  return irreversibleChanges(
+    parseDiffInput(
+      await gitDiff(repoRoot, ["-z", "--name-status", ...range, "--"]),
+      await gitDiff(repoRoot, ["-U0", ...range, "--"]),
+    ),
+  );
+}
+
 export async function run(argv: string[]): Promise<void> {
   try {
     const base = readFlagValue(argv, "--base");
@@ -677,7 +759,7 @@ export async function run(argv: string[]): Promise<void> {
         tier: result.tier,
         head: headCommit,
         base: baseCommit,
-        irreversible: [],
+        irreversible: await findIrreversibleLanding(repoRoot, baseCommit, headCommit),
       };
       writeJsonAtomically(join(runDirectory, "assess.json"), record);
     }

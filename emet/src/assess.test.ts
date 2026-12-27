@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import {
   applyRiskLine,
   classifyDiff,
+  findIrreversibleLanding,
+  irreversibleChanges,
   parseDiffInput,
   parseRiskLine,
   detectAssessEnvironment,
@@ -711,5 +713,118 @@ describe("classifyDiff generated paths and grouped reasons", () => {
       codexOnPath: true,
     });
     expect(dualReview).toEqual({ run: false, reason: "review.dual is off" });
+  });
+});
+
+describe("irreversibleChanges", () => {
+  test.each([
+    "supabase/migrations/20260101_users.sql",
+    "db/migrate/20260101_add_users.rb",
+    "alembic/versions/1a2b_users.py",
+    "drizzle/0001_users.sql",
+    "sql/V2__users.sql",
+    "scripts/run-migration.ts",
+    "db/migrations/0004_add_test.ts",
+  ])("names the migration path %s", (filePath) => {
+    expect(irreversibleChanges(diffOf([filePath]))).toEqual([filePath]);
+  });
+
+  test.each([
+    "docs/how-to/migration.md",
+    "src/migration.test.ts",
+    "tests/fixtures/migrations/1.sql",
+    "src/app.ts",
+  ])("leaves out %s", (filePath) => {
+    expect(irreversibleChanges(diffOf([filePath]))).toEqual([]);
+  });
+
+  test("a generated or deleted migration still counts", () => {
+    const filePath = "prisma/migrations/1/migration.sql";
+    const input = { ...deleted(filePath), generatedPaths: [filePath] };
+    expect(irreversibleChanges(input)).toEqual([filePath]);
+  });
+
+  test.each([
+    ["src/db.ts", ["await sql`drop table users`;"]],
+    ["src/db.ts", ["ALTER TABLE users", "  DROP COLUMN email;"]],
+    ["src/db.ts", ["ALTER TABLE users DROP email;"]],
+    ["src/db.ts", ['run("TRUNCATE users");']],
+    ["src/db.ts", ['run("DELETE FROM users");']],
+    ["scripts/reset.sh", ['  --command "DROP DATABASE app"']],
+    ["schema.sql", ["truncate users;"]],
+    ["schema.sql", ["delete from users;"]],
+  ])("finds data-destroying SQL in %s: %j", (filePath, added) => {
+    expect(irreversibleChanges(diffOf([filePath], added))).toEqual([filePath]);
+  });
+
+  test.each([
+    ["src/db.ts", ['run("DELETE FROM users WHERE id = 1");']],
+    ["src/db.ts", ["ALTER TABLE users DROP CONSTRAINT users_key;"]],
+    ["src/card.tsx", ['<p className="truncate text-sm">Delete from library</p>']],
+    ["src/db.ts", ["/**", " * DROP TABLE users is refused", " */"]],
+    ["schema.sql", ["-- DROP TABLE users;", "CREATE TABLE users (id int);"]],
+    ["src/db.test.ts", ['run("DROP TABLE users");']],
+    ["README.md", ["DROP TABLE users;"]],
+  ])("ignores what destroys nothing in %s: %j", (filePath, added) => {
+    expect(irreversibleChanges(diffOf([filePath], added))).toEqual([]);
+  });
+
+  test("removing destructive SQL is not a destructive change", () => {
+    expect(irreversibleChanges(rewriteOf("src/db.ts", ["DROP TABLE users;"], []))).toEqual([]);
+  });
+
+  test("names each file once", () => {
+    const filePath = "db/migrations/1.sql";
+    expect(irreversibleChanges(diffOf([filePath], ["DROP TABLE users;"]))).toEqual([filePath]);
+  });
+});
+
+describe("findIrreversibleLanding", () => {
+  let repo = "";
+
+  function git(...args: string[]): void {
+    const result = Bun.spawnSync(["git", "-C", repo, ...args]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  }
+
+  function commitFile(name: string, content: string): void {
+    mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    writeFileSync(path.join(repo, name), content);
+    git("add", name);
+    git("commit", "-q", "-m", `add ${name}`);
+  }
+
+  beforeEach(() => {
+    repo = mkdtempSync(path.join(os.tmpdir(), "assess-landing-"));
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "T");
+    commitFile("README.md", "start\n");
+    git("checkout", "-q", "-b", "wave");
+    commitFile("db/migrations/1.sql", "CREATE TABLE a (id int);\n");
+  });
+
+  afterEach(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  test("names what the branch brings, not what only trunk has", async () => {
+    git("checkout", "-q", "main");
+    commitFile("db/migrations/0.sql", "CREATE TABLE b (id int);\n");
+    expect(await findIrreversibleLanding(repo, "main", "wave")).toEqual(["db/migrations/1.sql"]);
+  });
+
+  test("is empty once trunk has the work squashed", async () => {
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--squash", "wave");
+    git("commit", "-q", "-m", "squashed");
+    expect(await findIrreversibleLanding(repo, "main", "wave")).toEqual([]);
+  });
+
+  test("still answers when the branch conflicts with trunk", async () => {
+    commitFile("README.md", "wave\n");
+    git("checkout", "-q", "main");
+    commitFile("README.md", "trunk\n");
+    expect(await findIrreversibleLanding(repo, "main", "wave")).toEqual(["db/migrations/1.sql"]);
   });
 });
