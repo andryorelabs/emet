@@ -61,6 +61,16 @@ describe("parseTranscriptMetrics", () => {
     expect(parseTranscriptMetrics(text).costUsd).toBeGreaterThan(0);
   });
 
+  test("counts an API message once however many lines repeat it", () => {
+    const usage = { input_tokens: 1_000_000, output_tokens: 0 };
+    const line = (id?: string): string =>
+      JSON.stringify({ message: { id, model: "claude-opus-5-5", usage } });
+    const repeated = parseTranscriptMetrics([line("m1"), line("m1"), line("m1")].join("\n"));
+    expect(repeated).toMatchObject({ turns: 1, inputTokens: 1_000_000 });
+    expect(repeated.costUsd).toBeCloseTo(4);
+    expect(parseTranscriptMetrics([line(), line()].join("\n")).turns).toBe(2);
+  });
+
   test("an empty transcript yields zeros", () => {
     const metrics = parseTranscriptMetrics("");
     expect(metrics.turns).toBe(0);
@@ -124,6 +134,10 @@ describe("claude 5 pricing", () => {
     cacheReadTokens: 1e6,
     cacheCreationTokens: 1e6,
   };
+
+  test("prices Opus 5.6", () => {
+    expect(costUsd("claude-opus-5-6", million)).toBeCloseTo(4 + 20 + 0.2 + 5);
+  });
 
   test("uses the Claude 5 rates and falls back to the family rates", () => {
     expect(costUsd("claude-opus-5-5", million)).toBeCloseTo(4 + 20 + 0.2 + 5);
@@ -349,6 +363,14 @@ function build(ticketId: string): Record<string, string> {
 
 function note(minute: number): string {
   return JSON.stringify({ type: "system", subtype: "away_summary", timestamp: at(minute) });
+}
+
+function spend(minute: number, inputTokens: number, id?: string): string {
+  return JSON.stringify({
+    type: "assistant",
+    timestamp: at(minute),
+    message: { id, model: "claude-opus-5-6", usage: { input_tokens: inputTokens } },
+  });
 }
 
 describe("wall time by cause", () => {
@@ -618,6 +640,57 @@ describe("wall time by cause", () => {
     await run(["--spec", "7", "--root", root, "--json"]);
     expect(json()).toHaveProperty("wave.1.wallMs", 20 * MINUTE);
     expect(json()).toHaveProperty("wave.2.wallMs", 35 * MINUTE);
+  });
+
+  function seedRoles(): void {
+    seedSpec();
+    const review = { agentType: "emet-reviewer", description: "Review" };
+    const first = seedAgent("s9", "a1", build("CLA-1"), [prompt(2, "task"), spend(10, 100_000)]);
+    const second = seedAgent("s9", "b1", build("CLA-2"), [prompt(22, "task"), spend(50, 200_000)]);
+    seedEvent("emet7w1100000", "CLA-1", first);
+    seedEvent("emet7w2100000", "CLA-2", second);
+    seedAgent("s9", "ra", review, [prompt(12, "review"), spend(15, 300_000)]);
+    seedAgent("s9", "rb", review, [prompt(52, "review"), spend(54, 400_000)]);
+    writeLines(path.join(root, "projects", "s9.jsonl"), [
+      prompt(0, "/emet:run", "human"),
+      spend(1, 1_000_000, "m1"),
+      spend(1, 1_000_000, "m1"),
+      call(20, "b", "Bash", { command: "emet dispatch --run emet7w2100000" }),
+      result(20, "b"),
+      spend(25, 2_000_000, "m2"),
+    ]);
+  }
+
+  test("reports tokens and cost per role, clipped to the run window", async () => {
+    seedRoles();
+    await run(["--run", "emet7w2100000", "--root", root, "--json"]);
+    expect(json()).toHaveProperty("role.coordinator.inputTokens", 2_000_000);
+    expect(json()).toHaveProperty("role.coordinator.costUsd", expect.closeTo(8));
+    expect(json()).toHaveProperty("role.worker.inputTokens", 200_000);
+    expect(json()).toHaveProperty("role.reviewer.inputTokens", 400_000);
+    expect(json()).toHaveProperty("spec.inputTokens", 2_600_000);
+    expect(json()).toHaveProperty("wave.2.costUsd", expect.closeTo(10.4));
+  });
+
+  test("splits the roles of a spec between its waves and prints a row per role", async () => {
+    seedRoles();
+    await run(["--spec", "7", "--root", root, "--json"]);
+    expect(json()).toHaveProperty("wave.1.inputTokens", 1_400_000);
+    expect(json()).toHaveProperty("role.coordinator.inputTokens", 3_000_000);
+    expect(json()).toHaveProperty("role.reviewer.inputTokens", 700_000);
+    lines = [];
+    await run(["--spec", "7", "--root", root]);
+    expect(lines.join("\n")).toContain("| coordinator | 3.00M | $12.00 |");
+    expect(lines.join("\n")).toContain("| worker | 300.0K | $1.20 |");
+    expect(lines.join("\n")).toContain("| reviewer | 700.0K | $2.80 |");
+  });
+
+  test("omits the row of a role with no usage behind it", async () => {
+    seedRoles();
+    rmSync(path.join(root, "projects", "s9.jsonl"));
+    await run(["--run", "emet7w2100000", "--root", root, "--json"]);
+    expect(json()).not.toHaveProperty("role.coordinator");
+    expect(json()).toHaveProperty("role.reviewer.inputTokens", 400_000);
   });
 
   async function causesOfCommand(command: string): Promise<unknown> {

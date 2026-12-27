@@ -26,6 +26,11 @@ const assistantTurn = (
   message: { usage: { input_tokens: inputTokens, ...usageExtras }, content },
 });
 
+const messageLine = (content: unknown[], id?: string) => ({
+  type: "assistant",
+  message: { id, usage: { input_tokens: 1, cache_read_input_tokens: 1_000_000 }, content },
+});
+
 const toolUse = (id: string, name: string, input: Record<string, unknown> = {}) => ({
   type: "tool_use",
   id,
@@ -104,6 +109,27 @@ afterEach(() => {
 });
 
 describe("run --file", () => {
+  test("counts a repeated message id once and scans the tool blocks of every line", async () => {
+    const transcript = path.join(sandbox, "repeated.jsonl");
+    writeFileSync(
+      transcript,
+      jsonl(
+        messageLine([toolUse("a", "Bash")], "m1"),
+        messageLine([toolUse("b", "Grep")], "m1"),
+        messageLine([], "m1"),
+        messageLine([]),
+        messageLine([]),
+        { type: "user", message: { content: [toolResult("a", "x"), toolResult("b", "y")] } },
+      ),
+    );
+
+    await run(["--file", transcript]);
+
+    expect(output()).toMatch(/turns\D+3\b/);
+    expect(output()).toContain("Bash");
+    expect(output()).toContain("Grep");
+  });
+
   test("reports turns, cache reads, contexts, boundaries, top tool results and oversized reads", async () => {
     const bigFile = path.join(sandbox, "big.txt");
     writeFileSync(bigFile, "line\n".repeat(500));

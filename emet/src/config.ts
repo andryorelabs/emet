@@ -1,6 +1,6 @@
 import { EmetError } from "./errors";
 import { exitCodes } from "./exit-codes";
-import { BINARY, CONFIG_FILE, resolveConfigPath } from "./names";
+import { BINARY, CONFIG_FILE, LEGACY_CONFIG_FILE, resolveConfigPath } from "./names";
 import { errorMessage, isOneOf } from "./narrow";
 
 /**
@@ -1225,6 +1225,21 @@ function validateAndMerge(
   };
 }
 
+async function parseConfig(
+  source: string,
+  read: () => Promise<unknown>,
+): Promise<Exclude<ConfigLoadResult, { status: "absent" }>> {
+  let raw: unknown;
+  try {
+    raw = await read();
+  } catch (error) {
+    return { status: "malformed", reason: `${source} is not valid JSON: ${errorMessage(error)}` };
+  }
+  const validated = validateAndMerge(raw);
+  if (!validated.ok) return { status: "malformed", reason: `${source}: ${validated.reason}` };
+  return { status: "ok", config: validated.config };
+}
+
 /**
  * Reads and validates `<repoRoot>/emet.config.json`. Never throws — callers
  * pick the tier-appropriate behavior for `'absent'` via
@@ -1240,22 +1255,7 @@ export async function loadForgeConfig(repoRoot: string): Promise<ConfigLoadResul
   if (resolved === undefined) {
     return { status: "absent" };
   }
-  const configPath = resolved.path;
-  const file = Bun.file(configPath);
-  let raw: unknown;
-  try {
-    raw = await file.json();
-  } catch (error) {
-    return {
-      status: "malformed",
-      reason: `${configPath} is not valid JSON: ${errorMessage(error)}`,
-    };
-  }
-  const validated = validateAndMerge(raw);
-  if (!validated.ok) {
-    return { status: "malformed", reason: `${configPath}: ${validated.reason}` };
-  }
-  return { status: "ok", config: validated.config };
+  return parseConfig(resolved.path, () => Bun.file(resolved.path).json());
 }
 
 /**
@@ -1296,6 +1296,62 @@ export async function loadForgeConfigWithDefaults(
     config: DEFAULT_FORGE_CONFIG,
     note: `note: no ${CONFIG_FILE} — using defaults`,
   };
+}
+
+async function loadConfigAt(
+  repoRoot: string,
+  commit: string,
+  trunkRef: string,
+): Promise<ConfigLoadResult> {
+  for (const configFile of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: the legacy name is only tried when the current one is absent
+    const shown = await Bun.$`git -C ${repoRoot} show ${commit}:${configFile}`.nothrow().quiet();
+    if (shown.exitCode === 0) {
+      return parseConfig(`${trunkRef}:${configFile}`, () =>
+        new Response(new Uint8Array(shown.stdout)).json(),
+      );
+    }
+  }
+  return { status: "absent" };
+}
+
+/**
+ * Loads the policy from the Trusted base: the config committed at `trunkRef`
+ * (`<remote>/<trunk>`, or local trunk when `landing.mode` is `merge`), never
+ * the checkout's, which the work under review may have edited.
+ *
+ * The checkout's config, or the defaults, is used only when the base has none.
+ * An invalid config at the base throws, and so does a `trunkRef` that does not
+ * exist while the checkout has a config: neither may hand the decision to the
+ * checkout. `checkoutDiffers` compares effective values, so a checkout config
+ * that is missing or invalid differs, and one that only spells out a default
+ * does not.
+ */
+export async function loadTrustedConfig(
+  repoRoot: string,
+  trunkRef: string,
+): Promise<{ config: ForgeConfig; checkoutDiffers: boolean }> {
+  const checkout = await loadForgeConfig(repoRoot);
+  const resolved =
+    await Bun.$`git -C ${repoRoot} rev-parse --verify --quiet --end-of-options ${`${trunkRef}^{commit}`}`
+      .nothrow()
+      .quiet();
+  if (resolved.exitCode !== 0 && checkout.status !== "absent") {
+    throw new ForgeConfigError(
+      `cannot read the trusted config: ${trunkRef} does not exist — fetch it or fix "repo" in ${CONFIG_FILE}.`,
+    );
+  }
+  const base: ConfigLoadResult =
+    resolved.exitCode === 0
+      ? await loadConfigAt(repoRoot, resolved.stdout.toString().trim(), trunkRef)
+      : { status: "absent" };
+  if (base.status === "malformed") throw new ForgeConfigError(base.reason);
+  if (base.status === "absent") {
+    const { config } = await loadForgeConfigWithDefaults(repoRoot);
+    return { config, checkoutDiffers: false };
+  }
+  const checkoutDiffers = checkout.status !== "ok" || !Bun.deepEquals(checkout.config, base.config);
+  return { config: base.config, checkoutDiffers };
 }
 
 export async function resolveRepoRoot(): Promise<string | null> {
