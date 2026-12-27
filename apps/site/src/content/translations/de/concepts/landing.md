@@ -2,7 +2,7 @@
 title: Landing
 description: Wie eine Spec standardmäßig als ein Pull Request landet und wann eine Welle allein landet.
 seoTitle: Landing in emet
-sourceHash: 11d51c9132097b57
+sourceHash: ca8fc2d258ef120b
 ---
 
 Wie eine Spec landet, standardmäßig als ein Pull Request. Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md).
@@ -26,6 +26,18 @@ Ein **Quick-Lauf** landet immer pro Welle, weil er genau eine Welle hat. Siehe [
 ## Pull Request oder lokaler Merge
 
 Unabhängig von der Einheit bestimmt `landing.mode`, wie Arbeit den Trunk erreicht. `pr` öffnet einen Pull Request und braucht `gh`. `merge` führt lokal mit `emet land` oder `emet spec-branch land` zusammen und pusht nie; der Selbsttest-Befehl des Repositories ersetzt dabei die CI. Siehe [ADR-0010](../adr/0010-local-merge-landing.md).
+
+## Unumkehrbare Änderungen warten auf einen Menschen
+
+Ein Migrationspfad oder datenzerstörendes SQL lässt sich nicht durch Zurücksetzen seines Commits rückgängig machen. Deshalb überlässt `landing.holdIrreversible` (Standard `true`) ein solches Landing einem Menschen:
+
+- Mit `landing.unit: spec` werden die Wellen weiterhin integriert, nur das abschließende Landing wartet. Der Pull Request bleibt offen und nennt die Datei, und der Promotion-Schritt wird übersprungen.
+- Mit `landing.unit: wave` stoppt das Gate bei dieser Welle.
+- Im Modus `merge` verweigert `emet land`, solange du nicht `--allow-irreversible` übergibst.
+
+Einen zurückgehaltenen Pull Request gibst du frei, indem du ihn mergst. Ist der Schlüssel `false`, landet eine solche Änderung wie jede andere. Siehe [ADR-0055](../adr/0055-irreversible-changes-wait-for-a-person.md).
+
+Die Landing-Befehle lesen diesen und die anderen Richtlinienschlüssel aus der [vertrauenswürdigen Basis](review-and-gates.md#policy-comes-from-the-trusted-base). Steht auf dem Trunk `pr.autoMerge: false`, mergen sie nicht.
 
 ## Was zu erwarten ist
 

@@ -2,7 +2,7 @@
 title: Aterrizaje
 description: Cómo aterriza una spec, como un solo pull request por defecto, o oleada por oleada con landing.unit en wave.
 seoTitle: Aterrizaje en emet
-sourceHash: 11d51c9132097b57
+sourceHash: ca8fc2d258ef120b
 ---
 
 Cómo aterriza una spec, por defecto como un solo pull request. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md).
@@ -26,6 +26,18 @@ Una **Ejecución rápida** siempre aterriza por oleada, porque tiene exactamente
 ## Pull request o fusión local
 
 Independientemente de la unidad, `landing.mode` elige cómo llega el trabajo a la rama troncal. `pr` abre un pull request y necesita `gh`. `merge` fusiona localmente con `emet land` o `emet spec-branch land` y nunca hace push, con el comando de autocomprobación del repositorio en lugar de la CI. Consulta el [ADR-0010](../adr/0010-local-merge-landing.md).
+
+## Los cambios irreversibles esperan a una persona
+
+Una ruta de migración o un SQL que destruye datos no se puede deshacer revirtiendo su commit, así que `landing.holdIrreversible` (por defecto `true`) deja ese aterrizaje para una persona:
+
+- Con `landing.unit: spec` las oleadas se siguen integrando y solo espera el aterrizaje final. El pull request queda abierto y nombra el archivo, y se omite el paso de promoción.
+- Con `landing.unit: wave` la compuerta se detiene en esa oleada.
+- En modo `merge`, `emet land` se niega salvo que pases `--allow-irreversible`.
+
+Un pull request retenido se aprueba fusionándolo. Con la clave en `false`, un cambio así aterriza como cualquier otro. Consulta el [ADR-0055](../adr/0055-irreversible-changes-wait-for-a-person.md).
+
+Los comandos de aterrizaje leen esta y las demás claves de política de la [base de confianza](review-and-gates.md#policy-comes-from-the-trusted-base). Cuando la rama troncal dice `pr.autoMerge: false`, no fusionan.
 
 ## Qué esperar
 

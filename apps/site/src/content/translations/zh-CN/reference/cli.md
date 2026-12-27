@@ -2,7 +2,7 @@
 title: CLI 参考
 description: 每个 emet 子命令、关卡与记录表、退出码和环境变量。
 seoTitle: emet CLI 参考
-sourceHash: 27148dde969daecd
+sourceHash: ba7af07744ca4a9f
 ---
 
 每个 `emet` 子命令、关卡与记录表、退出码和环境变量。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。返回 [README](../../README.md)。每个命令都可以用 `--help` 打印其用法。
@@ -275,7 +275,7 @@ mattpocock-skills 插件和外部 CLI 的标志在整次扫描中只检查一次
 
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` 用收到的关卡标志运行 `emet gate`，仅当决定为 `chain` 时才启动下一个波次。`--wave` 是要启动的波次编号，而不是已结束的波次。
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` 用收到的关卡标志运行 `emet gate`，仅当决定为 `chain` 时才启动下一个波次。`--wave` 是要启动的波次编号，而不是已结束的波次。与门禁一样，它从[可信基准](../concepts/review-and-gates.md#policy-comes-from-the-trusted-base)读取策略。
 
 启动前它会检查就绪情况（主机内存余量、仓库和 `/tmp` 的可用磁盘与 inode、`orca` CLI），之后确认子会话已列出。任何其他决定、阻塞性的就绪问题（`low-memory`、`low-disk`、`low-inodes`、`orca-unavailable`）或同一规格和波次已有会话时，会连同原因以退出码 1 结束，且不启动任何内容。
 
@@ -326,7 +326,7 @@ spec id 可以包含连字符（`spec-AO-123`）。每次保存都会注册自�
 
 ### `emet usage`
 
-报告会话用量。
+报告会话用量。即使会话记录在多行中重复同一条 API 消息，也只计一次。
 
 - `--session <id>` 或 `--file <path>`
 - `--stalled [--minutes N]`：列出停滞的工作者。
@@ -346,11 +346,11 @@ spec id 可以包含连字符（`spec-AO-123`）。每次保存都会注册自�
 
 ### `emet metrics`
 
-`emet metrics --run <id> | --spec <id> [--json]` 从会话记录中读取并按 worker、波次以及整个运行或 spec 报告 token、API 等价成本和耗时。它还会把每个工单估算的上下文预算与各 worker 实际使用量进行比较。其摘要放在运行最终报告的末尾。
+`emet metrics --run <id> | --spec <id> [--json]` 从会话记录中读取并按 worker、波次以及整个运行或 spec 报告 token、API 等价成本和耗时。它还会把每个工单估算的上下文预算与各 worker 实际使用量进行比较。其摘要放在运行最终报告的末尾。同时按角色（coordinator、worker、reviewer）统计。协调者和评审者的用量会裁剪到运行的时间窗口内，每条 API 消息只计一次。
 
 - `--run <id>`：一个运行。
 - `--spec <id>`：一个 spec 的所有波次运行。
-- `--json`：输出 `spec`（所请求运行或 spec 的总计）、`wave`、`worker`、`missing` 和 `unavailable`。
+- `--json`：输出 `spec`（所请求运行或 spec 的总计）、`wave`、`role`、`worker`、`missing` 和 `unavailable`。
 
 耗时按原因拆分为 `byCause`：实现、评审、修复轮次、等待 CI 和 E2E、等待认领或槽位、等待人以及空闲。该拆分需要 Claude Code 的会话记录。没有数据支撑的数字会被省略，绝不显示为零。
 
@@ -416,7 +416,9 @@ spec id 可以包含连字符（`spec-AO-123`）。每次保存都会注册自�
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` 将 diff 分类为 `passive`、`medium` 或 `high`，并输出包含层级、原因以及推荐的评审者模型和推理强度的 JSON。参见[模型与推理强度](../../README.md#models--effort)和 [`review`](configuration.md#review)。
+`emet assess --base <ref> --head <ref>` 将 diff 分类为 `passive`、`medium` 或 `high`，并输出包含层级、原因以及推荐的评审者模型和推理强度的 JSON。参见[模型与推理强度](../../README.md#models--effort)和 [`review`](configuration.md#review)。它从可信基准读取配置，并把级别记录到 `.emet/runs/<run-id>/assess.json` 供门禁使用。
+
+修改 emet 配置、`.gitattributes`、宿主设置或 hook、代理规范文件、lint、类型或测试配置，或 `package.json` 脚本的 diff 属于 `high`。删除测试、新增 skip 或 only 标记，或删除的断言多于新增的 diff 也一样。
 
 - `--quick`：JSON 还会包含 `"quickRejected": true|false`，且当层级为 `high` 时命令以退出码 1 退出（对 **Quick run** 而言是一次 **Stop**：不自动合并，PR 保持打开），否则退出码为 0。不带 `--quick` 时，输出和退出码不变。
 
@@ -427,7 +429,9 @@ JSON 还带有两项决定：
 
 ### `emet land`
 
-`emet land --spec <s> --branch <integration> --tickets <id,...>` 把集成分支合并到本地主干（`landing.mode` 为 `merge`）。`commands.selfCheck` 代替 CI，且不会推送任何内容。
+`emet land --spec <s> --branch <integration> --tickets <id,...>` 把集成分支合并到本地主干（`landing.mode` 为 `merge`）。`commands.selfCheck` 代替 CI，且不会推送任何内容。策略来自本地主干，而不是检出目录。
+
+- `--allow-irreversible`：当 [`landing.holdIrreversible`](configuration.md#landing) 为 `true` 时，合并迁移或销毁数据的 SQL 需要此参数。
 
 ### `emet spec-branch`
 
@@ -437,7 +441,7 @@ JSON 还带有两项决定：
 - `integrate --wave <n> --branch <integration> --tickets a,b`：用 `--no-ff` 和 `Emet-Wave`、`Emet-Tickets` 两个 trailer 把波次分支合并到 `spec/<id>`，记录该波次，追加 `spec.integrate`，并在 `landing.pushSpecBranch` 为 true 时推送该分支而不打开 PR。
 - `status`：打印 `branch`、`tip`、已集成的波次和工单以及 `behindTrunk`；分支不存在时打印 `exists: false`，退出码为 0。缺少某个波次时根据 trailer 重建 `branch.json`。
 - `sync`：把主干合并进该分支，从不变基；发生冲突时中止、列出相关路径并以非零退出码退出。
-- `land [--partial]`：先同步，然后在 `pr` 模式下推送该分支，打开一个每个工单带一行 `Closes` 的 PR，等待其检查，并用 `landing.specMergeMethod` 合并（默认为合并提交，忽略 `pr.mergeMethod`）。在 `merge` 模式下，它用 `--no-ff` 合并到本地主干，且从不推送。它会追加 `spec.land`。
+- `land [--partial]`：先同步，然后在 `pr` 模式下推送该分支，打开一个每个工单带一行 `Closes` 的 PR，等待其检查，并用 `landing.specMergeMethod` 合并（默认为合并提交，忽略 `pr.mergeMethod`）。在 `merge` 模式下，它用 `--no-ff` 合并到本地主干，且从不推送。它会追加 `spec.land`。策略来自主干：主干中为 `pr.autoMerge: false`，或存在[不可逆改动](../concepts/landing.md#irreversible-changes-wait-for-a-person)时，不会合并。
 - `abandon --force`：给 `abandoned/spec-<id>` 打标签，删除该分支，追加 `spec.abandon`，并把本地跟踪器中已集成的工单重置为 `ready-for-agent`；不带 `--force` 时拒绝执行。
 
 当另一个干净的工作树持有 `spec/<id>` 时，`integrate`、`sync` 和 `land` 同样可用：该工作树会被快进。当推送失败时，消息会说明合并在本地以及如何重新运行。
@@ -465,6 +469,8 @@ JSON 还带有两项决定：
 Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形式见 [Codex 宿主](#codex-宿主)）。`emet self install` 会把它接入 `~/.claude/settings.json`。它会阻止少数已知的、会导致无人值守运行失败的触发情形（参见 `emet/src/guard.ts`）。
 
 在 worker 工作树内，它还拒绝 `playwright test` 以及 `bun run test:e2e` 之类的 `e2e` 包脚本。E2E 由协调器在波次集成时每个波次运行一次。
+
+Claude Code 的 worker 可以在后台运行 Bash，Codex 的 worker 不可以。
 
 ## 本地跟踪器
 
@@ -526,7 +532,7 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 
 ### Codex 上的 `emet guard`
 
-设置 `EMET_AGENT_HOST=codex` 后，`emet guard` 读取 Codex 的 hook 输入，对照 `.emet/surface.json` 检查 `apply_patch` 的路径，并在出现提示行 `approve <id>` 之前保持批准关卡关闭。
+设置 `EMET_AGENT_HOST=codex` 后，`emet guard` 读取 Codex 的 hook 输入，对照 `.emet/surface.json` 检查 `apply_patch` 的路径，并在出现提示行 `approve <id>` 之前保持批准关卡关闭。它在 worker 的 worktree 中拒绝后台 Bash。
 
 ## 关卡与记录
 
@@ -595,12 +601,15 @@ Claude Code 的 `PreToolUse` 钩子；从 stdin 读取钩子 JSON（Codex 的形
 
 - `--merge <a.json> <b.json>`（不带 `--ticket`）：输出一个合并后的问题数组供 `--findings -` 使用。两个问题在共享 `s`，或共享 `file` 且行号相差不超过 3 时配对，配对后保留第一个文件的 `id`、更高的严重程度以及 `agreement: "both"`。未配对的问题获得 `agreement: "single"`，来自第二个文件的冲突 id 会加前缀 `X-`；`userOption` 问题绝不会被丢弃。
 - `--recheck --verdicts <file>`：结束一轮修复。只评估该轮开始时未处理的问题，问题只能通过裁决变为 `resolved`，且 recheck 计入 `budgets.fixRounds`（用尽时以退出码 1 并指明上限）。只提及已关闭问题的裁决不会改变任何东西。
+- `--reject <findingId> --why <reason>`：将一条发现标记为 `rejected`。它不再阻塞，单独计数，再次上报时会被忽略。用户选项和 `intent_gap` 类发现不能驳回。
 - `--escalate`：升级到下一个模型层级。
 - `--rule` 和 `--rulings`：记录并列出用于报告和 PR 正文的“我做出的裁定”。`--rulings` 接受 `--ticket <t>`，或用 `--run <id>`、`--spec <id>` 汇总其各工单的裁定。
 
 ### `emet gate`
 
 合并或串联：`emet gate <ticket> --tier … --ci … --integration …` 以 JSON 打印 `merge`、`hold`、`chain`、`stop` 或 `defer` 及其原因。它会读取 verify 记录、未处理的问题、风险层级、CI、集成套件和预算。`hold` 带有 `next`：`fix-findings`、`rerun-failed-specs`、`rerun-ci` 或 `report-infrastructure`。参见 [`gate`](configuration.md#gate)。未给 `--run` 时，它取该工单最近分派且未被 cleanup 关闭的运行。
+
+门禁和 `emet self-check` 从[可信基准](../concepts/review-and-gates.md#policy-comes-from-the-trusted-base)读取策略。高于 `passive` 时，如果没有针对已评审 `HEAD` 的评审账本，或 `HEAD` 移动且未经复查，门禁会暂缓；级别取自 `emet assess` 的记录。
 
 - `--no-record`：使该决定不写入日志。
 

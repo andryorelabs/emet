@@ -2,7 +2,7 @@
 title: 랜딩
 description: 스펙이 어떻게 랜딩하는지 설명합니다. 기본은 풀 리퀘스트 하나이며, landing.unit을 wave로 하면 웨이브마다 랜딩합니다.
 seoTitle: emet의 랜딩
-sourceHash: 11d51c9132097b57
+sourceHash: ca8fc2d258ef120b
 ---
 
 스펙이 기본적으로 풀 리퀘스트 하나로 어떻게 랜딩하는지 설명합니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따릅니다.
@@ -26,6 +26,18 @@ sourceHash: 11d51c9132097b57
 ## 풀 리퀘스트 또는 로컬 병합
 
 단위와는 별개로 `landing.mode`가 작업이 트렁크에 도달하는 방식을 고릅니다. `pr`은 풀 리퀘스트를 열며 `gh`가 필요합니다. `merge`는 `emet land` 또는 `emet spec-branch land`로 로컬에서 병합하고 푸시하지 않으며, CI 대신 저장소의 셀프 체크 명령을 사용합니다. [ADR-0010](../adr/0010-local-merge-landing.md)을 참고하세요.
+
+## 되돌릴 수 없는 변경은 사람을 기다립니다
+
+마이그레이션 경로나 데이터를 파괴하는 SQL은 커밋을 되돌려도 복구되지 않습니다. 그래서 `landing.holdIrreversible`(기본값 `true`)은 이런 랜딩을 사람에게 남깁니다.
+
+- `landing.unit: spec`에서는 웨이브가 계속 통합되고 마지막 랜딩만 기다립니다. 풀 리퀘스트는 열린 채로 파일을 알려 주며 promote 단계는 건너뜁니다.
+- `landing.unit: wave`에서는 게이트가 해당 웨이브에서 멈춥니다.
+- `merge` 모드에서는 `--allow-irreversible`을 넘기지 않으면 `emet land`가 거부합니다.
+
+보류된 풀 리퀘스트는 병합하는 것으로 승인합니다. 키가 `false`이면 이런 변경도 다른 변경처럼 랜딩합니다. [ADR-0055](../adr/0055-irreversible-changes-wait-for-a-person.md)를 참고하세요.
+
+랜딩 명령은 이 키와 다른 정책 키를 [신뢰할 수 있는 기준](review-and-gates.md#policy-comes-from-the-trusted-base)에서 읽습니다. trunk에 `pr.autoMerge: false`가 있으면 병합하지 않습니다.
 
 ## 알아 둘 점
 

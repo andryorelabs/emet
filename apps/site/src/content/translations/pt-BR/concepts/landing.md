@@ -2,7 +2,7 @@
 title: Aterrissagem
 description: Como uma spec aterrissa, por padrão como um único pull request, ou onda a onda com landing.unit em wave.
 seoTitle: Aterrissagem no emet
-sourceHash: 11d51c9132097b57
+sourceHash: ca8fc2d258ef120b
 ---
 
 Como uma spec aterrissa, por padrão como um único pull request. Os termos seguem o [GLOSSARY.md](../../GLOSSARY.md).
@@ -26,6 +26,18 @@ Uma **Execução rápida** sempre aterrissa por onda, porque tem exatamente uma 
 ## Pull request ou merge local
 
 Independentemente da unidade, `landing.mode` escolhe como o trabalho chega ao tronco. `pr` abre um pull request e precisa do `gh`. `merge` mescla localmente com `emet land` ou `emet spec-branch land` e nunca faz push, com o comando de autoverificação do repositório no lugar da CI. Veja o [ADR-0010](../adr/0010-local-merge-landing.md).
+
+## Mudanças irreversíveis esperam por uma pessoa
+
+Um caminho de migração ou SQL que destrói dados não pode ser desfeito revertendo o commit, então `landing.holdIrreversible` (padrão `true`) deixa essa aterrissagem para uma pessoa:
+
+- Com `landing.unit: spec` as ondas continuam sendo integradas e só a aterrissagem final espera. O pull request fica aberto e nomeia o arquivo, e a etapa de promoção é pulada.
+- Com `landing.unit: wave` o gate para nessa onda.
+- No modo `merge`, o `emet land` se recusa a menos que você passe `--allow-irreversible`.
+
+Um pull request retido é aprovado ao fazer o merge dele. Com a chave em `false`, uma mudança assim aterrissa como qualquer outra. Veja o [ADR-0055](../adr/0055-irreversible-changes-wait-for-a-person.md).
+
+Os comandos de aterrissagem leem essa e as outras chaves de política da [base confiável](review-and-gates.md#policy-comes-from-the-trusted-base). Quando o trunk diz `pr.autoMerge: false`, eles não fazem o merge.
 
 ## O que esperar
 

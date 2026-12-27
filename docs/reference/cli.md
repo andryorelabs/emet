@@ -271,7 +271,7 @@ When Orca reports its desktop window as `blocked`, it still tries `orca terminal
 
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` runs `emet gate` with the gate flags it is given and starts the next wave only when the decision is `chain`. `--wave` is the number of the wave to launch, not of the one that finished.
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` runs `emet gate` with the gate flags it is given and starts the next wave only when the decision is `chain`. Like the gate, it reads policy from the [trusted base](../concepts/review-and-gates.md#policy-comes-from-the-trusted-base). `--wave` is the number of the wave to launch, not of the one that finished.
 
 Before launching it checks readiness (host memory headroom, free disk and inodes in the repo and `/tmp`, the `orca` CLI) and afterwards confirms the child session is listed. Any other decision, a blocking readiness problem (`low-memory`, `low-disk`, `low-inodes`, `orca-unavailable`) or an existing session for the same spec and wave exits 1 with the reasons and launches nothing.
 
@@ -322,7 +322,7 @@ Every `emet` command appends a `command.end` event with the command, exit code, 
 
 ### `emet usage`
 
-Reports session usage.
+Reports session usage. Each API message counts once, even when the transcript repeats it on several lines.
 
 - `--session <id>` or `--file <path>`
 - `--stalled [--minutes N]`: lists stalled workers.
@@ -342,11 +342,11 @@ The note may carry a `skills:` section, written `skills: none` or `skills: loade
 
 ### `emet metrics`
 
-`emet metrics --run <id> | --spec <id> [--json]` reports tokens, API-equivalent cost and wall time per worker, per wave and for the whole run or spec, read from the session transcripts. It also compares the context budget estimated per ticket with what each worker actually used. Its summary goes at the end of the run's final report.
+`emet metrics --run <id> | --spec <id> [--json]` reports tokens, API-equivalent cost and wall time per role (coordinator, worker, reviewer), per worker, per wave and for the whole run or spec, read from the session transcripts. Coordinator and reviewer usage is clipped to the run window, and each API message counts once. It also compares the context budget estimated per ticket with what each worker actually used. Its summary goes at the end of the run's final report.
 
 - `--run <id>`: one run.
 - `--spec <id>`: all the wave runs of a spec.
-- `--json`: prints `spec` (the totals of the requested run or spec), `wave`, `worker`, `missing` and `unavailable`.
+- `--json`: prints `spec` (the totals of the requested run or spec), `wave`, `role`, `worker`, `missing` and `unavailable`.
 
 Wall time is split by cause, `byCause`: implementing, review, fix rounds, waiting for CI and E2E, waiting on claims or slots, waiting on a person, and idle. The split needs Claude Code transcripts. A figure with no data behind it is omitted, never shown as zero.
 
@@ -414,7 +414,9 @@ Exit `0` ok, `1` failed, `3` timeout. With no `deploy.check` configured it exits
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` classifies a diff as `passive`, `medium` or `high` and prints JSON with the tier, the reasons and the recommended reviewer model and effort. See [Models & effort](../../README.md#models--effort) and [`review`](configuration.md#review).
+`emet assess --base <ref> --head <ref>` classifies a diff as `passive`, `medium` or `high` and prints JSON with the tier, the reasons and the recommended reviewer model and effort. See [Models & effort](../../README.md#models--effort) and [`review`](configuration.md#review). It reads the config from the trusted base and records the tier in `.emet/runs/<run-id>/assess.json` for the gate.
+
+A diff that edits the emet config, `.gitattributes`, host settings or hooks, agent standards files, lint, type or test config or `package.json` scripts is `high`. So is one that deletes a test, adds a skip or only marker, or removes more assertions than it adds.
 
 - `--quick`: the JSON also carries `"quickRejected": true|false` and the command exits 1 when the tier is `high` (a **Stop** for a **Quick run**: no auto-merge, the PR stays open), 0 otherwise. Without `--quick` the output and exit codes are unchanged.
 
@@ -425,7 +427,9 @@ The JSON also carries two decisions:
 
 ### `emet land`
 
-`emet land --spec <s> --branch <integration> --tickets <id,...>` merges an integration branch into local trunk (`landing.mode` `merge`). `commands.selfCheck` stands in for CI and nothing is pushed.
+`emet land --spec <s> --branch <integration> --tickets <id,...>` merges an integration branch into local trunk (`landing.mode` `merge`). `commands.selfCheck` stands in for CI and nothing is pushed. Policy comes from local trunk, not the checkout.
+
+- `--allow-irreversible`: required to merge a migration or data-destroying SQL while [`landing.holdIrreversible`](configuration.md#landing) is `true`.
 
 ### `emet spec-branch`
 
@@ -435,7 +439,7 @@ The JSON also carries two decisions:
 - `integrate --wave <n> --branch <integration> --tickets a,b`: merges the wave branch into `spec/<id>` with `--no-ff` and the trailers `Emet-Wave` and `Emet-Tickets`, records the wave, appends `spec.integrate` and, when `landing.pushSpecBranch` is true, pushes the branch without opening a PR.
 - `status`: prints `branch`, `tip`, the integrated waves and tickets and `behindTrunk`, or `exists: false` with exit 0 when the branch does not exist. It rebuilds `branch.json` from the trailers when a wave is missing.
 - `sync`: merges trunk into the branch, never rebases, and on a conflict aborts, lists the paths and exits non-zero.
-- `land [--partial]`: syncs, then in `pr` mode pushes the branch, opens one PR with a `Closes` line per ticket, waits for its checks and merges it with `landing.specMergeMethod` (a merge commit by default, ignoring `pr.mergeMethod`). In `merge` mode it merges into local trunk with `--no-ff` and never pushes. It appends `spec.land`.
+- `land [--partial]`: syncs, then in `pr` mode pushes the branch, opens one PR with a `Closes` line per ticket, waits for its checks and merges it with `landing.specMergeMethod` (a merge commit by default, ignoring `pr.mergeMethod`). In `merge` mode it merges into local trunk with `--no-ff` and never pushes. It appends `spec.land`. Policy comes from trunk: with `pr.autoMerge: false` there, or an [irreversible change](../concepts/landing.md#irreversible-changes-wait-for-a-person), it does not merge.
 - `abandon --force`: tags `abandoned/spec-<id>`, deletes the branch, appends `spec.abandon` and resets the integrated tickets of a local tracker to `ready-for-agent`; without `--force` it refuses.
 
 `integrate`, `sync` and `land` also work when another, clean worktree holds `spec/<id>`: that worktree is fast-forwarded. When a push fails, the message says that the merge is local and how to rerun.
@@ -463,6 +467,8 @@ With `specs.enabled` on, the coordinator writes the deltas and runs it once per 
 The Claude Code `PreToolUse` hook; reads hook JSON on stdin (the Codex form is under [Codex host](#codex-host)). `emet self install` wires it into `~/.claude/settings.json`. It blocks a handful of known, unattended-run failure triggers (see `emet/src/guard.ts`).
 
 Inside a worker worktree it also denies `playwright test` and `e2e` package scripts such as `bun run test:e2e`. The coordinator runs E2E once per wave, at wave integration.
+
+A Claude Code worker may run Bash in the background; a Codex worker may not.
 
 ## Local tracker
 
@@ -524,7 +530,7 @@ Findings may carry the optional `s` and `userOption` fields described under `eme
 
 ### `emet guard` on Codex
 
-With `EMET_AGENT_HOST=codex`, `emet guard` reads Codex hook input, checks `apply_patch` paths against `.emet/surface.json` and keeps the approval gate closed until a prompt line `approve <id>`.
+With `EMET_AGENT_HOST=codex`, `emet guard` reads Codex hook input, checks `apply_patch` paths against `.emet/surface.json` and keeps the approval gate closed until a prompt line `approve <id>`. It denies background Bash in a worker worktree.
 
 ## Gates and records
 
@@ -593,12 +599,15 @@ Review: `emet review --ticket <t> --findings <file>` keeps the findings ledger a
 
 - `--merge <a.json> <b.json>` (no `--ticket`): prints one merged findings array for `--findings -`. Two findings pair when they share `s` or share `file` with lines at most 3 apart, and a pair keeps the first file's `id`, the higher severity and `agreement: "both"`. An unpaired finding gets `agreement: "single"`, with a colliding id from the second file prefixed `X-`; a `userOption` finding is never dropped.
 - `--recheck --verdicts <file>`: ends a fix round. Only findings open when it began are evaluated, a finding becomes `resolved` only through a verdict, and the recheck counts against `budgets.fixRounds` (exit 1 naming the cap when used up). Verdicts that only name closed findings change nothing.
+- `--reject <findingId> --why <reason>`: marks a finding `rejected`. It no longer blocks, is counted apart and is ignored when reported again. User options and `intent_gap` findings cannot be rejected.
 - `--escalate`: moves to the next model tier.
 - `--rule` and `--rulings`: record and list the "Rulings I made" for the report and the PR body. `--rulings` takes `--ticket <t>`, or `--run <id>` or `--spec <id>` to aggregate over their tickets.
 
 ### `emet gate`
 
 Merge or chain: `emet gate <ticket> --tier … --ci … --integration …` prints `merge`, `hold`, `chain`, `stop` or `defer` as JSON with its reasons. It reads the verify record, the open findings, the risk tier, CI, the integration suite and the budgets. Without `--run` it takes the most recently dispatched run of the ticket that cleanup has not closed. A `hold` carries `next`: `fix-findings`, `rerun-failed-specs`, `rerun-ci` or `report-infrastructure`. See [`gate`](configuration.md#gate).
+
+The gate and `emet self-check` read policy from the [trusted base](../concepts/review-and-gates.md#policy-comes-from-the-trusted-base). Above `passive`, the gate holds without a review ledger for the reviewed `HEAD`, or when `HEAD` moved without a recheck, and takes the tier from the `emet assess` record.
 
 - `--no-record`: keeps the decision out of the journal.
 

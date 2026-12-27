@@ -80,9 +80,9 @@ With the standalone install, the hooks are plain entries in `hooks.json` and sta
 
 :::steps
 
-1. Run `emet doctor .`. On the Codex host it reports a `codex` older than `codex.minVersion`, a missing `--json` or `--output-schema` flag on `codex exec`, untrusted hooks and a missing `mattpocock-skills`.
+1. Run `emet doctor .`. On the Codex host it reports a missing `--json` or `--output-schema` flag on `codex exec`, untrusted hooks and a missing `mattpocock-skills`.
 2. Fix what it reports using the matching entry in [Troubleshooting](../troubleshooting.md#codex-host), then run it again until it reports no failures.
 
 :::
 
-Known limits: effort `ultra` is never sent and is rejected in configuration, and `codex.sandbox` defaults to `danger-full-access` so workers can commit; set it to `"workspace-write"` to keep the sandbox, and workers then cannot commit. See [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) and the [probe report](../research/codex-probe-report.md).
+Known limits: effort `ultra` is never sent and is rejected in configuration, and `codex.sandbox` defaults to `danger-full-access` so workers can commit; set it to `"workspace-write"` to keep the sandbox, and workers then cannot commit. Codex workers may not run Bash in the background, since they get no completion notification; `emet guard` denies it. See [ADR-0022](../adr/0022-codex-workers-run-unsandboxed-by-default.md) and the [probe report](../research/codex-probe-report.md).
