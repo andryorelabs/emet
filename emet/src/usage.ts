@@ -40,7 +40,7 @@ import {
   type ForgeConfig,
 } from "./config";
 import { reportCaught } from "./errors";
-import { metricsParsers, type MetricsParser, type TranscriptFormat } from "./metrics";
+import { metricsParsers, usageKey, type MetricsParser, type TranscriptFormat } from "./metrics";
 import { BINARY, LEGACY_RUN_DIR, RUN_DIR } from "./names";
 import { isObject } from "./narrow";
 import { present } from "./present";
@@ -151,7 +151,7 @@ async function countOversizedReads(
 
 /**
  * Parses one JSONL transcript in a single streaming pass: usage stats per
- * assistant turn, `compact_boundary` markers, and per-tool-call result
+ * API message, `compact_boundary` markers, and per-tool-call result
  * sizes (matched by `tool_use_id` across the assistant/user message pair).
  */
 async function analyzeTranscript(
@@ -166,7 +166,7 @@ async function analyzeTranscript(
   const text = await file.text();
   const lines = text.split("\n").filter((line) => line.trim().length > 0);
 
-  const usageEntries: UsageEntry[] = [];
+  const usageByMessage = new Map<string | symbol, UsageEntry>();
   let compactBoundaries = 0;
   const toolNameById = new Map<string, string>();
   const resultSizeById = new Map<string, number>();
@@ -195,7 +195,7 @@ async function analyzeTranscript(
 
     const usage = isObject(message.usage) ? message.usage : undefined;
     if (usage && typeof usage.input_tokens === "number") {
-      usageEntries.push({
+      usageByMessage.set(usageKey(message), {
         inputTokens: usage.input_tokens,
         cacheReadTokens: numberOrZero(usage.cache_read_input_tokens),
         cacheCreationTokens: numberOrZero(usage.cache_creation_input_tokens),
@@ -209,6 +209,7 @@ async function analyzeTranscript(
     recordToolBlocks(content, toolNameById, resultSizeById, unboundedReadPaths);
   }
 
+  const usageEntries = [...usageByMessage.values()];
   if (usageEntries.length === 0) {
     return null;
   }
