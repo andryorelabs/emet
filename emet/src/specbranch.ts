@@ -12,11 +12,16 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { loadForgeConfigWithDefaults, loadTrustedConfig, type ForgeConfig } from "./config";
+import {
+  DEFAULT_FORGE_CONFIG,
+  loadForgeConfigWithDefaults,
+  loadTrustedConfig,
+  type ForgeConfig,
+} from "./config";
 import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { appendEvent } from "./journal";
-import { RUN_DIR } from "./names";
+import { CONFIG_FILE, LEGACY_CONFIG_FILE, RUN_DIR } from "./names";
 import { isObject } from "./narrow";
 import { trunkReference } from "./worktrees";
 
@@ -225,12 +230,114 @@ export interface TrustedRepoConfig {
   note?: string;
 }
 
+/** The trunk the config committed at `ref` names, or undefined when it has no readable config. */
+async function trunkNamedAt(root: string, ref: string): Promise<string | undefined> {
+  const shown = await Promise.all(
+    [CONFIG_FILE, LEGACY_CONFIG_FILE].map((file) => git(root, "show", `${ref}:${file}`)),
+  );
+  const text = shown.find((result) => result.exitCode === 0)?.stdout;
+  if (text === undefined) return undefined;
+  try {
+    const raw: unknown = JSON.parse(text);
+    if (!isObject(raw)) return undefined;
+    return isObject(raw.repo) && typeof raw.repo.trunk === "string"
+      ? raw.repo.trunk
+      : DEFAULT_FORGE_CONFIG.repo.trunk;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A branch ref without `refs/heads/` or `refs/remotes/<remote>/`. */
+function shortName(ref: string): string {
+  return ref.replace(/^refs\/(?:heads|remotes\/[^/]+)\//, "");
+}
+
+/**
+ * Whether `trunk` may be the work under review instead of a trunk: the branch
+ * checked out here, its remote counterpart, a branch at the same commit, a spec
+ * branch, or no branch at all. The remote's default branch never is.
+ */
+async function mayBeWorkUnderReview(root: string, trunk: string): Promise<boolean> {
+  const [named, checkedOut, trunkCommit, head, remotes] = await Promise.all([
+    git(root, "rev-parse", "--symbolic-full-name", trunk),
+    git(root, "symbolic-ref", "--quiet", "HEAD"),
+    git(root, "rev-parse", "--verify", "--quiet", `${trunk}^{commit}`),
+    git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
+    git(root, "for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD"),
+  ]);
+  const branch = shortName(named.stdout);
+  if (branch !== "" && remotes.stdout.split("\n").map(shortName).includes(branch)) return false;
+  return (
+    branch === "" ||
+    branch === "HEAD" ||
+    branch.startsWith("spec/") ||
+    branch === shortName(checkedOut.stdout) ||
+    trunkCommit.stdout === head.stdout
+  );
+}
+
+/** The ref of a former trunk: the one the landing mode reads, else any branch of that name. */
+async function findFormerTrunk(
+  root: string,
+  config: ForgeConfig,
+  name: string,
+): Promise<string | undefined> {
+  const preferred = specTrunkReference({ ...config, repo: { ...config.repo, trunk: name } });
+  const found = await git(root, "rev-parse", "--verify", "--quiet", `${preferred}^{commit}`);
+  if (found.exitCode === 0) return preferred;
+  const refs = await git(
+    root,
+    "for-each-ref",
+    "--format=%(refname:short)",
+    `refs/heads/${name}`,
+    `refs/remotes/*/${name}`,
+  );
+  return refs.stdout.split("\n").find((ref) => ref !== "");
+}
+
+/**
+ * Refuses a trunk that the work under review gave itself. A change of
+ * `repo.trunk` counts only after it lands on the trunk it replaces, so a branch
+ * whose config history names another trunk, while that trunk still names
+ * itself, is not a Trusted base.
+ */
+async function requireLandedTrunk(root: string, config: ForgeConfig, trunk: string): Promise<void> {
+  if (!(await mayBeWorkUnderReview(root, trunk))) return;
+  const history = await git(
+    root,
+    "log",
+    "--full-history",
+    "--format=%H",
+    trunk,
+    "--",
+    CONFIG_FILE,
+    LEGACY_CONFIG_FILE,
+  );
+  const commits = history.exitCode === 0 ? history.stdout.split("\n").filter(Boolean) : [];
+  const names = new Set(await Promise.all(commits.map((commit) => trunkNamedAt(root, commit))));
+  names.delete(undefined);
+  names.delete(config.repo.trunk);
+  const formers = await Promise.all(
+    [...names].map(async (name = "") => {
+      const ref = await findFormerTrunk(root, config, name);
+      return ref !== undefined && (await trunkNamedAt(root, ref)) === name ? [ref] : [];
+    }),
+  );
+  const [former] = formers.flat();
+  if (former === undefined) return;
+  throw new SpecBranchRefusedError(
+    `the config at ${trunk} makes ${trunk} the trunk, but ${former} still names itself; the policy at ${trunk} cannot decide its own landing. Land the "repo" change on ${former} first, or undo it`,
+  );
+}
+
 /**
  * Loads the config from trunk with {@link loadTrustedConfig}. The checkout's
  * config only says where trunk is; when the config found there names another
  * trunk, that one is read instead, once. Refuses when the config that decides
  * still names another trunk: its policy must never govern a merge into a ref it
- * was not read from. Never fetches.
+ * was not read from. Refuses too when that trunk is the work under review
+ * itself, see {@link requireLandedTrunk}. Never fetches.
  */
 export async function loadTrustedRepoConfig(root: string): Promise<TrustedRepoConfig> {
   const { config: checkout } = await loadForgeConfigWithDefaults(root);
@@ -247,6 +354,7 @@ export async function loadTrustedRepoConfig(root: string): Promise<TrustedRepoCo
       `the config at ${source} names ${trunk} as trunk; its policy cannot decide a landing on ${trunk}. Fix "repo" in the emet config`,
     );
   }
+  await requireLandedTrunk(root, loaded.config, trunk);
   return {
     config: loaded.config,
     trunk,
