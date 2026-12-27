@@ -2,7 +2,7 @@
 title: Runs, vagues et specs
 description: Comment un run, une vague et une spec se relient entre eux.
 seoTitle: Runs, vagues et specs dans emet
-sourceHash: e43250ad3faa9a31
+sourceHash: a4a7d02fcd5d7e64
 ---
 
 Comment un run, une vague et une spec se relient entre eux. Les termes suivent [GLOSSARY.md](../../GLOSSARY.md).
@@ -27,7 +27,17 @@ Un **Run** est une exécution de `/emet:run` pour une spec. Son identifiant de r
 
 Au sein d'un run, une session, le **Coordinator**, exécute les phases, distribue les workers, fusionne leurs branches et est le seul à écrire dans le tracker. Les workers font leur rapport par une note de handoff et un fichier de résultat local, jamais au tracker. Voir l'[ADR-0005](../adr/0005-coordinator-is-the-single-tracker-writer.md).
 
+## Routes
+
+Une **Route** est le chemin qu'un run prend pour traiter une demande. `/emet:run` en propose une et dit pourquoi, et vous choisissez.
+
+- **Direct** : le coordinator implémente lui-même l'unique ticket, et aucun worker n'est distribué.
+- **Quick** : un worker implémente l'unique ticket.
+- **Full** : la spec est découpée en autant de tickets et de vagues que nécessaire.
+
 Un **Quick run** est le cas réduit : une spec avec exactement un ticket, un tour d'entretien et une vague qui atterrit seule, quelle que soit l'unité d'atterrissage du dépôt. Voir l'[ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
+
+Un **Direct run** est un quick run dont le coordinator implémente lui-même l'unique ticket. Il passe par la même approbation, les mêmes verify, assess, review, gate et atterrissage qu'un quick run, et la review est faite par un reviewer neuf. Il porte sur au plus `sizing.inlineMaxLines` lignes de nouvelle surface, et un niveau assess `high` est un **Stop** : rien n'est fusionné automatiquement et une personne tranche. Voir l'[ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
 ## Comment tout s'articule
 

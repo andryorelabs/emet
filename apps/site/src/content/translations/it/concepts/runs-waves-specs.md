@@ -2,7 +2,7 @@
 title: Esecuzioni, ondate e spec
 description: Come un'esecuzione, un'ondata e una spec si relazionano tra loro.
 seoTitle: Esecuzioni, ondate e spec in emet
-sourceHash: e43250ad3faa9a31
+sourceHash: a4a7d02fcd5d7e64
 ---
 
 Come un'esecuzione, un'ondata e una spec si relazionano tra loro. I termini seguono [GLOSSARY.md](../../GLOSSARY.md).
@@ -27,7 +27,17 @@ Una **Run** (esecuzione) è una singola esecuzione di `/emet:run` per una spec. 
 
 All'interno di un'esecuzione, una sessione, il **Coordinatore**, esegue le fasi, invia i worker, unisce i loro branch ed è l'unico a scrivere sul tracker. I worker riferiscono tramite una nota di handoff e un file di risultato locale, mai al tracker. Vedi [ADR-0005](../adr/0005-coordinator-is-the-single-tracker-writer.md).
 
+## Percorsi
+
+Un **Percorso** (Route) è la strada che un'esecuzione prende per una richiesta. `/emet:run` ne propone uno e spiega perché, e scegli tu.
+
+- **Direct**: il coordinatore implementa da sé l'unico ticket, e non viene inviato alcun worker.
+- **Quick**: un worker implementa l'unico ticket.
+- **Full**: la spec viene divisa in tanti ticket e ondate quanti ne servono.
+
 Una **Quick run** è il caso piccolo: una spec con esattamente un ticket, un round di intervista e un'ondata che atterra da sola, qualunque sia l'unità di landing del repository. Vedi [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
+
+Una **Direct run** è una quick run il cui unico ticket è implementato dal coordinatore stesso. Passa per la stessa approvazione, verify, assess, review, gate e landing di una quick run, e la review è fatta da un reviewer nuovo. Ammette al massimo `sizing.inlineMaxLines` righe di nuova superficie, e un livello assess `high` è uno **Stop**: niente viene unito automaticamente e decide una persona. Vedi [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
 ## Come si incastrano
 

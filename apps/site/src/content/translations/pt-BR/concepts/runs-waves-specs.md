@@ -2,7 +2,7 @@
 title: Execuções, ondas e specs
 description: Como uma execução, uma onda e uma spec se relacionam entre si.
 seoTitle: Execuções, ondas e specs no emet
-sourceHash: e43250ad3faa9a31
+sourceHash: a4a7d02fcd5d7e64
 ---
 
 Como uma execução, uma onda e uma spec se relacionam entre si. Os termos seguem o [GLOSSARY.md](../../GLOSSARY.md).
@@ -27,7 +27,17 @@ Uma **Execução** é uma execução do `/emet:run` para uma spec. O id da execu
 
 Dentro de uma execução, uma sessão, o **Coordenador**, conduz as fases, despacha os workers, mescla seus branches e é o único que escreve no tracker. Os workers informam por meio de uma nota de handoff e de um arquivo de resultado local, nunca ao tracker. Veja o [ADR-0005](../adr/0005-coordinator-is-the-single-tracker-writer.md).
 
+## Rotas
+
+Uma **Rota** é o caminho que uma execução segue para atender um pedido. `/emet:run` propõe uma e diz por quê, e você escolhe.
+
+- **Direta**: o coordenador implementa ele mesmo o único ticket, e nenhum worker é despachado.
+- **Rápida**: um worker implementa o único ticket.
+- **Completa**: a spec é dividida em quantos tickets e ondas forem necessários.
+
 Uma **Execução rápida** é o caso pequeno: uma spec com exatamente um ticket, uma rodada de entrevista e uma onda que aterrissa sozinha, seja qual for a unidade de aterrissagem do repositório. Veja o [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
+
+Uma **Execução direta** é uma execução rápida cujo único ticket o próprio coordenador implementa. Ela passa pela mesma aprovação, verify, assess, revisão, gate e aterrissagem de uma execução rápida, e a revisão é feita por um revisor novo. Aceita no máximo `sizing.inlineMaxLines` linhas de superfície nova, e um nível `high` no assess é um **Stop**: nada é mesclado automaticamente e uma pessoa decide. Veja o [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
 ## Como tudo se encaixa
 
