@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1023,5 +1023,178 @@ describe("findings caps and compact output", () => {
     )[0];
     expect(line).not.toContain("\n");
     expect(line).toBe(`F1 blocker a.ts:3 a ${"b".repeat(158)}`);
+  });
+});
+
+const reject = (id: string, why = "false positive") =>
+  run(["--ticket", "T-1", "--reject", id, "--why", why]);
+
+describe("review --reject", () => {
+  const originalDirectory = process.cwd();
+  const originalExitCode = process.exitCode;
+  let repo = "";
+  let logs: string[] = [];
+  let errors: string[] = [];
+
+  const git = (...args: string[]): string =>
+    Bun.spawnSync(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", ...args])
+      .stdout.toString()
+      .trim();
+
+  const input = (name: string, content: unknown): string => {
+    const file = path.join(repo, name);
+    writeFileSync(file, JSON.stringify(content));
+    return file;
+  };
+
+  const record = (items: readonly Record<string, unknown>[]) =>
+    run(["--ticket", "T-1", "--findings", input("findings.json", items)]);
+
+  const coverage = () =>
+    run(["--ticket", "T-1", "--coverage", input("coverage.json", []), "--expect", "S1"]);
+
+  const ledger = (): Record<string, unknown> => {
+    const parsed: unknown = JSON.parse(
+      readFileSync(path.join(repo, ".emet", "review", "T-1.json"), "utf8"),
+    );
+    if (!isObject(parsed)) throw new Error("ledger is not an object");
+    return parsed;
+  };
+
+  beforeEach(() => {
+    repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-review-reject-")));
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    process.chdir(repo);
+    process.exitCode = 0;
+    logs = [];
+    errors = [];
+    spyOn(console, "log").mockImplementation((...args) => void logs.push(args.join(" ")));
+    spyOn(console, "error").mockImplementation((...args) => void errors.push(args.join(" ")));
+  });
+
+  afterEach(() => {
+    mock.restore();
+    process.chdir(originalDirectory);
+    process.exitCode = originalExitCode ?? 0;
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  test("marks the finding rejected, keeps the reason and counts it apart", async () => {
+    await record([finding({ id: "F-001" }), finding({ id: "F-002", line: 40 })]);
+    logs = [];
+    process.exitCode = 0;
+    await reject("F-002", "the guard runs earlier");
+    expect(process.exitCode).toBe(0);
+    expect(logs[0]).toBe("rejected F-002 open 1 rejected 1");
+    expect(ledger()).toMatchObject({
+      findings: [
+        { id: "F-001", status: "open" },
+        { id: "F-002", status: "rejected", rejectReason: "the guard runs earlier" },
+      ],
+    });
+  });
+
+  test("a rejected finding stays rejected when re-reported", async () => {
+    await record([finding({ id: "F-002" })]);
+    await reject("F-002");
+    logs = [];
+    process.exitCode = 0;
+    await record([finding({ id: "F-002", line: 9 })]);
+    expect(process.exitCode).toBe(0);
+    expect(logs).toEqual(["round 2 open 0 rejected 1"]);
+    expect(ledger()).toMatchObject({
+      findings: [{ id: "F-002", status: "rejected", rejectReason: "false positive" }],
+    });
+  });
+
+  test("a rejected id reused for another file is reported as open", async () => {
+    await record([finding({ id: "F-002" })]);
+    await reject("F-002");
+    process.exitCode = 0;
+    await record([finding({ id: "F-002", file: "other.ts", severity: "major" })]);
+    expect(process.exitCode).toBe(1);
+    expect(ledger()).toMatchObject({
+      findings: [
+        { file: "a.ts", status: "rejected" },
+        { file: "other.ts", status: "open" },
+      ],
+    });
+  });
+
+  test("a rejected finding re-reported as an intent gap is open, not deferred", async () => {
+    await record([finding({ id: "F-002" })]);
+    await reject("F-002");
+    logs = [];
+    process.exitCode = 0;
+    await record([finding({ id: "F-002", kind: "intent_gap" })]);
+    expect(process.exitCode).toBe(1);
+    expect(logs[0]).toBe("round 2 open 1 rejected 1");
+  });
+
+  test.each([
+    ["a user option", { userOption: "S2" }],
+    ["an intent gap", { kind: "intent_gap" }],
+  ])("refuses to reject %s", async (_label, over) => {
+    await record([finding({ id: "F-001", ...over })]);
+    process.exitCode = 0;
+    await reject("F-001");
+    expect(process.exitCode).toBe(1);
+    expect(errors.join("\n")).toContain("F-001 cannot be rejected");
+    expect(ledger()).toMatchObject({ findings: [{ status: "open" }] });
+  });
+
+  test("refuses an unknown finding, a missing id and a missing reason", async () => {
+    await record([finding({ id: "F-001" })]);
+    process.exitCode = 0;
+    await reject("F-009");
+    expect(process.exitCode).toBe(1);
+    expect(errors.join("\n")).toContain("no finding F-009");
+    process.exitCode = 0;
+    await run(["--ticket", "T-1", "--reject", "F-001"]);
+    expect(process.exitCode).toBe(2);
+    expect(errors.join("\n")).toContain("--reject needs");
+    process.exitCode = 0;
+    await run(["--ticket", "T-1", "--reject", "--why", "x"]);
+    expect(process.exitCode).toBe(2);
+    expect(ledger()).toMatchObject({ findings: [{ status: "open" }] });
+  });
+
+  test("a rejected coverage gap stays rejected when coverage is recorded again", async () => {
+    await coverage();
+    await reject("VG-S1");
+    logs = [];
+    process.exitCode = 0;
+    await coverage();
+    expect(process.exitCode).toBe(0);
+    expect(logs).toEqual(["coverage met 0 partial 0 unmet 0 open 0 rejected 1"]);
+  });
+
+  test("a findings round stores the reviewed head and a recheck updates it", async () => {
+    const first = git("rev-parse", "HEAD");
+    await record([finding({ id: "F-001" })]);
+    expect(ledger().head).toBe(first);
+    git("commit", "-q", "--allow-empty", "-m", "two");
+    const second = git("rev-parse", "HEAD");
+    const verdicts = input("verdicts.json", [{ id: "F-001", resolved: true }]);
+    await run(["--ticket", "T-1", "--recheck", "--verdicts", verdicts]);
+    expect(ledger().head).toBe(second);
+    await run(["--ticket", "T-1", "--recheck", "--verdicts", verdicts, "--head", first]);
+    expect(ledger().head).toBe(first);
+  });
+
+  test("a ledger written without a head or rejections still loads", async () => {
+    mkdirSync(path.join(repo, ".emet", "review"), { recursive: true });
+    const entry = { ...finding({ id: "F-001" }), status: "open", round: 1 };
+    input(path.join(".emet", "review", "T-1.json"), {
+      ticket: "T-1",
+      rounds: 1,
+      findings: [entry],
+      rulings: [],
+    });
+    await reject("F-001");
+    expect(process.exitCode).toBe(0);
+    expect(ledger()).toMatchObject({ rounds: 1, findings: [{ status: "rejected" }] });
+    expect("head" in ledger()).toBe(false);
   });
 });
