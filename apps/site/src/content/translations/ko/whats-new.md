@@ -2,8 +2,30 @@
 title: 새로운 소식
 description: emet 릴리스 노트. 각 버전에서 무엇이 바뀌었는지 정리합니다.
 seoTitle: "emet 새로운 소식: 릴리스 노트"
-sourceHash: cfa8527b2676d6dd
+sourceHash: 852b903708377461
 ---
+
+## 0.27.0
+
+2026-12-27
+
+### 추가
+
+- `/emet:run`이 경로를 제안하고 사용자가 선택합니다. `--direct`는 코디네이터가 직접 구현하는 빠른 run이며, 승인, 검증, 리뷰, 게이트, 랜딩은 동일합니다.
+- `landing.holdIrreversible`(기본값 `true`): 마이그레이션 경로나 데이터를 파괴하는 SQL이 있으면 랜딩을 사람에게 맡깁니다. `land`와 `spec-branch land`는 `--allow-irreversible`를 받습니다.
+- `emet review --reject <id> --why`는 지적 사항을 거절로 표시합니다. 거절된 항목은 더 이상 차단하지 않고 따로 집계됩니다.
+- `emet usage --stalled`는 같은 도구 호출과 결과를 8번 연속 반복하는 워커를 보고하고, `emet review-package`는 추가된 병합 충돌 표시를 거부합니다.
+
+### 변경
+
+- `gate`, `assess`, `land`, `spec-branch land`, `chain`, `self-check`는 랜딩할 브랜치가 아니라 trunk에서 정책을 읽습니다.
+- `emet assess`는 emet 설정, 훅, 에이전트 표준, lint·타입·테스트 설정, 패키지 스크립트의 변경과 약화된 테스트에 `high`를 반환합니다. `passive`보다 높으면 게이트는 리뷰한 커밋의 리뷰 원장을 요구합니다.
+- Claude 워커는 백그라운드 Bash를 사용할 수 있고, Codex 워커는 사용할 수 없습니다.
+
+### 수정
+
+- `emet metrics`와 `emet usage`는 각 API 메시지를 한 번만 세고, `metrics`는 코디네이터와 리뷰어 비용을 포함합니다.
+- `emet preflight`는 HEAD가 spec 브랜치보다 뒤처지면 실패하며 해결 명령을 출력하고, guard는 설정된 trunk를 기준으로 워커 커밋을 셉니다.
 
 ## 0.26.0
 

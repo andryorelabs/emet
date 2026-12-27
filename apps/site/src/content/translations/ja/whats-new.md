@@ -2,8 +2,30 @@
 title: 新機能
 description: emet のリリースノート。各バージョンでの変更点をまとめています。
 seoTitle: "emet の新機能: リリースノート"
-sourceHash: cfa8527b2676d6dd
+sourceHash: 852b903708377461
 ---
+
+## 0.27.0
+
+2026-12-27
+
+### 追加
+
+- `/emet:run` がルートを提案してユーザーが選びます。`--direct` はコーディネーター自身が実装するクイック run で、承認、検証、レビュー、ゲート、ランディングは同じです。
+- `landing.holdIrreversible`（既定値 `true`）：マイグレーションのパスやデータを破壊する SQL がある場合、ランディングは人に委ねられます。`land` と `spec-branch land` は `--allow-irreversible` を受け付けます。
+- `emet review --reject <id> --why` は指摘を却下済みにします。却下した指摘はブロックせず、別に数えます。
+- `emet usage --stalled` は同じツール呼び出しと結果を 8 回連続で繰り返すワーカーを報告し、`emet review-package` は追加されたマージコンフリクトマーカーを拒否します。
+
+### 変更
+
+- `gate`、`assess`、`land`、`spec-branch land`、`chain`、`self-check` は、ランディング対象のブランチではなく trunk からポリシーを読みます。
+- `emet assess` は、emet の設定、フック、エージェント向け規約、lint・型・テストの設定、パッケージスクリプトの変更と、弱められたテストに対して `high` を返します。`passive` より上では、ゲートはレビュー済みコミットのレビュー台帳を必要とします。
+- Claude のワーカーはバックグラウンドの Bash を使えます。Codex のワーカーは使えません。
+
+### 修正
+
+- `emet metrics` と `emet usage` は各 API メッセージを一度だけ数え、`metrics` はコーディネーターとレビュアーのコストも含みます。
+- `emet preflight` は HEAD が spec ブランチより遅れていると失敗して修正コマンドを表示し、guard は設定された trunk を基準にワーカーのコミットを数えます。
 
 ## 0.26.0
 
