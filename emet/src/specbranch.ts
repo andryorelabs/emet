@@ -55,7 +55,7 @@ const USAGE = `usage: emet spec-branch <ensure|integrate|status|sync|land|abando
                                                           merge the wave branch into spec/<id>
   status     --spec <id>                                  print the branch, tip, waves and behindTrunk as JSON, or exists:false
   sync       --spec <id>                                  merge trunk into spec/<id>
-  land       --spec <id> [--partial]                      land spec/<id> on trunk
+  land       --spec <id> [--partial] [--allow-irreversible]  land spec/<id> on trunk
   abandon    --spec <id> --force                          tag and delete spec/<id>`;
 
 class SpecBranchUsageError extends EmetError {
