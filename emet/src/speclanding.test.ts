@@ -404,9 +404,9 @@ describe("land in pr mode edge cases", () => {
     expect(readJournalSegments().events.some((event) => event.kind === "spec.land")).toBe(false);
   });
 
-  test("a checkout trunk that names itself never merges the open PR into the real trunk", async () => {
+  test("a checkout trunk that names itself is refused before any PR call", async () => {
     const openPullRequest = "https://github.com/o/r/pull/5";
-    const { calls, code } = await landWithStub(
+    const { calls, code, err } = await landWithStub(
       "github",
       openPullRequest,
       0,
@@ -418,8 +418,8 @@ describe("land in pr mode edge cases", () => {
       },
     );
     expect(code).toBe(1);
-    expect(calls).toContain("--base e1");
-    expect(calls).not.toContain("pr merge");
+    expect(err).toContain("origin/main still names itself");
+    expect(calls).toBe("");
   });
 
   test("a chain of trunks that ends at the real one is refused before any PR", async () => {
