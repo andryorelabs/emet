@@ -172,6 +172,38 @@ describe("land", () => {
     expect(git(repo, "rev-parse", "main")).toBe(before);
   });
 
+  test("refuses a chain of trunks that ends at the real one, and exits 1", async () => {
+    writeConfig({ landing: { mode: "merge" }, pr: { autoMerge: false } });
+    setUpIntegrationBranch();
+    for (const [branch, trunk] of [
+      ["e2", "main"],
+      ["e1", "e2"],
+    ] as const) {
+      git(repo, "checkout", "-q", "-b", branch, "main");
+      writeConfig({ repo: { trunk }, landing: { mode: "merge" }, pr: { autoMerge: true } });
+    }
+    git(repo, "checkout", "-q", "main");
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ repo: { trunk: "e1" }, landing: { mode: "merge" } }),
+    );
+    const before = git(repo, "rev-parse", "main");
+    expect(await refusalOf()).toContain("the config at e2 names main as trunk");
+    const original = process.cwd();
+    const previousExit = process.exitCode;
+    const error = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      process.chdir(repo);
+      await run(["--spec", "demo", "--branch", "wave-1", "--tickets", "demo-01"]);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      error.mockRestore();
+      process.chdir(original);
+      process.exitCode = previousExit ?? 0;
+    }
+    expect(git(repo, "rev-parse", "main")).toBe(before);
+  });
+
   test("an uncommitted config still lands when trunk has none", async () => {
     git(repo, "rm", "-q", "forge.config.json");
     git(repo, "commit", "-q", "-m", "drop config");

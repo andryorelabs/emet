@@ -16,7 +16,7 @@ import { EmetError } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { errorMessage } from "./narrow";
 import { writePhase } from "./phase";
-import { loadTrustedRepoConfig } from "./specbranch";
+import { loadTrustedRepoConfig, SpecBranchRefusedError } from "./specbranch";
 
 type MergeMethod = ForgeConfig["pr"]["mergeMethod"];
 
@@ -256,7 +256,7 @@ export async function run(argv: string[]): Promise<void> {
     if (error instanceof LandUsageError) {
       console.error(error.message);
       process.exitCode = EXIT_USAGE;
-    } else if (error instanceof LandRefusedError) {
+    } else if (error instanceof LandRefusedError || error instanceof SpecBranchRefusedError) {
       console.error(`emet land: ${error.message}`);
       process.exitCode = EXIT_REFUSED;
     } else {

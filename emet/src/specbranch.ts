@@ -59,7 +59,8 @@ class SpecBranchUsageError extends EmetError {
   }
 }
 
-class SpecBranchRefusedError extends EmetError {
+/** A refusal of a spec branch command, or of a landing whose trusted config is ambiguous. */
+export class SpecBranchRefusedError extends EmetError {
   constructor(message: string) {
     super(
       "refused",
@@ -227,7 +228,9 @@ export interface TrustedRepoConfig {
 /**
  * Loads the config from trunk with {@link loadTrustedConfig}. The checkout's
  * config only says where trunk is; when the config found there names another
- * trunk, that one is read instead. Never fetches.
+ * trunk, that one is read instead, once. Refuses when the config that decides
+ * still names another trunk: its policy must never govern a merge into a ref it
+ * was not read from. Never fetches.
  */
 export async function loadTrustedRepoConfig(root: string): Promise<TrustedRepoConfig> {
   const { config: checkout } = await loadForgeConfigWithDefaults(root);
@@ -238,9 +241,15 @@ export async function loadTrustedRepoConfig(root: string): Promise<TrustedRepoCo
     source = named;
     loaded = await loadTrustedConfig(root, source);
   }
+  const trunk = await resolveTrunk(root, loaded.config);
+  if (trunk !== source) {
+    throw new SpecBranchRefusedError(
+      `the config at ${source} names ${trunk} as trunk; its policy cannot decide a landing on ${trunk}. Fix "repo" in the emet config`,
+    );
+  }
   return {
     config: loaded.config,
-    trunk: await resolveTrunk(root, loaded.config),
+    trunk,
     ...(loaded.checkoutDiffers
       ? { note: `note: the emet config in this checkout differs from ${source}; using ${source}'s` }
       : {}),
