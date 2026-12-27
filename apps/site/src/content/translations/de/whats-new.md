@@ -2,8 +2,30 @@
 title: Neuigkeiten
 description: Release Notes für emet: was sich in jeder Version geändert hat.
 seoTitle: "Neuigkeiten in emet: Release Notes"
-sourceHash: cfa8527b2676d6dd
+sourceHash: 852b903708377461
 ---
+
+## 0.27.0
+
+2026-12-27
+
+### Hinzugefügt
+
+- `/emet:run` schlägt eine Route vor, die der Benutzer wählt, und `--direct` ist ein schneller Run, den der Koordinator selbst umsetzt, mit derselben Freigabe, Verifikation, Review, Gate und Landung.
+- `landing.holdIrreversible` (Standard `true`): ein Migrationspfad oder datenzerstörendes SQL überlässt die Landung einem Menschen. `land` und `spec-branch land` akzeptieren `--allow-irreversible`.
+- `emet review --reject <id> --why` markiert einen Befund als abgelehnt; er blockiert nicht mehr und wird separat gezählt.
+- `emet usage --stalled` meldet einen Worker, der denselben Werkzeugaufruf samt Ergebnis 8-mal hintereinander wiederholt, und `emet review-package` weist hinzugefügte Merge-Konfliktmarker ab.
+
+### Geändert
+
+- `gate`, `assess`, `land`, `spec-branch land`, `chain` und `self-check` lesen ihre Richtlinie vom Trunk, nicht von dem Branch, der gelandet wird.
+- `emet assess` antwortet mit `high` bei Änderungen an emet-Config, Hooks, Agenten-Standards, Lint-, Typ- oder Testconfig und Paketskripten sowie bei abgeschwächten Tests. Oberhalb von `passive` braucht das Gate ein Review-Ledger für den geprüften Commit.
+- Claude-Worker dürfen Bash im Hintergrund nutzen; Codex-Worker nicht.
+
+### Behoben
+
+- `emet metrics` und `emet usage` zählen jede API-Nachricht einmal, und `metrics` enthält die Kosten von Koordinator und Reviewer.
+- `emet preflight` schlägt fehl, wenn HEAD hinter dem Spec-Branch liegt, und gibt den behebenden Befehl aus; der Guard zählt Worker-Commits gegen den konfigurierten Trunk.
 
 ## 0.26.0
 

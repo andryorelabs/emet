@@ -2,8 +2,30 @@
 title: 新功能
 description: emet 的发布说明：每个版本都有哪些变化。
 seoTitle: "emet 新功能：发布说明"
-sourceHash: cfa8527b2676d6dd
+sourceHash: 852b903708377461
 ---
+
+## 0.27.0
+
+2026-12-27
+
+### 新增
+
+- `/emet:run` 会提出一条路线供用户选择；`--direct` 是由协调者自己实现的快速运行，审批、验证、评审、门禁和落地流程保持一致。
+- `landing.holdIrreversible`（默认 `true`）：涉及迁移路径或销毁数据的 SQL 时，落地交由人来决定。`land` 和 `spec-branch land` 接受 `--allow-irreversible`。
+- `emet review --reject <id> --why` 将发现项标记为已驳回，不再阻塞，并单独统计。
+- `emet usage --stalled` 会报告连续 8 次重复同一工具调用和结果的 worker，`emet review-package` 会拒绝新增的合并冲突标记。
+
+### 变更
+
+- `gate`、`assess`、`land`、`spec-branch land`、`chain` 和 `self-check` 从 trunk 读取策略，而不是从待落地的分支读取。
+- 对 emet 配置、钩子、代理规范、lint、类型或测试配置、包脚本的修改，以及被削弱的测试，`emet assess` 返回 `high`。高于 `passive` 时，门禁要求有已评审提交的评审记录。
+- Claude worker 可以使用后台 Bash；Codex worker 不可以。
+
+### 修复
+
+- `emet metrics` 和 `emet usage` 对每条 API 消息只计一次，`metrics` 包含协调者和评审者的成本。
+- 当 HEAD 落后于 spec 分支时，`emet preflight` 会失败并打印修复命令；guard 按配置的 trunk 统计 worker 提交。
 
 ## 0.26.0
 

@@ -2,8 +2,30 @@
 title: Novedades
 description: Notas de versión de emet: qué cambió en cada versión.
 seoTitle: Novedades de emet: notas de versión
-sourceHash: cfa8527b2676d6dd
+sourceHash: 852b903708377461
 ---
+
+## 0.27.0
+
+2026-12-27
+
+### Añadido
+
+- `/emet:run` propone una ruta para que el usuario elija, y `--direct` es un run rápido que implementa el propio coordinador, con la misma aprobación, verificación, revisión, gate y aterrizaje.
+- `landing.holdIrreversible` (por defecto `true`): una ruta de migración o SQL que destruye datos deja el aterrizaje en manos de una persona. `land` y `spec-branch land` aceptan `--allow-irreversible`.
+- `emet review --reject <id> --why` marca un hallazgo como rechazado, que deja de bloquear y se cuenta aparte.
+- `emet usage --stalled` informa de un worker que repite la misma llamada de herramienta y resultado 8 veces seguidas, y `emet review-package` rechaza marcadores de conflicto de fusión añadidos.
+
+### Cambiado
+
+- `gate`, `assess`, `land`, `spec-branch land`, `chain` y `self-check` leen su política del trunk, no de la rama que se va a aterrizar.
+- `emet assess` responde `high` ante cambios en la config de emet, hooks, estándares de agentes, config de lint, tipos o tests y scripts del paquete, y ante tests debilitados. Por encima de `passive`, el gate exige un registro de revisión del commit revisado.
+- Los workers de Claude pueden usar Bash en segundo plano; los de Codex no.
+
+### Corregido
+
+- `emet metrics` y `emet usage` cuentan cada mensaje de la API una sola vez, y `metrics` incluye el coste del coordinador y del revisor.
+- `emet preflight` falla cuando HEAD va por detrás de la rama del spec e imprime el comando que lo corrige, y el guard cuenta los commits del worker contra el trunk configurado.
 
 ## 0.26.0
 
