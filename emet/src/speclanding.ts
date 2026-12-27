@@ -7,7 +7,8 @@
  * mode pushes the branch and opens one PR merged with
  * `landing.specMergeMethod` (a merge commit by default), or in
  * `merge` mode merges into local trunk with `--no-ff` and never pushes. It
- * journals `spec.land`.
+ * journals `spec.land`. With `pr.autoMerge` off nothing is merged: the PR is
+ * left open, or the local landing refused, for a person.
  */
 
 import { realpath } from "node:fs/promises";
@@ -51,7 +52,7 @@ async function requireGit(cwd: string, ...args: string[]): Promise<string> {
 }
 
 async function requireState(context: SpecBranchContext): Promise<SpecBranchState> {
-  const state = await readSpecBranchState(context.root, context.spec);
+  const state = await readSpecBranchState(context.root, context.spec, context.trunk);
   if (state === null) {
     throw new SpecLandingRefusedError(`${specBranchName(context.spec)} does not exist`);
   }
@@ -247,6 +248,11 @@ async function landByPullRequest(
           "--body",
           body,
         );
+  if (!config.pr.autoMerge) {
+    throw new SpecLandingRefusedError(
+      `pr.autoMerge is off; ${pullRequest} stays open for a person to merge`,
+    );
+  }
   await waitForSpecChecks(pullRequest, { gh: realGh, sleep: Bun.sleep, now: Date.now });
   await runGh(root, "pr", "merge", pullRequest, `--${config.landing.specMergeMethod}`);
   return { pullRequest };
@@ -302,6 +308,11 @@ async function mainWorktree(cwd: string): Promise<string> {
 export async function runLand(argv: string[], context: SpecBranchContext): Promise<number> {
   try {
     const partial = argv.includes("--partial");
+    if (context.config.landing.mode === "merge" && !context.config.pr.autoMerge) {
+      throw new SpecLandingRefusedError(
+        `pr.autoMerge is off; ${specBranchName(context.spec)} is left unmerged`,
+      );
+    }
     await mergeTrunkIntoSpecBranch(context);
     const state = await requireState(context);
     if (state.waves.length === 0) {

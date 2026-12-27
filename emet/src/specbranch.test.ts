@@ -12,7 +12,13 @@ import path from "node:path";
 
 import { readJournalSegments } from "./journal";
 import { isObject } from "./narrow";
-import { readSpecBranchState, run, specBranchName, waveBranchName } from "./specbranch";
+import {
+  loadTrustedRepoConfig,
+  readSpecBranchState,
+  run,
+  specBranchName,
+  waveBranchName,
+} from "./specbranch";
 
 let repo = "";
 let stateRoot = "";
@@ -366,6 +372,59 @@ describe("remote and checkout handling", () => {
     expect(result.code).toBe(1);
     expect(result.err).toContain("the merge is local");
     expect(result.err).toContain("emet spec-branch integrate --spec 7 --wave 1 --tickets X-1");
+  });
+});
+
+function commitConfig(config: Record<string, unknown>): void {
+  commitFile("emet.config.json", JSON.stringify({ version: 1, ...config }));
+}
+
+describe("loadTrustedRepoConfig", () => {
+  test("reads local trunk in merge mode, not the checked-out spec branch", async () => {
+    commitConfig({ landing: { mode: "merge", specMergeMethod: "squash" } });
+    git(repo, "checkout", "-q", "-b", "spec/7");
+    commitConfig({ landing: { mode: "merge", specMergeMethod: "merge" } });
+    const { config, trunk, note } = await loadTrustedRepoConfig(repo);
+    expect(trunk).toBe("main");
+    expect(config.landing.specMergeMethod).toBe("squash");
+    expect(note).toContain("differs from main");
+  });
+
+  test("reads the remote trunk in pr mode, not a local commit ahead of it", async () => {
+    const bare = makeBareRemote("trusted");
+    try {
+      commitConfig({ pr: { autoMerge: false } });
+      git(repo, "remote", "add", "origin", bare);
+      git(repo, "push", "-q", "origin", "main");
+      git(repo, "fetch", "-q", "origin");
+      commitConfig({ pr: { autoMerge: true } });
+      const { config, trunk, note } = await loadTrustedRepoConfig(repo);
+      expect(trunk).toBe("origin/main");
+      expect(config.pr.autoMerge).toBe(false);
+      expect(note).toContain("differs from origin/main");
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+
+  test("follows the base when it names another trunk than the checkout", async () => {
+    commitConfig({ repo: { trunk: "develop" }, landing: { mode: "merge" } });
+    git(repo, "checkout", "-q", "-b", "develop");
+    commitConfig({
+      repo: { trunk: "develop" },
+      landing: { mode: "merge" },
+      pr: { autoMerge: false },
+    });
+    git(repo, "checkout", "-q", "-b", "spec/7");
+    commitConfig({ repo: { trunk: "main" }, landing: { mode: "merge" } });
+    const { config, trunk } = await loadTrustedRepoConfig(repo);
+    expect(trunk).toBe("develop");
+    expect(config.pr.autoMerge).toBe(false);
+  });
+
+  test("has no note when the checkout agrees with trunk", async () => {
+    commitConfig({ landing: { mode: "merge" } });
+    expect((await loadTrustedRepoConfig(repo)).note).toBeUndefined();
   });
 });
 
