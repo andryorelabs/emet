@@ -37,6 +37,11 @@ describe("parseCodexJsonl", () => {
     expect(metrics.wallMs).toBe(60_000);
   });
 
+  test("counts identical turns that carry no message id separately", () => {
+    const event = { type: "turn.completed", usage: { input_tokens: 10, output_tokens: 1 } };
+    expect(parseTranscriptMetrics(lines(event, event), "codex-jsonl").turns).toBe(2);
+  });
+
   test("skips malformed lines and events without usage", () => {
     const metrics = parseCodexJsonl(`not json\n${lines({ type: "turn.completed" })}\n`);
     expect(metrics.turns).toBe(0);
