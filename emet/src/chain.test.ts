@@ -81,6 +81,12 @@ function makeRunner(recorder: Recorder, gate: CommandResult, orcaExit = 0): Comm
   };
 }
 
+async function commitLauncher(root: string, launcher: string): Promise<void> {
+  await Bun.write(path.join(root, "emet.config.json"), JSON.stringify({ handoff: { launcher } }));
+  await Bun.$`git -C ${root} add emet.config.json`.quiet();
+  await Bun.$`git -C ${root} -c user.name=T -c user.email=t@example.com commit -m config`.quiet();
+}
+
 describe("emet chain", () => {
   let repoRoot: string;
   let recorder: Recorder;
@@ -374,6 +380,27 @@ describe("emet chain", () => {
         expect(printed).toMatchObject({ launched: false });
       } finally {
         logSpy.mockRestore();
+      }
+    });
+
+    test("launches with trunk's settings, not the ones the wave wrote", async () => {
+      const previousDirectory = process.cwd();
+      const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+      const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        process.chdir(repoRoot);
+        await Bun.$`git init --quiet -b main`;
+        await commitLauncher(repoRoot, "orca");
+        await Bun.$`git checkout --quiet -b feat/wave`;
+        await commitLauncher(repoRoot, "bg");
+        const runner = makeRunner(recorder, gateReply("chain"), 1);
+        await run(["--spec", "609", "--wave", "2", "--ticket", "CLA-1"], runner);
+        expect(logSpy.mock.calls.flat().join("\n")).toContain("orca-unavailable");
+        expect(errorSpy.mock.calls.flat().join("\n")).toContain("differs from main");
+      } finally {
+        process.chdir(previousDirectory);
+        logSpy.mockRestore();
+        errorSpy.mockRestore();
       }
     });
 

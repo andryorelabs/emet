@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
-import { DEFERRED_LABEL, decide, isEnvFault, type GateInput } from "./gate";
+import { decide, isEnvFault, type GateInput } from "./gate";
 
 const clean: GateInput = {
   verifyOk: true,
   tier: "medium",
   openFindings: [],
+  evidenceGap: null,
   reviewRoundsUsed: 1,
   reviewRoundsCap: 2,
   ci: "pass",
@@ -59,11 +60,20 @@ describe("decide", () => {
   test("exhausted ticket is deferred with the label", () => {
     const result = decide({ ...clean, verifyOk: false, attemptsUsed: 2 });
     expect(result.decision).toBe("defer");
-    expect(result.label).toBe(DEFERRED_LABEL);
+    expect(result.label).toBe("emet:deferred");
   });
 
   test("missing verify record holds", () => {
     expect(decide({ ...clean, verifyOk: null }).decision).toBe("hold");
+  });
+
+  test("a gap in the review evidence holds a ticket that is otherwise clean", () => {
+    const result = decide({ ...clean, evidenceGap: "no review ledger", autoChain: true });
+    expect(result).toEqual({
+      decision: "hold",
+      reasons: ["no review ledger"],
+      chargeAttempt: false,
+    });
   });
 
   test("open blocker holds while rounds remain, stops at the cap", () => {
