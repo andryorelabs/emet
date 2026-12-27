@@ -447,3 +447,43 @@ describe("land phase file", () => {
     }
   });
 });
+
+function setUpMigration(): string {
+  git(repo, "checkout", "-q", "-b", "wave-1");
+  mkdirSync(path.join(repo, "migrations"));
+  commitFile(repo, "migrations/1.sql", "CREATE TABLE a (id int);\n", "migration");
+  git(repo, "checkout", "-q", "main");
+  return git(repo, "rev-parse", "main");
+}
+
+describe("land with an irreversible change", () => {
+  test("refuses, names the file and leaves trunk where it was", async () => {
+    const before = setUpMigration();
+    const refusal = await refusalOf();
+    expect(refusal).toContain("migrations/1.sql");
+    expect(refusal).toContain("--allow-irreversible");
+    expect(git(repo, "rev-parse", "main")).toBe(before);
+  });
+
+  test("lands with --allow-irreversible", async () => {
+    setUpMigration();
+    const options = parseLandArguments([
+      "--spec",
+      "demo",
+      "--branch",
+      "wave-1",
+      "--tickets",
+      "demo-01",
+      "--allow-irreversible",
+    ]);
+    await land({ ...options, cwd: repo });
+    expect(git(repo, "ls-files", "migrations")).toBe("migrations/1.sql");
+  });
+
+  test("lands without the flag when trunk turns the hold off", async () => {
+    writeConfig({ landing: { mode: "merge", holdIrreversible: false } });
+    setUpMigration();
+    await land({ ...baseOptions, cwd: repo });
+    expect(git(repo, "ls-files", "migrations")).toBe("migrations/1.sql");
+  });
+});

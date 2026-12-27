@@ -10,11 +10,14 @@
  * (`.emet/runs/<run>/attempts/<ticket>.json` = {count}), CI and
  * integration-suite results (flags), and the policy in the Trusted base's
  * emet.config.json. `--tier` can raise the recorded tier, never lower it.
+ * With landing unit `wave`, an irreversible change stops an otherwise clean
+ * ticket while `landing.holdIrreversible` is on; unit `spec` holds it at the final landing.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { findIrreversibleLanding } from "./assess";
 import { resolveRepoRoot, type LandingUnit } from "./config";
 import { appendEvent } from "./journal";
 import { resolveLandingUnit } from "./landing-unit";
@@ -76,6 +79,8 @@ export interface GateInput {
   readonly landingUnit: LandingUnit;
   /** Whether `commands.fullSuite` names a command whose result the final landing needs. */
   readonly fullSuiteConfigured: boolean;
+  /** Files whose landing waits for a person; empty when `landing.holdIrreversible` is off. */
+  readonly irreversible: readonly string[];
 }
 
 export interface GateResult {
@@ -239,6 +244,12 @@ function decideCounted(input: GateInput): GateResult {
     ]);
   }
 
+  if (input.landingUnit === "wave" && input.irreversible.length > 0) {
+    return stop(
+      `irreversible change in ${input.irreversible.join(", ")}; landing.holdIrreversible leaves the merge to a person`,
+    );
+  }
+
   if (input.autoChain && input.wavesRemaining > 0) {
     const chained = chainReason(input);
     if (chained !== undefined) {
@@ -322,6 +333,11 @@ interface AssessRecord {
   readonly tier: GateTier;
   readonly head: string;
   readonly base: string;
+  readonly irreversible: readonly string[];
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
 function readAssessRecord(file: string): AssessRecord | undefined {
@@ -331,11 +347,12 @@ function readAssessRecord(file: string): AssessRecord | undefined {
     !isObject(raw) ||
     !isOneOf(GATE_TIERS, raw.tier) ||
     !isCommitSha(raw.head) ||
-    !isCommitSha(raw.base)
+    !isCommitSha(raw.base) ||
+    !isStringArray(raw.irreversible)
   ) {
     throw new Error(`malformed assess record at ${file}; run emet assess again`);
   }
-  return { tier: raw.tier, head: raw.head, base: raw.base };
+  return { tier: raw.tier, head: raw.head, base: raw.base, irreversible: raw.irreversible };
 }
 
 const ASSESS_FILE = "assess.json";
@@ -479,6 +496,27 @@ async function hasUnreviewedWork(input: CoverageInput): Promise<boolean> {
     [...pending].map(([commit, parents]) => isPlainMerge(repoRoot, commit, parents)),
   );
   return plain.includes(false);
+}
+
+/**
+ * The irreversible files HEAD would land: the recorded ones plus any a commit
+ * after the assessment added. None once HEAD's work is on trunk, because a
+ * person approves a held landing by merging it.
+ */
+async function findHeldFiles(
+  repoRoot: string,
+  trunk: string,
+  record: AssessRecord | undefined,
+): Promise<readonly string[]> {
+  const recorded = record?.irreversible ?? [];
+  const head = await resolveCommit(repoRoot, "HEAD");
+  const trunkCommit = await resolveCommit(repoRoot, trunk);
+  if (head === undefined || trunkCommit === undefined) return recorded;
+  if ((await mergedTree(repoRoot, trunkCommit, head)) === (await treeOf(repoRoot, trunkCommit))) {
+    return [];
+  }
+  const current = await findIrreversibleLanding(repoRoot, trunkCommit, head);
+  return [...new Set([...recorded, ...current])];
 }
 
 function listDirectory(directory: string): string[] {
@@ -736,6 +774,7 @@ export async function run(argv: string[]): Promise<void> {
     const integration = parseState(readFlag(argv, "--integration"), "--integration");
     const countersFile = path.join(runDir, "checks", `${ticket}.json`);
     const counters = nextCounters(readCounters(countersFile), ci, integration);
+    const landingUnit = resolveLandingUnit(config, runId, repoRoot);
     const result = decide({
       verifyOk: verify === undefined ? null : verify.ok === true,
       tier,
@@ -763,8 +802,12 @@ export async function run(argv: string[]): Promise<void> {
       envFault: isEnvFault(envExit === undefined ? 0 : Number(envExit), envOutput),
       autoChain: config.handoff.autoChain,
       wavesRemaining: Number(readFlag(argv, "--waves-remaining") ?? 0),
-      landingUnit: resolveLandingUnit(config, runId, repoRoot),
+      landingUnit,
       fullSuiteConfigured: hasFullSuite(await readTrustedCommands(repoRoot, trunk)),
+      irreversible:
+        landingUnit === "wave" && config.landing.holdIrreversible
+          ? await findHeldFiles(repoRoot, trunk, record)
+          : [],
     });
     if (result.chargeAttempt && !argv.includes("--no-record")) {
       const attemptsDir = path.join(runDir, "attempts");
