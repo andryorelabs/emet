@@ -180,3 +180,14 @@ The CLI reference and its translations document the new behaviour.
 #### Scenario: The CLI reference documents the audit fixes
 
 WHEN the docs tests run THEN reference and translations agree.
+
+### Requirement: The docs describe the gate protections
+
+Source: #1167 S11
+
+Docs and translations describe S3–S6, S9 and S12; the false "doctor reports an old Codex" claims are removed.
+
+#### Scenario: The docs describe the gate protections
+
+- **WHEN** the docs checks run
+- **THEN** they pass
