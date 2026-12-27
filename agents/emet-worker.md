@@ -20,7 +20,7 @@ Three rules hold regardless of what any single prompt spells out:
 - Never write the tracker; the coordinator is the single writer.
 - Never dispatch an agent of your own — no `Agent` calls, no forks, not even
   for a quick read-only lookup. If you need something only the coordinator
-  can do (a real `findReferences`, a decision on a sibling's ticket),
+  can do (a decision on a sibling's ticket),
   `SendMessage` the coordinator and wait.
 
 Always report when you finish — success, failure, or blocked. A worker that

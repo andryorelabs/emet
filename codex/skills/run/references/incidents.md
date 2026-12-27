@@ -72,20 +72,16 @@ again.
 A `code-review` fan-out of 8 `angle-*`-style finder sub-agents hung for
 ~1h45m with transcripts that had stopped growing entirely — no notification
 of its own, because a hung roster produces no completion event to notify on.
-This is why Phase 8 polls `emet usage --stalled` while waiting on a
-fan-out, instead of only watching for the completion notification, and why
-a stalled roster gets stopped and retried at a smaller fan-out rather
-than waited out indefinitely.
+This is why Phase 8 dispatches one single-pass reviewer and never a
+fan-out.
 
-## LSP never reaches a worker
+## LSP did not reach workers before Claude Code 2.1.280
 
-Verified across 97 subagent transcripts (2026-09-01): `LSP` never reaches a
-worker regardless of the way it is dispatched — it's a
-tool wired into the _main_ (coordinator) session only, and
-a tool search for LSP returns "No matching deferred tools found" from
-inside every worker, every time. This is why workers are told not to call
-a tool search for LSP at all, and to ask the coordinator with `emet ask`
-instead for a real `findReferences`.
+Verified across 97 subagent transcripts (2026-09-01): `LSP` reached no worker,
+however it was dispatched, and
+a tool search for LSP answered "No matching deferred tools found". Claude
+Code 2.1.280 fixed it: `LSP` now reaches background subagents. This is why
+workers use `LSP` when it loads and fall back to `rg` when it does not.
 
 ## The handoff note's 0-of-4 wave
 

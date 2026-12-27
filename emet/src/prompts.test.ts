@@ -19,18 +19,19 @@ const AGENTS_DIRECTORY = join(REPO_ROOT, "agents");
 const BYTE_CEILINGS: Readonly<Record<string, number>> = {
   "commands/doctor.md": 570,
   "commands/init.md": 570,
-  "commands/run.md": 8920,
+  "commands/run.md": 9520,
   "commands/setup.md": 1150,
   "emet/reference/incidents.md": 12950,
   "emet/reference/phases-1-5.md": 13060,
-  "emet/reference/phases-quick.md": 1950,
+  "emet/reference/phases-quick.md": 2100,
   "emet/reference/phases-6-7-dispatch.md": 11740,
-  "emet/reference/phases-8-landing.md": 8880,
-  "emet/reference/phases-8-spec-landing.md": 4110,
+  "emet/reference/phases-direct.md": 2750,
+  "emet/reference/phases-8-landing.md": 9350,
+  "emet/reference/phases-8-spec-landing.md": 4470,
   "emet/reference/living-specs.md": 1330,
-  "emet/reference/phases-8-review.md": 10790,
+  "emet/reference/phases-8-review.md": 10980,
   "emet/reference/phases-9-handoff.md": 7370,
-  "emet/reference/reviewer-prompt.md": 4790,
+  "emet/reference/reviewer-prompt.md": 4920,
   "emet/reference/tracker-github.md": 3930,
   "emet/reference/tracker-linear.md": 6180,
   "emet/reference/tracker-local.md": 1870,
@@ -81,12 +82,26 @@ const MODE_FILES: Readonly<Record<string, readonly string[]>> = {
     "emet/reference/phases-9-handoff.md",
     "emet/reference/living-specs.md",
   ],
+  direct: [
+    "commands/run.md",
+    "emet/reference/phases-direct.md",
+    "emet/reference/phases-quick.md",
+    "emet/reference/phases-6-7-dispatch.md",
+    "emet/reference/worker-prompt.md",
+    "emet/reference/tracker-linear.md",
+    "emet/reference/phases-8-review.md",
+    "emet/reference/reviewer-prompt.md",
+    "emet/reference/phases-8-landing.md",
+    "emet/reference/phases-9-handoff.md",
+    "emet/reference/living-specs.md",
+  ],
 };
 
 const MODE_CEILINGS: Readonly<Record<string, number>> = {
-  default: 86000,
-  dispatch: 73000,
-  quick: 70900,
+  default: 87500,
+  dispatch: 74500,
+  quick: 72000,
+  direct: 74700,
 };
 
 /** Total ceiling for every `emet/templates/*.tpl` file together. */
@@ -166,9 +181,9 @@ describe("coordinator prompt rules", () => {
     expect(readReference("phases-6-7-dispatch.md")).not.toContain("## Phase 7");
   });
 
-  test("worker static rules precede the ticket and forbid backgrounded Bash", () => {
+  test("worker static rules precede the ticket and allow backgrounded Bash", () => {
     const worker = readReference("worker-prompt.md");
-    const rule = worker.indexOf("Never use `run_in_background: true`");
+    const rule = worker.indexOf("Background `Bash` (`run_in_background: true`) is allowed");
     expect(rule).toBeGreaterThan(-1);
     expect(rule).toBeLessThan(worker.indexOf("{{ticket_body}}"));
     const heading = worker.indexOf("\n## Ticket\n");
@@ -280,7 +295,7 @@ describe("quick run prompts", () => {
     for (const required of [
       "emet approve --run",
       "--quick",
-      "emet assess --base <trunk> --head <integration branch> --quick",
+      "emet assess --base <trunk> --head <integration branch> --run <runId> --quick",
       "living-specs.md",
       "emet gate",
       "Never run `emet chain`",
@@ -296,6 +311,33 @@ describe("quick run prompts", () => {
       "**`--quick <feature>`**",
     );
     expect(readReference("phases-1-5.md")).toContain("write one ticket marked `folded`");
+  });
+});
+
+describe("direct route prompts", () => {
+  test("phases-direct.md keeps every gate of a quick run without a worker", () => {
+    const content = readReference("phases-direct.md").replaceAll(/\s+/g, " ");
+    for (const required of [
+      "emet approve --run",
+      "--quick",
+      "emet claims --reserve",
+      "dispatch/<ticket>.json",
+      "emet verify",
+      "--run <runId> --quick",
+      "fresh reviewer",
+      "emet gate",
+      "sizing.inlineMaxLines",
+      "Never run `emet chain`",
+    ]) {
+      expect(content).toContain(required);
+    }
+  });
+
+  test("run.md offers --direct and proposes a route", () => {
+    expect(read("commands/run.md")).toContain("**`--direct <feature>`**");
+    expect(read("commands/run.md")).toContain("**Route.**");
+    expect(readReference("phases-1-5.md")).toContain("**Route**");
+    expect(readReference("phases-quick.md")).toContain("phases-direct.md");
   });
 });
 

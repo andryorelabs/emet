@@ -61,7 +61,7 @@ the spec remains outside it), whatever `landing.unit` is, read
 
 Review here, once, over the full integration branch — this is the review
 dispatch deliberately deferred. First route it by risk: run
-`emet assess --base <trunk> --head <integration branch> [--risk-line "<first non-none Risk: line>"]`. It prints JSON
+`emet assess --base <trunk> --head <integration branch> [--risk-line "<first non-none Risk: line>"] --run <runId>`. It prints JSON
 `{tier, reasons, reviewer:{model,effort}}`, and the tier decides:
 
 - `passive` (docs-only diff) → no reviewer. Skip the dispatch below, note the
@@ -82,8 +82,8 @@ non-descendant range — fix the range, don't review nothing; problem
 `oversized` means it exceeds `review.maxPackageBytes`: rerun it with
 `--per-ticket --out <directory>` and review each package separately) and pass the reviewer that path. Run `emet review-run --run <runId> --ticket <ticket> --package <file> --tier <medium|high> --coverage-out <file>` once; it builds the reviewer prompt itself (add `--browser-verify true` when `emet assess` printed `browserVerify.run: true`) — single-pass, never a fan-out (nesting
 hung workers and a fan-out roster hung ~1h45m; `references/incidents.md`).
-Fallback if `emet review-run` is unavailable: the `code-review` skill at `--level
-low|medium`. `/code-review ultra` is a manual, opt-in step only.
+Fallback if `emet review-run` is unavailable: the `code-review` skill.
+`/code-review ultra` is a manual, opt-in step only.
 Dual review: only when `emet assess` printed `dualReview.run: true`, run
 `emet:emet-reviewer` and `emet review-run --run <runId> --ticket <ticket>
 --package <file> --tier high --coverage-out <file>` in parallel over the same
@@ -109,6 +109,10 @@ with `gate.onHold: stop` (or when no fix round applies) re-dispatch
 plus the diff from the reviewed sha only) and record again through `review
 --findings`, also after any CI fix. Under `fix-and-continue`, use the fix round
 below instead.
+A finding you can disprove is rejected, not ruled on: `emet review --ticket
+<ticket> --reject <findingId> --why "<evidence>"` marks it non-blocking and
+counted apart, even if re-reported. User option and `intent_gap` findings cannot
+be rejected.
 At the cap, escalate once: `emet review --ticket <ticket> --escalate --model
 <current>` prints the next tier (exit 1 if none); run one fresh worker on it.
 Anything still open you rule on: `emet review --ticket <ticket> --rule
@@ -144,7 +148,7 @@ the one decision: `emet gate <ticket> --tier <assess tier> --ci
 <pass|fail|pending|none> --integration <pass|fail|pending|none>
 --waves-remaining <n>` (`--run <runId>` when several runs are open) prints
 `{decision, reasons}` as JSON — `merge`, `hold`, `chain`, `stop`, or `defer`
-(label `emet:deferred`; the wave continues). A `hold` carries a `next` value
+(label the ticket `emet:deferred`; the wave continues). A `hold` carries a `next` value
 and you act on it instead of stopping: `fix-findings` (fix round above),
 `rerun-failed-specs` (integration suite), `rerun-ci` or `report-infrastructure`
 (CI environment fault, below). A `hold` without `next` and every `stop` leave
