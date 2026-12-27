@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-18)
 Spec: the manual-work reduction spec, spec 1 of 3 (S1, S2, S4, S7)
+Amended by [0055](0055-irreversible-changes-wait-for-a-person.md).
 
 ## Context
 
