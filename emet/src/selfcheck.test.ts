@@ -182,8 +182,16 @@ describe("emet self-check", () => {
 
   test("is a usage error outside a git repository", async () => {
     rmSync(path.join(repo, ".git"), { recursive: true, force: true });
+    const previousCeiling = process.env.GIT_CEILING_DIRECTORIES;
+    process.env.GIT_CEILING_DIRECTORIES = path.dirname(repo);
 
-    expect(await run([])).toBe(2);
+    try {
+      expect(await run([])).toBe(2);
+    } finally {
+      if (previousCeiling === undefined)
+        Reflect.deleteProperty(process.env, "GIT_CEILING_DIRECTORIES");
+      else process.env.GIT_CEILING_DIRECTORIES = previousCeiling;
+    }
 
     expect(reported()).toContain("not a git repository");
   });
