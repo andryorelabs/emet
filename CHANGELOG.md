@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-28
+
 ### Changed
 
 - The toolchain (bun 1.5.0, node 26.15.1, Oxc, TypeScript 7.1.2), GitHub Actions and every dependency are at their latest versions, including motion 15 and Astro 7.5 on the Website.
@@ -764,7 +766,8 @@ and this project adheres to
 - Per-repo configuration through `forge.config.json`.
 - `install.sh`, which installs the CLI, command and agents.
 
-[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.27.1...HEAD
+[0.27.1]: https://github.com/andryorelabs/emet/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/andryorelabs/emet/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/andryorelabs/emet/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/andryorelabs/emet/compare/v0.24.0...v0.25.0

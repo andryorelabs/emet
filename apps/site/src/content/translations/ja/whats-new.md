@@ -2,8 +2,16 @@
 title: 新機能
 description: emet のリリースノート。各バージョンでの変更点をまとめています。
 seoTitle: "emet の新機能: リリースノート"
-sourceHash: 852b903708377461
+sourceHash: 8c1b5959e0f7013f
 ---
+
+## 0.27.1
+
+2026-12-28
+
+### 変更
+
+- ツールチェーン(bun 1.5.0、node 26.15.1、Oxc、TypeScript 7.1.2)、GitHub Actions、すべての依存関係を最新版に更新しました。ウェブサイトの motion 15 と Astro 7.5 も含まれます。
 
 ## 0.27.0
 
