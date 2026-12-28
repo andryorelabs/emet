@@ -2,7 +2,7 @@
 title: Revue et gates
 description: Comment la double revue et les gates décident si le travail peut atterrir.
 seoTitle: Revue et gates dans emet
-sourceHash: 6efa20526c00a453
+sourceHash: 12f8825c1bb79b9a
 ---
 
 Comment la double revue et les gates décident si le travail peut atterrir. Les termes suivent [GLOSSARY.md](../../GLOSSARY.md).
@@ -16,6 +16,8 @@ La quantité de revue que reçoit une vague dépend de son risque. `emet assess`
 - `passive` : un diff limité à la documentation. Aucun relecteur ne s'exécute.
 - `medium` : une modification ordinaire du code source. Un relecteur s'exécute.
 - `high` : le diff touche un terrain risqué comme l'authentification, les paiements, la CI, les migrations ou des sinks dangereux. Ces vagues reçoivent la **Dual review**.
+
+Un diff qui modifie ce qui le juge est aussi `high` : la configuration d'emet, `.gitattributes`, les réglages ou hooks de l'hôte, les fichiers de normes pour agents, la configuration de lint, de types ou de tests, les scripts de `package.json`, un test supprimé, un marqueur skip ou only ajouté, ou plus d'assertions retirées qu'ajoutées. Un test renommé n'est pas une suppression. Les raisons nomment ce qui a été trouvé.
 
 ## Dual review dans le niveau high
 
@@ -32,6 +34,7 @@ La CLI vérifie ce que le relecteur affirme :
 - **Verdicts de couverture.** Pour chaque exigence, le relecteur dit met, partial ou unmet. Un `met` doit nommer un test. Un `met` dont le fichier de test ou le nom de test manque, ou une exigence sans verdict, devient un constat `verification-gap` ouvert. La CLI n'exécute elle-même aucun test ; c'est la suite complète sur la branche d'intégration qui le fait.
 - **Constats préexistants.** Un constat sur une ligne que la vague n'a ni ajoutée ni modifiée est rapporté, mais ne bloque jamais la gate.
 - **Options de l'utilisateur.** Une exigence que vous avez choisie explicitement est marquée comme option de l'utilisateur. Un constat qui la contredit bloque à tous les niveaux et toutes les sévérités, même sur une ligne intacte, et mérite un tour de correction, pas un arrêt à lui seul.
+- **Constats rejetés.** `emet review --ticket <t> --reject <id> --why <reason>` marque un constat `rejected`. Il ne bloque plus, est compté à part et reste ignoré s'il est signalé à nouveau, et le registre conserve la raison. Les options de l'utilisateur et les constats `intent_gap` ne peuvent pas être rejetés.
 
 ## La gate décide
 
@@ -41,6 +44,14 @@ Les phases ne décident jamais d'elles-mêmes que le travail peut continuer. `em
 - `hold` : il manque quelque chose qu'emet peut résoudre seul, comme des constats qu'il peut corriger ou une vérification encore en cours.
 - `stop` : une personne doit trancher avant que le run continue.
 - `defer` : le ticket a échoué trop de fois ; il est mis de côté et le reste de la vague continue.
+
+Au-dessus du niveau `passive`, le gate a besoin d'un registre de revue pour le commit relu. Il prend le niveau dans l'enregistrement écrit par `emet assess`, pas auprès de l'appelant, et retient quand `HEAD` a avancé après la revue sans nouvelle vérification.
+
+## La politique vient de la base de confiance
+
+`emet gate`, `assess`, `land`, `spec-branch land`, `chain` et `self-check` lisent `emet.config.json` dans la **base de confiance** (Trusted base) : la révision du tronc (`<remote>/<trunk>`, ou le tronc local quand `landing.mode` vaut `merge`), jamais la pointe de la branche de spec. Une vague ne peut donc pas assouplir les réglages de revue, de gate, de budgets, de pull request ou de suite complète qui la jugent.
+
+La configuration du checkout n'est utilisée que lorsque la base de confiance n'en a aucune ; un changement de configuration prend donc effet après son atterrissage sur le tronc. Voir l'[ADR-0054](../adr/0054-gate-reads-policy-from-the-trusted-base.md).
 
 ## Tours de correction
 

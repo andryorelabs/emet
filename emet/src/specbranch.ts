@@ -12,11 +12,16 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { loadForgeConfigWithDefaults, type ForgeConfig } from "./config";
+import {
+  DEFAULT_FORGE_CONFIG,
+  loadForgeConfigWithDefaults,
+  loadTrustedConfig,
+  type ForgeConfig,
+} from "./config";
 import { EmetError, reportCaught } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { appendEvent } from "./journal";
-import { RUN_DIR } from "./names";
+import { CONFIG_FILE, LEGACY_CONFIG_FILE, RUN_DIR } from "./names";
 import { isObject } from "./narrow";
 import { trunkReference } from "./worktrees";
 
@@ -50,7 +55,7 @@ const USAGE = `usage: emet spec-branch <ensure|integrate|status|sync|land|abando
                                                           merge the wave branch into spec/<id>
   status     --spec <id>                                  print the branch, tip, waves and behindTrunk as JSON, or exists:false
   sync       --spec <id>                                  merge trunk into spec/<id>
-  land       --spec <id> [--partial]                      land spec/<id> on trunk
+  land       --spec <id> [--partial] [--allow-irreversible]  land spec/<id> on trunk
   abandon    --spec <id> --force                          tag and delete spec/<id>`;
 
 class SpecBranchUsageError extends EmetError {
@@ -59,7 +64,8 @@ class SpecBranchUsageError extends EmetError {
   }
 }
 
-class SpecBranchRefusedError extends EmetError {
+/** A refusal of a spec branch command, or of a landing whose trusted config is ambiguous. */
+export class SpecBranchRefusedError extends EmetError {
   constructor(message: string) {
     super(
       "refused",
@@ -182,17 +188,20 @@ function sameWaves(left: readonly IntegratedWave[], right: readonly IntegratedWa
 /**
  * Reads `branch.json` and reconciles it with the `Emet-Wave` trailers in git,
  * rewriting the file when a wave is missing. Returns `null` when the branch
- * does not exist.
+ * does not exist. `trunk` is the ref the waves are counted from; it defaults to
+ * the one the checkout's config names.
  */
 export async function readSpecBranchState(
   root: string,
   spec: string,
+  trunk?: string,
 ): Promise<SpecBranchState | null> {
   const branch = specBranchName(spec);
   if (!(await branchExists(root, branch))) return null;
   const recorded = readRecordedWaves(root, spec);
-  const { config } = await loadForgeConfigWithDefaults(root);
-  const waves = await wavesFromTrailers(root, await resolveTrunk(root, config), branch);
+  const base =
+    trunk ?? (await resolveTrunk(root, (await loadForgeConfigWithDefaults(root)).config));
+  const waves = await wavesFromTrailers(root, base, branch);
   const state: SpecBranchState = {
     spec,
     branch,
@@ -212,6 +221,228 @@ async function resolveTrunk(root: string, config: ForgeConfig): Promise<string> 
   const reference = specTrunkReference(config);
   const found = await git(root, "rev-parse", "--verify", "--quiet", `${reference}^{commit}`);
   return found.exitCode === 0 ? reference : config.repo.trunk;
+}
+
+/** The policy read from the Trusted base, the trunk ref it names, and a note when the checkout differs. */
+export interface TrustedRepoConfig {
+  config: ForgeConfig;
+  trunk: string;
+  note?: string;
+}
+
+type TrunkName = ForgeConfig["repo"];
+
+/** The remote and trunk the config committed at `ref` names, or undefined when it has no readable config. */
+async function trunkNamedAt(root: string, ref: string): Promise<TrunkName | undefined> {
+  const shown = await Promise.all(
+    [CONFIG_FILE, LEGACY_CONFIG_FILE].map((file) => git(root, "show", `${ref}:${file}`)),
+  );
+  const text = shown.find((result) => result.exitCode === 0)?.stdout;
+  if (text === undefined) return undefined;
+  try {
+    const raw: unknown = JSON.parse(text);
+    if (!isObject(raw)) return undefined;
+    const named = isObject(raw.repo) ? raw.repo : {};
+    const defaults = DEFAULT_FORGE_CONFIG.repo;
+    return {
+      trunk: typeof named.trunk === "string" ? named.trunk : defaults.trunk,
+      remote: typeof named.remote === "string" ? named.remote : defaults.remote,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether both name one trunk. In `merge` mode trunk is the local branch, so the remote is moot. */
+function isSameTrunk(config: ForgeConfig, left: TrunkName, right: TrunkName): boolean {
+  return (
+    left.trunk === right.trunk && (config.landing.mode === "merge" || left.remote === right.remote)
+  );
+}
+
+/** A full ref as messages show it: `origin/main`, `main`. */
+function shortReference(ref: string): string {
+  return ref.replace(/^refs\/(?:heads|remotes)\//, "");
+}
+
+async function commitAt(root: string, ref: string): Promise<string | undefined> {
+  const found = await git(root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+  return found.exitCode === 0 ? found.stdout : undefined;
+}
+
+/**
+ * The default branch, the one ref a commit on a wave cannot choose: `origin`'s
+ * (or the first other remote's) `HEAD`, else the usual names on `origin` and
+ * then locally. The remote is not read from the config, which a wave can edit.
+ */
+async function findDefaultBranch(root: string): Promise<string | undefined> {
+  const heads = await git(root, "for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD");
+  const remoteHeads = heads.stdout.split("\n").filter(Boolean);
+  const initial = await git(root, "config", "--get", "init.defaultBranch");
+  const names = ["main", "master", ...(initial.stdout === "" ? [] : [initial.stdout])];
+  const candidates = [
+    ...remoteHeads.filter((ref) => ref.startsWith("refs/remotes/origin/")),
+    ...remoteHeads,
+    ...names.map((name) => `refs/remotes/origin/${name}`),
+    ...names.map((name) => `refs/heads/${name}`),
+  ];
+  const found = await Promise.all(candidates.map((ref) => commitAt(root, ref)));
+  return candidates.find((_ref, index) => found[index] !== undefined);
+}
+
+/**
+ * The full ref of the trunk `name` describes: the one the landing mode reads,
+ * else any branch of that name. Full refs, because a local branch or a tag
+ * called `origin/main` would shadow the short name.
+ */
+async function findTrunkBranch(
+  root: string,
+  config: ForgeConfig,
+  name: TrunkName,
+): Promise<string | undefined> {
+  const local = `refs/heads/${name.trunk}`;
+  const preferred =
+    config.landing.mode === "merge"
+      ? [local]
+      : [`refs/remotes/${name.remote}/${name.trunk}`, local];
+  const found = await Promise.all(preferred.map((ref) => commitAt(root, ref)));
+  const reference = preferred.find((_ref, index) => found[index] !== undefined);
+  if (reference !== undefined) return reference;
+  const refs = await git(
+    root,
+    "for-each-ref",
+    "--format=%(refname)",
+    `refs/remotes/*/${name.trunk}`,
+  );
+  return refs.stdout.split("\n").find((ref) => ref !== "");
+}
+
+/** A trunk named earlier in the config history of `trunk` that still names itself. */
+async function findStandingFormerTrunk(
+  root: string,
+  config: ForgeConfig,
+  trunk: string,
+): Promise<string | undefined> {
+  const history = await git(
+    root,
+    "log",
+    "--full-history",
+    "--format=%H",
+    trunk,
+    "--",
+    CONFIG_FILE,
+    LEGACY_CONFIG_FILE,
+  );
+  const commits = history.exitCode === 0 ? history.stdout.split("\n").filter(Boolean) : [];
+  const named = await Promise.all(commits.map((commit) => trunkNamedAt(root, commit)));
+  const others = new Map<string, TrunkName>();
+  for (const name of named) {
+    if (name === undefined || isSameTrunk(config, name, config.repo)) continue;
+    others.set(`${name.remote}/${name.trunk}`, name);
+  }
+  const formers = await Promise.all(
+    [...others.values()].map(async (name) => {
+      const ref = await findTrunkBranch(root, config, name);
+      const current = ref === undefined ? undefined : await trunkNamedAt(root, ref);
+      const stands = current !== undefined && isSameTrunk(config, current, name);
+      return ref !== undefined && stands ? [ref] : [];
+    }),
+  );
+  return formers.flat()[0];
+}
+
+/** What contradicts `trunk` being the trunk, or undefined when nothing does. */
+async function findTrunkConflict(
+  root: string,
+  config: ForgeConfig,
+  trunk: string,
+): Promise<string | undefined> {
+  const anchor = await findDefaultBranch(root);
+  const anchored = anchor === undefined ? undefined : await trunkNamedAt(root, anchor);
+  if (anchor === undefined || anchored === undefined) {
+    const former = await findStandingFormerTrunk(root, config, trunk);
+    return former === undefined ? undefined : `${shortReference(former)} still names itself`;
+  }
+  if (isSameTrunk(config, anchored, config.repo)) return undefined;
+  const reference = await findTrunkBranch(root, config, anchored);
+  const landed = reference === undefined ? undefined : await trunkNamedAt(root, reference);
+  if (reference === undefined || landed === undefined) {
+    return `${shortReference(anchor)} names ${anchored.trunk}`;
+  }
+  if (isSameTrunk(config, landed, config.repo)) return undefined;
+  return isSameTrunk(config, landed, anchored)
+    ? `${shortReference(reference)} still names itself`
+    : `${shortReference(reference)} names ${landed.trunk}`;
+}
+
+/**
+ * Refuses a trunk that the work under review chose. The default branch is the
+ * anchor: `repo.remote` and `repo.trunk` must be the ones its config names, or
+ * the ones that trunk's own config has since moved to. When the default branch
+ * has no config, a trunk named earlier in the config history that still names
+ * itself refuses. `trunk` must also resolve to that branch itself, not to a
+ * local branch or tag that shadows its name.
+ *
+ * Not covered: the first config of a repo has nothing to be compared with, so
+ * the trunk it names is accepted. Local trunk is trusted in `merge` mode.
+ */
+async function requireLandedTrunk(root: string, config: ForgeConfig, trunk: string): Promise<void> {
+  const conflict = await findTrunkConflict(root, config, trunk);
+  if (conflict !== undefined) {
+    throw new SpecBranchRefusedError(
+      `the config at ${trunk} makes it the trunk, but ${conflict}; a "repo.trunk" or "repo.remote" change counts once it lands on the trunk it replaces. Land it there first, or undo it`,
+    );
+  }
+  const read = await commitAt(root, trunk);
+  if (read === undefined) return;
+  const branch = await findTrunkBranch(root, config, config.repo);
+  if (branch !== undefined && (await commitAt(root, branch)) === read) return;
+  throw new SpecBranchRefusedError(
+    `${trunk} does not resolve to the trunk branch${branch === undefined ? "" : ` ${branch}`}; rename the local branch or tag called ${trunk}`,
+  );
+}
+
+/**
+ * Loads the config from trunk with {@link loadTrustedConfig}. The checkout's
+ * config only says where trunk is; when the config found there names another
+ * trunk, that one is read instead, once. Refuses when the config that decides
+ * still names another trunk: its policy must never govern a merge into a ref it
+ * was not read from. Refuses too when the work under review chose that
+ * trunk, see {@link requireLandedTrunk}. Never fetches.
+ */
+export async function loadTrustedRepoConfig(root: string): Promise<TrustedRepoConfig> {
+  const { config: checkout } = await loadForgeConfigWithDefaults(root);
+  let source = await resolveTrunk(root, checkout);
+  let loaded = await loadTrustedConfig(root, source);
+  const named = await resolveTrunk(root, loaded.config);
+  if (named !== source) {
+    source = named;
+    loaded = await loadTrustedConfig(root, source);
+  }
+  const trunk = await resolveTrunk(root, loaded.config);
+  if (trunk !== source) {
+    throw new SpecBranchRefusedError(
+      `the config at ${source} names ${trunk} as trunk; its policy cannot decide a landing on ${trunk}. Fix "repo" in the emet config`,
+    );
+  }
+  await requireLandedTrunk(root, loaded.config, trunk);
+  return {
+    config: loaded.config,
+    trunk,
+    ...(loaded.checkoutDiffers
+      ? { note: `note: the emet config in this checkout differs from ${source}; using ${source}'s` }
+      : {}),
+  };
+}
+
+async function trustedLandContext(context: SpecBranchContext): Promise<SpecBranchContext> {
+  const { root, spec, config: checkout } = context;
+  if (checkout.landing.mode !== "merge") {
+    await git(root, "fetch", checkout.repo.remote, checkout.repo.trunk);
+  }
+  const { config, trunk, note } = await loadTrustedRepoConfig(root);
+  if (note !== undefined) console.error(note);
+  return { root, spec, config, trunk };
 }
 
 async function checkedOutBranches(root: string): Promise<Map<string, string>> {
@@ -445,7 +676,7 @@ async function dispatch(subcommand: string, argv: string[]): Promise<number> {
     case "sync":
       return (await import("./speclanding")).runSync(argv, context);
     case "land":
-      return (await import("./speclanding")).runLand(argv, context);
+      return (await import("./speclanding")).runLand(argv, await trustedLandContext(context));
     case "abandon":
       return (await import("./specabandon")).runAbandon(argv, context);
   }

@@ -228,6 +228,7 @@ describe("flags declared for later behaviour", () => {
     ["review", "--run", true],
     ["review", "--spec", true],
     ["review", "--head", true],
+    ["review", "--reject", true],
     ["claims", "--extend", true],
     ["claims", "--wait", false],
     ["review-package", "--per-ticket", false],

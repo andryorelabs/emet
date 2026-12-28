@@ -267,3 +267,80 @@ One `emet self-check` command runs `commands.selfCheck` once, waits for it, and 
 #### Scenario: One command runs the self-check
 
 WHEN a check fails THEN the command exits non-zero with the failing lines.
+
+### Requirement: Preflight requires the spec branch tip
+
+Source: #1167 S7
+
+Under unit `spec`, when the spec branch exists, `preflight` fails if HEAD is not at its tip and prints a fix that works when another worktree holds the branch.
+
+#### Scenario: Preflight requires the spec branch tip
+
+- **WHEN** `spec/<id>` is ahead of HEAD
+- **THEN** preflight exits non-zero with that fix
+
+### Requirement: Preflight warns when background sessions cannot write
+
+Source: #1167 S8
+
+Probe in a throwaway repo whether `claude --bg` can write in a main checkout; warn in `preflight` only if refused.
+
+#### Scenario: Preflight warns when background sessions cannot write
+
+- **WHEN** refused, `autoChain` on and no `worktree.bgIsolation: "none"`
+- **THEN** preflight warns
+
+### Requirement: Claude workers may background Bash
+
+Source: #1167 S9
+
+Claude workers may use background Bash, Codex workers may not; a worker stopping to wait is not recorded as finished.
+
+#### Scenario: Claude workers may background Bash
+
+- **WHEN** a Claude worker backgrounds Bash
+- **THEN** the guard allows it; WHEN Codex does THEN it is denied
+
+### Requirement: Prompts state the current worker capabilities
+
+Source: #1167 S10
+
+Prompt corrections, only the paragraphs listed under T9, with byte ceilings raised and Codex output and install snapshot regenerated.
+
+#### Scenario: Prompts state the current worker capabilities
+
+- **WHEN** check and test run
+- **THEN** they pass and no prompt says LSP never reaches a worker
+
+### Requirement: The guard counts commits against the configured base
+
+Source: #1167 S13
+
+The guard counts worker commits against the configured trunk or spec tip; deferred label and hard-coded round count match the code; the dead `build-codex` rule goes.
+
+#### Scenario: The guard counts commits against the configured base
+
+- **WHEN** a worker has no commits on a `develop` trunk
+- **THEN** the guard sees zero
+
+### Requirement: Looping workers are reported
+
+Source: #1167 S14
+
+`emet usage --stalled` reports a worker that repeats one tool call and result 8 times in a row as looping; report only.
+
+#### Scenario: Looping workers are reported
+
+- **WHEN** a transcript repeats an identical call and result 8 times
+- **THEN** the worker is listed as looping
+
+### Requirement: The run proposes a Route
+
+Source: #1167 S16
+
+`/emet:run` proposes a Route and the user picks; `--direct` is a quick run the coordinator implements itself, with the same approval, verify, assess, review, gate and landing.
+
+#### Scenario: The run proposes a Route
+
+- **WHEN** no route flag is given
+- **THEN** the plan states the proposed route and why; WHEN direct is chosen THEN no worker is dispatched and a fresh reviewer still runs

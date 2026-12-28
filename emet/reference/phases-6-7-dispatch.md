@@ -25,7 +25,9 @@ that didn't clean up after itself, any remaining `TODO(emet):` marker in
 (the mattpocock-skills plugin always, `gh` for a `github` tracker, the Linear
 MCP server for a `linear` tracker), and it fails when HEAD is not
 `<remote>/<trunk>` (local `<trunk>` in `landing.mode: merge`) or a descendant of
-it, naming the current branch and the fix command. It also fails while
+it, naming the current branch and the fix command. With `landing.unit: spec`,
+once `spec/<spec-id>` exists, it also fails unless HEAD is at its tip, and prints
+`git switch --detach spec/<spec-id>`. It also fails while
 Phase 5's `GLOSSARY.md`/`docs/adr/` edits differ from trunk, so Phase 6
 refuses to dispatch until they are landed.
 Fix whatever it flags before dispatching;
@@ -140,11 +142,11 @@ all fell back to `grep` + full `Read` and blew past the context-budget
 targets above when this was left as a "prefer grep" aside instead of a named
 command — see `${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`).
 
-Do **not** instruct workers to use `LSP`: it never reaches a worker
-(`${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`). A worker that needs a real `findReferences`
-can `SendMessage` the coordinator (you). Workers also never dispatch agents of their own, and
-never background `Bash` (no completion notification reaches them); the
-worker prompt states both.
+Workers use `LSP` when it loads, else `rg`
+(`${CLAUDE_PLUGIN_ROOT}/emet/reference/incidents.md`). A worker that needs a decision
+can `SendMessage` the coordinator (you). Workers also never dispatch agents of their own.
+They may background `Bash`, since Claude Code notifies them when it finishes;
+the worker prompt states both.
 
 The coordinator's own forks (a quick read-only lookup, a parallel scoped
 question) need the same discipline the coordinator already applies to

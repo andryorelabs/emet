@@ -346,6 +346,18 @@ function makeRepoWithCommit(): string {
   return repo;
 }
 
+function lockWorker(repo: string, base: string): string {
+  const worktree = path.join(workingDirectory, ".claude", "worktrees", "agent-x");
+  git(repo, "worktree", "add", "-q", "-b", "cla-1-x", worktree, base);
+  git(repo, "worktree", "lock", worktree, "--reason", "emet run=r1 ticket=CLA-1 anchor=1 at=2026");
+  return worktree;
+}
+
+async function recordedCommits(repo: string, worktree: string): Promise<number | null> {
+  await recordCompletionEvent("Stop", { cwd: worktree }, { decision: "allow" });
+  return readCompletionEvent(path.join(repo, ".git"), "r1", "CLA-1")?.commits ?? null;
+}
+
 describe("recordCompletionEvent with real git state", () => {
   test("records the owner, branch and new commit count of a locked worker worktree", async () => {
     const repo = makeRepoWithCommit();
@@ -370,6 +382,42 @@ describe("recordCompletionEvent with real git state", () => {
       branch: "cla-1-x",
       commits: 1,
     });
+  });
+
+  test("counts against the configured trunk, not main", async () => {
+    const repo = makeRepoWithCommit();
+    writeFileSync(path.join(repo, "emet.config.json"), '{"repo":{"trunk":"develop"}}\n');
+    git(repo, "add", "emet.config.json");
+    git(repo, "commit", "-q", "-m", "config");
+    git(repo, "checkout", "-q", "-b", "develop");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "only on develop");
+    const worktree = lockWorker(repo, "develop");
+    expect(await recordedCommits(repo, worktree)).toBe(0);
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "work");
+    expect(await recordedCommits(repo, worktree)).toBe(1);
+  });
+
+  test("counts against the spec tip when the worker starts from a spec branch", async () => {
+    const repo = makeRepoWithCommit();
+    git(repo, "checkout", "-q", "-b", "spec/7");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "earlier wave");
+    const worktree = lockWorker(repo, "spec/7");
+    expect(await recordedCommits(repo, worktree)).toBe(0);
+  });
+
+  test("a SubagentStop payload waiting on its own background command is allowed silently", async () => {
+    const repo = makeRepoWithCommit();
+    const worktree = lockWorker(repo, "main");
+    const transcript = path.join(workingDirectory, "agent.jsonl");
+    writeFileSync(transcript, '{"toolUseResult":{"backgroundTaskId":"bown1"}}\n');
+    const payload = JSON.stringify({
+      cwd: worktree,
+      agent_transcript_path: transcript,
+      background_tasks: [{ id: "bown1", type: "shell" }],
+    });
+    const { logs } = await runWithInput([payload], ["--event", "SubagentStop"]);
+    expect(logs).toEqual([]);
+    expect(readCompletionEvent(path.join(repo, ".git"), "r1", "CLA-1")).toBeNull();
   });
 
   test("writes nothing for a worktree that no run owns", async () => {

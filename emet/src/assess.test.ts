@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import {
   applyRiskLine,
   classifyDiff,
+  findIrreversibleLanding,
+  irreversibleChanges,
   parseDiffInput,
   parseRiskLine,
   detectAssessEnvironment,
@@ -33,7 +35,23 @@ afterEach(() => {
 });
 
 function diffOf(paths: string[], added: string[] = []): DiffInput {
-  return { paths, addedLines: added.map((line) => ({ path: paths[0] ?? "", line })) };
+  return {
+    paths,
+    addedLines: added.map((line) => ({ path: paths[0] ?? "", line })),
+    removedLines: [],
+    deletedPaths: [],
+  };
+}
+
+function deleted(filePath: string): DiffInput {
+  return { ...diffOf([filePath]), deletedPaths: [filePath] };
+}
+
+function rewriteOf(filePath: string, removed: string[], added: string[]): DiffInput {
+  return {
+    ...diffOf([filePath], added),
+    removedLines: removed.map((line) => ({ path: filePath, line })),
+  };
 }
 
 describe("classifyDiff", () => {
@@ -144,10 +162,200 @@ describe("parseDiffInput", () => {
       "+++ /dev/null",
       "",
     ].join("\n");
-    expect(parseDiffInput("a.ts\0b.ts\0", patch)).toEqual({
+    expect(parseDiffInput("M\0a.ts\0A\0b.ts\0", patch)).toEqual({
       paths: ["a.ts", "b.ts"],
       addedLines: [{ path: "a.ts", line: "new" }],
+      removedLines: [{ path: "a.ts", line: "old" }],
+      deletedPaths: [],
     });
+  });
+
+  test("content that looks like a file header stays with its own file", () => {
+    const patch = [
+      "--- a/a.test.ts",
+      "+++ b/a.test.ts",
+      "@@ -1,2 +1,2 @@",
+      "--- a/docs/x.md",
+      "-expect(a).toBe(1);",
+      "+++ b/docs/x.md",
+      '+test.skip("a", run);',
+      "",
+    ].join("\n");
+    expect(parseDiffInput("M\0a.test.ts\0", patch)).toMatchObject({
+      addedLines: [
+        { path: "a.test.ts", line: "++ b/docs/x.md" },
+        { path: "a.test.ts", line: 'test.skip("a", run);' },
+      ],
+      removedLines: [
+        { path: "a.test.ts", line: "-- a/docs/x.md" },
+        { path: "a.test.ts", line: "expect(a).toBe(1);" },
+      ],
+    });
+  });
+
+  test("a deleted file is listed and its lines keep the old path", () => {
+    const patch = ["--- a/a.test.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-expect(1);", ""].join(
+      "\n",
+    );
+    expect(parseDiffInput("D\0a.test.ts\0", patch)).toEqual({
+      paths: ["a.test.ts"],
+      addedLines: [],
+      removedLines: [{ path: "a.test.ts", line: "expect(1);" }],
+      deletedPaths: ["a.test.ts"],
+    });
+  });
+
+  test("a rename lists both paths and deletes neither", () => {
+    expect(parseDiffInput("R100\0a.test.ts\0b.test.ts\0M\0c.ts\0", "")).toMatchObject({
+      paths: ["a.test.ts", "b.test.ts", "c.ts"],
+      deletedPaths: [],
+    });
+  });
+
+  test("a test renamed to a path no runner collects counts as deleted", () => {
+    expect(parseDiffInput("R100\0src/a.test.ts\0src/a.ts\0", "").deletedPaths).toEqual([
+      "src/a.test.ts",
+    ]);
+  });
+
+  test("a path with a space loses the tab git appends to it", () => {
+    const patch = ["--- a/a b.ts\t", "+++ b/a b.ts\t", "@@ -0,0 +1 @@", "+new", ""].join("\n");
+    expect(parseDiffInput("M\0a b.ts\0", patch).addedLines).toEqual([
+      { path: "a b.ts", line: "new" },
+    ]);
+  });
+});
+
+describe("classifyDiff weakened checks", () => {
+  test.each([
+    ["emet config", "emet.config.json"],
+    ["emet config", "forge.config.json"],
+    [".gitattributes", ".gitattributes"],
+    [".gitattributes", "packages/a/.gitattributes"],
+    ["host settings or hooks", ".claude/settings.json"],
+    ["host settings or hooks", ".claude/settings.local.json"],
+    ["host settings or hooks", ".claude/hooks/rm-guard.ts"],
+    ["host settings or hooks", ".codex/config.toml"],
+    ["host settings or hooks", "hooks/hooks.json"],
+    ["host settings or hooks", ".husky/pre-push"],
+    ["agent standards", "AGENTS.md"],
+    ["agent standards", "apps/site/CLAUDE.md"],
+    ["agent standards", "docs/agents/emet.md"],
+    ["agent standards", "CODING_STANDARDS.md"],
+    ["agent standards", ".claude/skills/tdd/SKILL.md"],
+    ["lint, type or test config", "eslint.config.ts"],
+    ["lint, type or test config", ".oxlintrc.json"],
+    ["lint, type or test config", "tsconfig.base.json"],
+    ["lint, type or test config", "apps/web/vitest.config.mts"],
+    ["lint, type or test config", "bunfig.toml"],
+    ["lint, type or test config", "pytest.ini"],
+  ])("%s: %s is high", (label, filePath) => {
+    const result = classifyDiff(diffOf([filePath]), DEFAULT_FORGE_CONFIG);
+    expect(result.tier).toBe("high");
+    expect(result.reasons).toEqual([`protected file (${label}): 1 path (${filePath})`]);
+  });
+
+  test("a protected file marked generated is still high", () => {
+    const input = { ...diffOf(["emet.config.json"]), generatedPaths: ["emet.config.json"] };
+    expect(classifyDiff(input, DEFAULT_FORGE_CONFIG).tier).toBe("high");
+  });
+
+  test.each(["src/config.ts", "src/hooks/use-theme.ts", "src/settings.json", "package.json"])(
+    "%s alone is medium",
+    (filePath) => {
+      expect(classifyDiff(diffOf([filePath]), DEFAULT_FORGE_CONFIG).tier).toBe("medium");
+    },
+  );
+
+  test("the codebase map a run refreshes is not a standard", () => {
+    const input = diffOf(["docs/agents/codebase.md"]);
+    expect(classifyDiff(input, DEFAULT_FORGE_CONFIG).tier).toBe("passive");
+  });
+
+  test("changed package scripts are high", () => {
+    const input = { ...diffOf(["package.json"]), packageCheckPaths: ["package.json"] };
+    const result = classifyDiff(input, DEFAULT_FORGE_CONFIG);
+    expect(result.tier).toBe("high");
+    expect(result.reasons).toEqual([
+      "protected file (package scripts or check settings): 1 path (package.json)",
+    ]);
+  });
+
+  test("a deleted test is high, a deleted source or fixture is not", () => {
+    const result = classifyDiff(deleted("src/a.test.ts"), DEFAULT_FORGE_CONFIG);
+    expect(result.tier).toBe("high");
+    expect(result.reasons).toEqual(["deleted test: 1 path (src/a.test.ts)"]);
+    for (const filePath of ["tests/test_api.py", "pkg/api_test.go", "e2e/login.ts"]) {
+      expect(classifyDiff(deleted(filePath), DEFAULT_FORGE_CONFIG).tier).toBe("high");
+    }
+    for (const filePath of ["src/a.ts", "tests/fixtures/a.json", "tests/README.md"]) {
+      expect(classifyDiff(deleted(filePath), DEFAULT_FORGE_CONFIG).tier).not.toBe("high");
+    }
+  });
+
+  test.each([
+    'test.skip("adds", run);',
+    '  it.only("adds", run);',
+    'describe.skipIf(isCi)("api", run);',
+    'test.concurrent.only("adds", run);',
+    'test["skip"]("adds", run);',
+    'setup(); test.skip("adds", run);',
+    'xit("adds", run);',
+    "  .skip(",
+    "  t.Skip()",
+    '@pytest.mark.skip(reason="slow")',
+    "#[ignore]",
+    'test("adds", { skip: true }, run);',
+  ])("added marker %j is high", (line) => {
+    const result = classifyDiff(diffOf(["src/a.test.ts"], [line]), DEFAULT_FORGE_CONFIG);
+    expect(result.tier).toBe("high");
+    expect(result.reasons).toEqual(["added skip or only marker: 1 path (src/a.test.ts)"]);
+  });
+
+  test.each([
+    ["a string", "src/a.test.ts", `const line = 'test.skip("adds", run);';`],
+    ["a template literal", "src/a.test.ts", "write(`it.only(1)`);"],
+    ["a comment", "src/a.test.ts", 'run(); // test.skip("adds")'],
+    ["a JSDoc line", "src/a.test.ts", " * test.skip( is not allowed"],
+    ["a fixture", "tests/fixtures/a.test.ts", 'test.skip("adds", run);'],
+    ["a query builder", "src/query.ts", "rows.skip(10).only(fields);"],
+    ["a document", "docs/testing.md", 'test.skip("adds", run);'],
+  ])("a marker inside %s does not count", (_where, filePath, line) => {
+    const input = diffOf([filePath, "src/b.ts"], [line]);
+    expect(classifyDiff(input, DEFAULT_FORGE_CONFIG).tier).toBe("medium");
+  });
+
+  test("removing a skip marker is not a signal", () => {
+    const input = rewriteOf("src/a.test.ts", ['test.skip("a", run);'], ['test("a", run);']);
+    expect(classifyDiff(input, DEFAULT_FORGE_CONFIG).tier).toBe("medium");
+  });
+
+  test("more assertions removed than added is high and says how many", () => {
+    const input = rewriteOf(
+      "src/a.test.ts",
+      ["expect(a).toBe(1);", "assert.equal(b, 2);"],
+      ["expect(a).toBeDefined();", "// expect(b).toBe(2);"],
+    );
+    const result = classifyDiff(input, DEFAULT_FORGE_CONFIG);
+    expect(result.tier).toBe("high");
+    expect(result.reasons).toEqual(["assertions: 2 removed, 1 added (src/a.test.ts)"]);
+  });
+
+  test("assertions rewritten or moved between tests are medium", () => {
+    const rewritten = rewriteOf("src/a.test.ts", ["expect(a).toBe(1);"], ["expect(a).toBe(2);"]);
+    expect(classifyDiff(rewritten, DEFAULT_FORGE_CONFIG).tier).toBe("medium");
+    const moved: DiffInput = {
+      paths: ["src/a.test.ts", "src/b.test.ts"],
+      addedLines: [{ path: "src/b.test.ts", line: "expect(a).toBe(1);" }],
+      removedLines: [{ path: "src/a.test.ts", line: "expect(a).toBe(1);" }],
+      deletedPaths: [],
+    };
+    expect(classifyDiff(moved, DEFAULT_FORGE_CONFIG).tier).toBe("medium");
+  });
+
+  test("assertions outside tests are not counted", () => {
+    const input = rewriteOf("src/a.ts", ["assert(ready);"], []);
+    expect(classifyDiff(input, DEFAULT_FORGE_CONFIG).tier).toBe("medium");
   });
 });
 
@@ -457,7 +665,7 @@ describe("classifyDiff generated paths and grouped reasons", () => {
 
   test("a diff touching only generated files is passive", () => {
     const result = classifyDiff(
-      { paths: generated, addedLines: [], generatedPaths: generated },
+      { ...diffOf(generated), generatedPaths: generated },
       DEFAULT_FORGE_CONFIG,
     );
     expect(result.tier).toBe("passive");
@@ -467,10 +675,7 @@ describe("classifyDiff generated paths and grouped reasons", () => {
 
   test("a bun.lock change stays high even though it is generated", () => {
     const paths = ["bun.lock", ...generated];
-    const result = classifyDiff(
-      { paths, addedLines: [], generatedPaths: paths },
-      DEFAULT_FORGE_CONFIG,
-    );
+    const result = classifyDiff({ ...diffOf(paths), generatedPaths: paths }, DEFAULT_FORGE_CONFIG);
     expect(result.tier).toBe("high");
     expect(result.reasons).toEqual(["high-risk path (lockfile): 1 path (bun.lock)"]);
   });
@@ -478,7 +683,7 @@ describe("classifyDiff generated paths and grouped reasons", () => {
   test("generated files never add sink or path reasons", () => {
     const result = classifyDiff(
       {
-        paths: ["emet/src/a.ts", "codex/install.md"],
+        ...diffOf(["emet/src/a.ts", "codex/install.md"]),
         addedLines: [{ path: "codex/install.md", line: "eval(x)" }],
         generatedPaths: ["codex/install.md"],
       },
@@ -508,5 +713,118 @@ describe("classifyDiff generated paths and grouped reasons", () => {
       codexOnPath: true,
     });
     expect(dualReview).toEqual({ run: false, reason: "review.dual is off" });
+  });
+});
+
+describe("irreversibleChanges", () => {
+  test.each([
+    "supabase/migrations/20260101_users.sql",
+    "db/migrate/20260101_add_users.rb",
+    "alembic/versions/1a2b_users.py",
+    "drizzle/0001_users.sql",
+    "sql/V2__users.sql",
+    "scripts/run-migration.ts",
+    "db/migrations/0004_add_test.ts",
+  ])("names the migration path %s", (filePath) => {
+    expect(irreversibleChanges(diffOf([filePath]))).toEqual([filePath]);
+  });
+
+  test.each([
+    "docs/how-to/migration.md",
+    "src/migration.test.ts",
+    "tests/fixtures/migrations/1.sql",
+    "src/app.ts",
+  ])("leaves out %s", (filePath) => {
+    expect(irreversibleChanges(diffOf([filePath]))).toEqual([]);
+  });
+
+  test("a generated or deleted migration still counts", () => {
+    const filePath = "prisma/migrations/1/migration.sql";
+    const input = { ...deleted(filePath), generatedPaths: [filePath] };
+    expect(irreversibleChanges(input)).toEqual([filePath]);
+  });
+
+  test.each([
+    ["src/db.ts", ["await sql`drop table users`;"]],
+    ["src/db.ts", ["ALTER TABLE users", "  DROP COLUMN email;"]],
+    ["src/db.ts", ["ALTER TABLE users DROP email;"]],
+    ["src/db.ts", ['run("TRUNCATE users");']],
+    ["src/db.ts", ['run("DELETE FROM users");']],
+    ["scripts/reset.sh", ['  --command "DROP DATABASE app"']],
+    ["schema.sql", ["truncate users;"]],
+    ["schema.sql", ["delete from users;"]],
+  ])("finds data-destroying SQL in %s: %j", (filePath, added) => {
+    expect(irreversibleChanges(diffOf([filePath], added))).toEqual([filePath]);
+  });
+
+  test.each([
+    ["src/db.ts", ['run("DELETE FROM users WHERE id = 1");']],
+    ["src/db.ts", ["ALTER TABLE users DROP CONSTRAINT users_key;"]],
+    ["src/card.tsx", ['<p className="truncate text-sm">Delete from library</p>']],
+    ["src/db.ts", ["/**", " * DROP TABLE users is refused", " */"]],
+    ["schema.sql", ["-- DROP TABLE users;", "CREATE TABLE users (id int);"]],
+    ["src/db.test.ts", ['run("DROP TABLE users");']],
+    ["README.md", ["DROP TABLE users;"]],
+  ])("ignores what destroys nothing in %s: %j", (filePath, added) => {
+    expect(irreversibleChanges(diffOf([filePath], added))).toEqual([]);
+  });
+
+  test("removing destructive SQL is not a destructive change", () => {
+    expect(irreversibleChanges(rewriteOf("src/db.ts", ["DROP TABLE users;"], []))).toEqual([]);
+  });
+
+  test("names each file once", () => {
+    const filePath = "db/migrations/1.sql";
+    expect(irreversibleChanges(diffOf([filePath], ["DROP TABLE users;"]))).toEqual([filePath]);
+  });
+});
+
+describe("findIrreversibleLanding", () => {
+  let repo = "";
+
+  function git(...args: string[]): void {
+    const result = Bun.spawnSync(["git", "-C", repo, ...args]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  }
+
+  function commitFile(name: string, content: string): void {
+    mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    writeFileSync(path.join(repo, name), content);
+    git("add", name);
+    git("commit", "-q", "-m", `add ${name}`);
+  }
+
+  beforeEach(() => {
+    repo = mkdtempSync(path.join(os.tmpdir(), "assess-landing-"));
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "T");
+    commitFile("README.md", "start\n");
+    git("checkout", "-q", "-b", "wave");
+    commitFile("db/migrations/1.sql", "CREATE TABLE a (id int);\n");
+  });
+
+  afterEach(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  test("names what the branch brings, not what only trunk has", async () => {
+    git("checkout", "-q", "main");
+    commitFile("db/migrations/0.sql", "CREATE TABLE b (id int);\n");
+    expect(await findIrreversibleLanding(repo, "main", "wave")).toEqual(["db/migrations/1.sql"]);
+  });
+
+  test("is empty once trunk has the work squashed", async () => {
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--squash", "wave");
+    git("commit", "-q", "-m", "squashed");
+    expect(await findIrreversibleLanding(repo, "main", "wave")).toEqual([]);
+  });
+
+  test("still answers when the branch conflicts with trunk", async () => {
+    commitFile("README.md", "wave\n");
+    git("checkout", "-q", "main");
+    commitFile("README.md", "trunk\n");
+    expect(await findIrreversibleLanding(repo, "main", "wave")).toEqual(["db/migrations/1.sql"]);
   });
 });

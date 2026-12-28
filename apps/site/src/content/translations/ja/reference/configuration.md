@@ -2,7 +2,7 @@
 title: 設定リファレンス
 description: emet.config.json のすべてのキーについて、既定値と意味を説明します。
 seoTitle: emet の設定リファレンス
-sourceHash: d7898e480f2f3bed
+sourceHash: 453798394cbe424c
 ---
 
 `emet.config.json` のすべてのキーを、既定値と意味とともに示します。信頼できる情報源は [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json) です。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。[README](../../README.md) に戻る。
@@ -229,6 +229,7 @@ Claude Code ホストにおけるロールごとのモデルとエフォート�
 - `unit`（既定は `spec`）: `spec` は各ウェーブを `emet spec-branch integrate` でブランチ `spec/<id>` に統合し、`emet spec-branch land` でスペックを 1 回だけランディングします。`wave` は従来どおり各ウェーブを単独でランディングします。それ以外の値は `"landing.unit" must be one of spec|wave` というエラーで読み込みに失敗します。`spec` には Claude Code の設定（emet のキーではなくハーネスの設定）で `worktree.baseRef: "head"` が必要で、`emet preflight` と `emet doctor` が確認します。[ADR-0037](../adr/0037-landing-per-spec.md) を参照してください。
 - `specMergeMethod`（既定は `merge`）: スペックの PR をどのようにマージするか。`merge`、`squash`、`rebase` のいずれかです。`merge` はウェーブごとに 1 つのマージコミットを残すので、ウェーブを取り消せます。`squash` と `rebase` はマージコミットを許可しないトランクに向いていますが、その取り消しができなくなります。`pr.mergeMethod` は無視されます。リポジトリの設定またはトランクのルールセットが選んだ方法を許可していない場合、`emet doctor` が警告します。
 - `pushSpecBranch`（既定は `true`）: `emet spec-branch integrate` のたびに、PR を開かずに `spec/<id>` をプッシュします。最終ランディングまでブランチをローカルに置くには `false` にします。
+- `holdIrreversible`（デフォルト `true`）: マイグレーションのパスやデータを破壊する SQL を含む変更は、CI がグリーンでもランディングを人に委ねます。PR は開いたまま残り、該当ファイルが示され、promote はスキップされます。人が PR をマージすることで承認します。`unit` が `spec` の場合、ウェーブは引き続き統合され、最後のランディングだけが待機します。`unit` が `wave` の場合はゲートが停止します。`mode` が `merge` の場合、`emet land` は `--allow-irreversible` なしでは拒否します。`false` にすると、こうした変更も他の変更と同じようにランディングします。
 
 ## tracker
 
@@ -345,14 +346,14 @@ emet config set landing.mode=merge       # validated against the catalog and the
 emet config set landing.mode=merge --dry-run
 ```
 
-| メニューのセクション | キー                                                                                                                                                                 |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracker              | [`tracker.kind`](#tracker)                                                                                                                                           |
-| Branches             | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
-| Landing              | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
-| Self-check           | [`commands.selfCheck`](#commands)                                                                                                                                    |
-| Schema               | [`schema.ownedPaths`](#schema)                                                                                                                                       |
-| Concurrency          | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+| メニューのセクション | キー                                                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tracker              | [`tracker.kind`](#tracker)                                                                                                                                                                                   |
+| Branches             | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                                                              |
+| Landing              | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`landing.holdIrreversible`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check           | [`commands.selfCheck`](#commands)                                                                                                                                                                            |
+| Schema               | [`schema.ownedPaths`](#schema)                                                                                                                                                                               |
+| Concurrency          | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                                                                       |
 
 リスト値は `config set` にカンマ区切りで渡します。たとえば `commands.selfCheck="bun run check,bun run test"` です。カタログまたは設定ローダーが拒否した値は `2` で終了し、許可される値を列挙して、何も書き込みません。
 

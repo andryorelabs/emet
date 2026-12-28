@@ -2,7 +2,7 @@
 title: Riferimento della configurazione
 description: Ogni chiave di emet.config.json con il suo valore predefinito e il suo significato.
 seoTitle: Riferimento della configurazione di emet
-sourceHash: d7898e480f2f3bed
+sourceHash: 453798394cbe424c
 ---
 
 Ogni chiave di `emet.config.json`, con il suo valore predefinito e il suo significato. La fonte di verità è [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json). I termini seguono [GLOSSARY.md](../../GLOSSARY.md). Torna al [README](../../README.md).
@@ -229,6 +229,7 @@ Letto solo quando `agentHost` è `"codex"`. Tutte le chiavi sono facoltative. Lo
 - `unit` (predefinito `spec`): `spec` integra ogni ondata nel branch `spec/<id>` con `emet spec-branch integrate` e fa atterrare la spec una volta con `emet spec-branch land`; `wave` fa atterrare ogni ondata da sola, come prima. Qualsiasi altro valore fallisce al caricamento con `"landing.unit" must be one of spec|wave`. `spec` richiede `worktree.baseRef: "head"` nelle impostazioni di Claude Code (un'impostazione dell'harness, non una chiave di emet), che `emet preflight` ed `emet doctor` verificano. Vedi [ADR-0037](../adr/0037-landing-per-spec.md).
 - `specMergeMethod` (predefinito `merge`): come viene unita la PR della spec: `merge`, `squash` o `rebase`. `merge` mantiene un merge commit per ondata, quindi un'ondata può essere annullata con un revert; `squash` e `rebase` si adattano a un trunk che non consente merge commit, al prezzo di quel revert. Ignora `pr.mergeMethod`. `emet doctor` avvisa quando le impostazioni del repository o il ruleset del trunk non consentono il metodo scelto.
 - `pushSpecBranch` (predefinito `true`): fa push di `spec/<id>` dopo ogni `emet spec-branch integrate`, senza aprire una PR. Imposta `false` per tenere il branch locale fino al landing finale.
+- `holdIrreversible` (predefinito `true`): una modifica con un percorso di migrazione o SQL che distrugge dati lascia l'atterraggio a una persona, anche con la CI verde: la PR resta aperta, il file viene indicato e la promozione viene saltata. Una persona la approva facendo il merge della PR. Con `unit` `spec`, le ondate continuano a integrarsi e attende solo l'atterraggio finale; con `unit` `wave`, il gate si ferma; con `mode` `merge`, `emet land` rifiuta senza `--allow-irreversible`. Imposta `false` per far atterrare queste modifiche come tutte le altre.
 
 ## tracker
 
@@ -345,14 +346,14 @@ emet config set landing.mode=merge       # validated against the catalog and the
 emet config set landing.mode=merge --dry-run
 ```
 
-| Sezione del menu | Chiavi                                                                                                                                                               |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracker          | [`tracker.kind`](#tracker)                                                                                                                                           |
-| Branches         | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
-| Landing          | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
-| Self-check       | [`commands.selfCheck`](#commands)                                                                                                                                    |
-| Schema           | [`schema.ownedPaths`](#schema)                                                                                                                                       |
-| Concurrency      | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+| Sezione del menu | Chiavi                                                                                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tracker          | [`tracker.kind`](#tracker)                                                                                                                                                                                   |
+| Branches         | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                                                              |
+| Landing          | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`landing.holdIrreversible`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check       | [`commands.selfCheck`](#commands)                                                                                                                                                                            |
+| Schema           | [`schema.ownedPaths`](#schema)                                                                                                                                                                               |
+| Concurrency      | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                                                                       |
 
 I valori di lista vanno a `config set` separati da virgole, per esempio `commands.selfCheck="bun run check,bun run test"`. Un valore che il catalogo o il loader della configurazione rifiuta esce con `2`, elenca i valori ammessi e non scrive nulla.
 

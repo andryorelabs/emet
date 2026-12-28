@@ -46,13 +46,23 @@ function makeHolder(overrides: Partial<SlotHolder> = {}): SlotHolder {
 }
 
 describe("checkBackgroundBashInWorktree", () => {
-  test("denies a backgrounded Bash call from inside an agent worktree", () => {
+  test("allows a Claude worker to background Bash", () => {
     const input: PreToolUseHookInput = {
       tool_name: "Bash",
       cwd: "/repo/.claude/worktrees/agent-abc",
       tool_input: { run_in_background: true },
     };
-    expect(checkBackgroundBashInWorktree(input).decision).toBe("deny");
+    expect(checkBackgroundBashInWorktree(input)).toEqual({ decision: "allow" });
+  });
+
+  test("denies a backgrounded Bash call from a Codex worker worktree", () => {
+    const input: PreToolUseHookInput = {
+      tool_name: "Bash",
+      cwd: "/repo/.emet/worktrees/agent-abc",
+      tool_input: { run_in_background: true },
+    };
+    const verdict = checkBackgroundBashInWorktree(input, "codex");
+    expect(verdict.decision === "deny" ? verdict.reason : "").toMatch(/Codex/);
   });
 
   test("allows a foreground Bash call from inside an agent worktree", () => {
@@ -195,6 +205,20 @@ describe("hasLiveSiblingRun", () => {
 });
 
 describe("checkCodeReviewFanoutWithSiblingRun", () => {
+  test("the denial names the bundled /code-review medium", async () => {
+    const verdict = await checkCodeReviewFanoutWithSiblingRun(
+      { tool_name: "Skill", tool_input: { skill: "code-review" } },
+      111,
+      () =>
+        Promise.resolve([
+          { index: 0, holder: makeHolder({ anchorPid: 777 }), verdict: "live" as const },
+        ]),
+    );
+    const reason = verdict.decision === "deny" ? verdict.reason : "";
+    expect(reason).toContain("`/code-review medium`");
+    expect(reason).not.toContain("--level");
+  });
+
   test("denies code-review when a live sibling run holds a slot", async () => {
     const input: PreToolUseHookInput = { tool_name: "Skill", tool_input: { skill: "code-review" } };
     const entries = [
@@ -277,6 +301,13 @@ const eventDeps = (
   now: () => new Date("2026-11-03T00:00:00.000Z"),
   ...overrides,
 });
+
+function writeTranscript(directory: string, backgroundTaskId: string): string {
+  const transcript = path.join(directory, "agent-a1.jsonl");
+  const line = { type: "user", toolUseResult: { backgroundTaskId } };
+  writeFileSync(transcript, `not json\n${JSON.stringify(line)}\n`);
+  return transcript;
+}
 
 describe("stop hooks", () => {
   const worktreeCwd = "/repo/.claude/worktrees/agent-abc";
@@ -468,6 +499,52 @@ describe("stop hooks", () => {
       subagentDeps(0, []),
     );
     expect(backgrounded.decision).toBe("block");
+  });
+
+  test("a worker waiting on its own background command is neither blocked nor recorded", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "emet-guard-wait-"));
+    try {
+      const waiting: StopHookInput = {
+        cwd: worktreeCwd,
+        agent_transcript_path: writeTranscript(root, "bown123"),
+        background_task_ids: ["bother", "bown123"],
+      };
+      expect(await checkSubagentStop(waiting, subagentDeps(0, []))).toEqual({ decision: "allow" });
+      const written: unknown[] = [];
+      await recordCompletionEvent(
+        "SubagentStop",
+        waiting,
+        { decision: "allow" },
+        eventDeps(written),
+      );
+      expect(written).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("background tasks of the parent session do not excuse a worker", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "emet-guard-wait-"));
+    try {
+      const sibling: StopHookInput = {
+        cwd: worktreeCwd,
+        agent_transcript_path: writeTranscript(root, "bown123"),
+        background_task_ids: ["bother"],
+      };
+      expect((await checkSubagentStop(sibling, subagentDeps(0, []))).decision).toBe("block");
+      const unreadable = { ...sibling, agent_transcript_path: path.join(root, "missing.jsonl") };
+      expect((await checkSubagentStop(unreadable, subagentDeps(0, []))).decision).toBe("block");
+      const written: unknown[] = [];
+      await recordCompletionEvent(
+        "SubagentStop",
+        sibling,
+        { decision: "allow" },
+        eventDeps(written),
+      );
+      expect(written).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("Stop blocks on a held claim alone", async () => {

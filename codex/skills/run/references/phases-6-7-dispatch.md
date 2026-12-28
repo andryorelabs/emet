@@ -25,7 +25,9 @@ that didn't clean up after itself, any remaining `TODO(emet):` marker in
 (the mattpocock-skills plugin always, `gh` for a `github` tracker, the Linear
 MCP server for a `linear` tracker), and it fails when HEAD is not
 `<remote>/<trunk>` (local `<trunk>` in `landing.mode: merge`) or a descendant of
-it, naming the current branch and the fix command. It also fails while
+it, naming the current branch and the fix command. With `landing.unit: spec`,
+once `spec/<spec-id>` exists, it also fails unless HEAD is at its tip, and prints
+`git switch --detach spec/<spec-id>`. It also fails while
 Phase 5's `GLOSSARY.md`/`docs/adr/` edits differ from trunk, so Phase 6
 refuses to dispatch until they are landed.
 Fix whatever it flags before dispatching;
@@ -133,11 +135,7 @@ all fell back to `grep` + full `Read` and blew past the context-budget
 targets above when this was left as a "prefer grep" aside instead of a named
 command — see `references/incidents.md`).
 
-Do **not** instruct workers to use `LSP`: it never reaches a worker
-(`references/incidents.md`). A worker that needs a real `findReferences`
-can ask the coordinator with `emet ask` (you). Workers also never dispatch agents of their own, and
-never background `Bash` (no completion notification reaches them); the
-worker prompt states both.
+A Codex worker has no `LSP` and searches with `rg`. A worker that needs a decision asks the coordinator with `emet ask`. Workers never dispatch agents of their own, and never background `Bash` (no completion notification reaches them); the worker prompt states both.
 
 The coordinator spawns no agents either: it runs quick read-only lookups itself in the shell, and treats a worker whose JSONL has stopped growing as stalled (`emet usage --stalled`).
 

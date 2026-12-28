@@ -53,12 +53,17 @@ async function integrateWave(wave: number, tickets: string, file = `w${wave}.txt
   expect(result.code).toBe(0);
 }
 
-function writeConfig(landing: Record<string, unknown>, trackerKind?: string): void {
+function writeConfig(
+  landing: Record<string, unknown>,
+  trackerKind?: string,
+  autoMerge = true,
+): void {
   writeFileSync(
     path.join(repo, "emet.config.json"),
     JSON.stringify({
       version: 1,
       landing: { pushSpecBranch: false, ...landing },
+      pr: { autoMerge },
       ...(trackerKind === undefined ? {} : { tracker: { kind: trackerKind } }),
     }),
   );
@@ -255,6 +260,25 @@ describe("land in merge mode", () => {
     expect(readJournalSegments().events.some((event) => event.kind === "spec.land")).toBe(true);
   });
 
+  test("refuses and leaves both branches untouched when trunk sets pr.autoMerge off", async () => {
+    writeConfig({ mode: "merge" }, undefined, false);
+    await runCapturing(["ensure", "--spec", "7"]);
+    await integrateWave(1, "a");
+    commitFile("trunk.txt", "trunk\n");
+    writeFileSync(
+      path.join(repo, "emet.config.json"),
+      JSON.stringify({ version: 1, landing: { mode: "merge" }, pr: { autoMerge: true } }),
+    );
+    const trunk = git(repo, "rev-parse", "main");
+    const tip = git(repo, "rev-parse", "spec/7");
+    const result = await runCapturing(["land", "--spec", "7"]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("pr.autoMerge is off");
+    expect(result.err).toContain("config in this checkout differs from main");
+    expect(git(repo, "rev-parse", "main")).toBe(trunk);
+    expect(git(repo, "rev-parse", "spec/7")).toBe(tip);
+  });
+
   test("refuses when no wave is integrated", async () => {
     writeConfig({ mode: "merge" });
     await runCapturing(["ensure", "--spec", "7"]);
@@ -286,6 +310,8 @@ async function landWithStub(
   checksExit = 0,
   listExit = 0,
   specMergeMethod?: string,
+  autoMerge = true,
+  beforeLand: () => void = () => undefined,
 ): Promise<{ calls: string; code: number; err: string }> {
   const remote = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-speclanding-remote-")));
   const binDirectory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-speclanding-bin-")));
@@ -298,26 +324,38 @@ async function landWithStub(
         ...(specMergeMethod === undefined ? {} : { specMergeMethod }),
       },
       trackerKind,
+      autoMerge,
     );
     git(repo, "remote", "add", "origin", remote);
     git(repo, "push", "-q", "origin", "main");
     git(repo, "fetch", "-q", "origin");
     const callsFile = path.join(binDirectory, "calls.log");
+    writeFileSync(callsFile, "");
     const stub = path.join(binDirectory, "gh");
     writeFileSync(
       stub,
-      `#!/bin/sh\nprintf '%s\\n---\\n' "$*" >> "${callsFile}"\nif [ "$1 $2" = "pr list" ]; then echo '${existingUrl}'; exit ${listExit}; fi\nif [ "$1 $2" = "pr create" ]; then echo https://github.com/o/r/pull/9; fi\nif [ "$1 $2" = "pr view" ]; then echo '${checksExit === 0 ? PASSING_ROLLUP : FAILING_ROLLUP}'; fi\n`,
+      `#!/bin/sh\nprintf '%s\\n---\\n' "$*" >> "${callsFile}"\ncase "$*" in *"--base main"*) ;; *"--base "*) [ "$2" = list ]; exit $?;; esac\nif [ "$1 $2" = "pr list" ]; then echo '${existingUrl}'; exit ${listExit}; fi\nif [ "$1 $2" = "pr create" ]; then echo https://github.com/o/r/pull/9; fi\nif [ "$1 $2" = "pr view" ]; then echo '${checksExit === 0 ? PASSING_ROLLUP : FAILING_ROLLUP}'; fi\n`,
     );
     chmodSync(stub, 0o755);
     process.env.PATH = `${binDirectory}:${originalPath ?? ""}`;
     await runCapturing(["ensure", "--spec", "7"]);
     await integrateWave(1, "feat-01");
+    beforeLand();
     const result = await runCapturing(["land", "--spec", "7"]);
     return { calls: readFileSync(callsFile, "utf8"), code: result.code, err: result.err };
   } finally {
     rmSync(remote, { recursive: true, force: true });
     rmSync(binDirectory, { recursive: true, force: true });
   }
+}
+
+function commitPolicy(branch: string, trunk: string): void {
+  git(repo, "checkout", "-q", "-B", branch, "main");
+  writeFileSync(
+    path.join(repo, "emet.config.json"),
+    JSON.stringify({ version: 1, repo: { trunk }, pr: { autoMerge: true } }),
+  );
+  git(repo, "commit", "-q", "-am", `policy of ${branch}`);
 }
 
 describe("land in pr mode edge cases", () => {
@@ -351,6 +389,60 @@ describe("land in pr mode edge cases", () => {
     expect(code).toBe(0);
     expect(calls).toContain("pr merge https://github.com/o/r/pull/9 --squash");
     expect(calls).not.toContain("--merge");
+  });
+
+  test("a base with pr.autoMerge off opens the PR and leaves it, whatever the checkout says", async () => {
+    const { calls, code, err } = await landWithStub("github", "", 0, 0, undefined, false, () => {
+      git(repo, "checkout", "-q", "spec/7");
+      writeConfig({ mode: "pr" });
+    });
+    expect(code).toBe(1);
+    expect(calls).toContain("pr create");
+    expect(calls).not.toContain("pr merge");
+    expect(err).toContain("https://github.com/o/r/pull/9 stays open");
+    expect(err).toContain("config in this checkout differs from origin/main");
+    expect(readJournalSegments().events.some((event) => event.kind === "spec.land")).toBe(false);
+  });
+
+  test("a checkout trunk that names itself is refused before any PR call", async () => {
+    const openPullRequest = "https://github.com/o/r/pull/5";
+    const { calls, code, err } = await landWithStub(
+      "github",
+      openPullRequest,
+      0,
+      0,
+      undefined,
+      false,
+      () => {
+        commitPolicy("e1", "e1");
+      },
+    );
+    expect(code).toBe(1);
+    expect(err).toContain("origin/main still names itself");
+    expect(calls).toBe("");
+  });
+
+  test("a chain of trunks that ends at the real one is refused before any PR", async () => {
+    const { calls, code, err } = await landWithStub("github", "", 0, 0, undefined, false, () => {
+      commitPolicy("e2", "main");
+      commitPolicy("e1", "e2");
+      commitPolicy("spec-edit", "e1");
+    });
+    expect(code).toBe(1);
+    expect(err).toContain("the config at e2 names origin/main as trunk");
+    expect(calls).toBe("");
+  });
+
+  test("a policy pushed to trunk after the last fetch decides the landing", async () => {
+    const { calls, code } = await landWithStub("github", "", 0, 0, undefined, true, () => {
+      const stale = git(repo, "rev-parse", "origin/main");
+      writeConfig({ mode: "pr" }, "github", false);
+      git(repo, "push", "-q", "origin", "main");
+      git(repo, "update-ref", "refs/remotes/origin/main", stale);
+      git(repo, "reset", "-q", "--hard", stale);
+    });
+    expect(code).toBe(1);
+    expect(calls).not.toContain("pr merge");
   });
 
   test("a rerun reuses the open PR instead of creating a second one", async () => {
@@ -451,5 +543,157 @@ describe("waitForSpecChecks", () => {
       (error: unknown) => String(error),
     );
     expect(outcome).toMatch(/ended timeout/);
+  });
+});
+
+describe("land with an irreversible change in merge mode", () => {
+  const migration = "0001_migration.sql";
+
+  test("refuses and names the file, then lands with --allow-irreversible", async () => {
+    writeConfig({ mode: "merge" });
+    await runCapturing(["ensure", "--spec", "7"]);
+    await integrateWave(1, "a", migration);
+    const before = git(repo, "rev-parse", "main");
+    const refused = await runCapturing(["land", "--spec", "7"]);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain(migration);
+    expect(refused.err).toContain("--allow-irreversible");
+    expect(git(repo, "rev-parse", "main")).toBe(before);
+    const landed = await runCapturing(["land", "--spec", "7", "--allow-irreversible"]);
+    expect(landed.code).toBe(0);
+    expect(git(repo, "ls-files", migration)).toBe(migration);
+  });
+
+  test("lands without the flag when trunk turns the hold off", async () => {
+    writeConfig({ mode: "merge", holdIrreversible: false });
+    await runCapturing(["ensure", "--spec", "7"]);
+    await integrateWave(1, "a", migration);
+    expect((await runCapturing(["land", "--spec", "7"])).code).toBe(0);
+  });
+});
+
+function landEvents(): { origin: string; tickets: unknown }[] {
+  return readJournalSegments()
+    .events.filter((event) => event.kind === "spec.land")
+    .map((event) => ({ origin: event.origin, tickets: event.data.tickets }));
+}
+
+describe("land with an irreversible change in pr mode", () => {
+  const migration = "0001_migration.sql";
+  const url = "https://github.com/o/r/pull/9";
+  let remote = "";
+  let binDirectory = "";
+
+  function calls(): string {
+    return readFileSync(path.join(binDirectory, "calls.log"), "utf8");
+  }
+
+  function setMergedPullRequests(lines: string): void {
+    writeFileSync(path.join(binDirectory, "merged"), lines);
+  }
+
+  /** Merges the PR as GitHub does: on the remote, without touching local trunk. */
+  function mergeOnRemote(...method: string[]): string {
+    const tip = git(repo, "rev-parse", "spec/7");
+    git(repo, "checkout", "-q", "-B", "person", "origin/main");
+    git(repo, "merge", "-q", ...method, "spec/7");
+    if (method.includes("--squash")) git(repo, "commit", "-q", "-m", "squashed");
+    git(repo, "push", "-q", "origin", "person:main");
+    git(repo, "checkout", "-q", "main");
+    setMergedPullRequests(`${tip} ${url}\n`);
+    return tip;
+  }
+
+  async function setUp(landing: Record<string, unknown> = {}): Promise<void> {
+    writeConfig({ mode: "pr", ...landing }, "github");
+    git(repo, "remote", "add", "origin", remote);
+    git(repo, "push", "-q", "origin", "main");
+    git(repo, "fetch", "-q", "origin");
+    await runCapturing(["ensure", "--spec", "7"]);
+    await integrateWave(1, "101");
+    await integrateWave(2, "102", migration);
+  }
+
+  beforeEach(() => {
+    remote = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-speclanding-remote-")));
+    binDirectory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "emet-speclanding-bin-")));
+    git(remote, "init", "-q", "--bare", "-b", "main");
+    setMergedPullRequests("");
+    const stub = path.join(binDirectory, "gh");
+    writeFileSync(
+      stub,
+      `#!/bin/sh\nprintf '%s\\n---\\n' "$*" >> "${binDirectory}/calls.log"\ncase "$*" in\n*"--state merged"*) cat "${binDirectory}/merged";;\n"pr create"*) echo ${url};;\n"pr view"*) echo '${PASSING_ROLLUP}';;\nesac\n`,
+    );
+    chmodSync(stub, 0o755);
+    process.env.PATH = `${binDirectory}:${originalPath ?? ""}`;
+  });
+
+  afterEach(() => {
+    rmSync(remote, { recursive: true, force: true });
+    rmSync(binDirectory, { recursive: true, force: true });
+  });
+
+  test("leaves the green PR open, exits 0, says held and names the file", async () => {
+    await setUp();
+    const result = await runCapturing(["land", "--spec", "7"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toMatchObject({
+      pullRequest: url,
+      held: true,
+      irreversible: [migration],
+    });
+    expect(result.err).toContain("held");
+    expect(result.err).toContain(migration);
+    expect(calls()).toContain(`- \`${migration}\``);
+    expect(calls()).toContain("pr view");
+    expect(calls()).not.toContain("pr merge");
+    expect(landEvents()).toEqual([]);
+  });
+
+  test("merges as before when trunk turns the hold off", async () => {
+    await setUp({ holdIrreversible: false });
+    const result = await runCapturing(["land", "--spec", "7"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).not.toHaveProperty("held");
+    expect(calls()).toContain(`pr merge ${url} --merge`);
+  });
+
+  test.each([
+    ["a merge commit", ["--no-ff", "-m", "merged"], false],
+    ["a merge commit, after a sync", ["--no-ff", "-m", "merged"], true],
+    ["a squash", ["--squash"], false],
+    ["a squash, after a sync", ["--squash"], true],
+  ])("a PR a person merged with %s counts as landed once", async (_name, method, synced) => {
+    await setUp();
+    await runCapturing(["land", "--spec", "7"]);
+    const tip = mergeOnRemote(...method);
+    if (synced) {
+      git(repo, "fetch", "-q", "origin");
+      expect((await runCapturing(["sync", "--spec", "7"])).code).toBe(0);
+    }
+    for (const attempt of [1, 2]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the second run must see what the first one wrote
+      const result = await runCapturing(["land", "--spec", "7"]);
+      expect({ attempt, code: result.code }).toEqual({ attempt, code: 0 });
+      expect(JSON.parse(result.out)).toMatchObject({
+        alreadyMerged: true,
+        pullRequest: url,
+        tickets: ["101", "102"],
+        tip,
+      });
+    }
+    expect(landEvents()).toEqual([{ origin: "human", tickets: ["101", "102"] }]);
+    expect(calls().match(/pr create/g)).toHaveLength(1);
+  });
+
+  test("a wave integrated after a merged partial landing is still landed", async () => {
+    await setUp({ holdIrreversible: false });
+    await runCapturing(["land", "--spec", "7", "--partial"]);
+    mergeOnRemote("--no-ff", "-m", "merged");
+    await integrateWave(3, "103");
+    const result = await runCapturing(["land", "--spec", "7"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toMatchObject({ tickets: ["103"] });
+    expect(calls().match(/pr create/g)).toHaveLength(2);
   });
 });

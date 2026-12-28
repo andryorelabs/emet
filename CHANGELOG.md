@@ -8,6 +8,26 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-27
+
+### Added
+
+- `/emet:run` proposes a route for the user to pick, and `--direct` is a quick run the coordinator implements itself, with the same approval, verify, review, gate and landing.
+- `landing.holdIrreversible` (default `true`): a migration path or data-destroying SQL leaves the landing for a person. `land` and `spec-branch land` accept `--allow-irreversible`.
+- `emet review --reject <id> --why` marks a finding rejected, which no longer blocks and is counted apart.
+- `emet usage --stalled` reports a worker that repeats one tool call and result 8 times in a row, and `emet review-package` refuses added merge conflict markers.
+
+### Changed
+
+- `gate`, `assess`, `land`, `spec-branch land`, `chain` and `self-check` read their policy from the trunk, not from the branch being landed.
+- `emet assess` answers `high` for changes to emet config, hooks, agent standards, lint, type or test config and package scripts, and for weakened tests. Above `passive`, the gate needs a review ledger for the reviewed commit.
+- Claude workers may use background Bash; Codex workers may not.
+
+### Fixed
+
+- `emet metrics` and `emet usage` count each API message once, and `metrics` includes coordinator and reviewer cost.
+- `emet preflight` fails when HEAD is behind the spec branch and prints the command that fixes it, and the guard counts worker commits against the configured trunk.
+
 ## [0.26.0] - 2026-12-24
 
 ### Added
@@ -740,7 +760,8 @@ and this project adheres to
 - Per-repo configuration through `forge.config.json`.
 - `install.sh`, which installs the CLI, command and agents.
 
-[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/andryorelabs/emet/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/andryorelabs/emet/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/andryorelabs/emet/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/andryorelabs/emet/compare/v0.23.1...v0.24.0

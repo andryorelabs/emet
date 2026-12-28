@@ -1,11 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
-import { DEFERRED_LABEL, decide, isEnvFault, type GateInput } from "./gate";
+import { decide, isEnvFault, run, type GateInput } from "./gate";
 
 const clean: GateInput = {
   verifyOk: true,
   tier: "medium",
   openFindings: [],
+  evidenceGap: null,
   reviewRoundsUsed: 1,
   reviewRoundsCap: 2,
   ci: "pass",
@@ -22,6 +26,7 @@ const clean: GateInput = {
   wavesRemaining: 0,
   landingUnit: "wave",
   fullSuiteConfigured: false,
+  irreversible: [],
 };
 
 describe("isEnvFault", () => {
@@ -59,11 +64,20 @@ describe("decide", () => {
   test("exhausted ticket is deferred with the label", () => {
     const result = decide({ ...clean, verifyOk: false, attemptsUsed: 2 });
     expect(result.decision).toBe("defer");
-    expect(result.label).toBe(DEFERRED_LABEL);
+    expect(result.label).toBe("emet:deferred");
   });
 
   test("missing verify record holds", () => {
     expect(decide({ ...clean, verifyOk: null }).decision).toBe("hold");
+  });
+
+  test("a gap in the review evidence holds a ticket that is otherwise clean", () => {
+    const result = decide({ ...clean, evidenceGap: "no review ledger", autoChain: true });
+    expect(result).toEqual({
+      decision: "hold",
+      reasons: ["no review ledger"],
+      chargeAttempt: false,
+    });
   });
 
   test("open blocker holds while rounds remain, stops at the cap", () => {
@@ -182,9 +196,6 @@ describe("decide", () => {
 
 describe("gate attempt persistence", () => {
   test("run() records a charged attempt and eventually defers", async () => {
-    const { mkdtempSync, mkdirSync, writeFileSync, readFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const path = await import("node:path");
     const root = mkdtempSync(path.join(tmpdir(), "gate-"));
     const runDir = path.join(root, ".emet", "runs", "r1");
     mkdirSync(path.join(runDir, "verify"), { recursive: true });
@@ -195,7 +206,6 @@ describe("gate attempt persistence", () => {
     const originalLog = console.log;
     console.log = (line: string) => void logs.push(line);
     try {
-      const { run } = await import("./gate");
       await run(["CLA-1", "--run", "r1"]);
       expect(JSON.parse(logs[0] ?? "")).toMatchObject({ decision: "hold" });
       expect(
@@ -210,9 +220,6 @@ describe("gate attempt persistence", () => {
 
 describe("gate on a legacy-only run dir", () => {
   test("run() reads and writes run state under .forge when .emet is absent", async () => {
-    const { mkdtempSync, mkdirSync, writeFileSync, readFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const path = await import("node:path");
     const root = mkdtempSync(path.join(tmpdir(), "gate-"));
     const runDir = path.join(root, ".forge", "runs", "r1");
     mkdirSync(path.join(runDir, "verify"), { recursive: true });
@@ -223,7 +230,6 @@ describe("gate on a legacy-only run dir", () => {
     const originalLog = console.log;
     console.log = (line: string) => void logs.push(line);
     try {
-      const { run } = await import("./gate");
       await run(["CLA-1", "--run", "r1"]);
       expect(JSON.parse(logs[0] ?? "")).toMatchObject({ decision: "hold" });
       expect(
@@ -242,7 +248,6 @@ async function runGateIn(root: string): Promise<void> {
   const originalLog = console.log;
   console.log = () => undefined;
   try {
-    const { run } = await import("./gate");
     await run(["CLA-1", "--run", "r1"]);
   } finally {
     console.log = originalLog;
@@ -250,10 +255,7 @@ async function runGateIn(root: string): Promise<void> {
   }
 }
 
-async function makeRoot(): Promise<string> {
-  const { mkdtempSync, mkdirSync, realpathSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const path = await import("node:path");
+function makeRoot(): string {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-phase-")));
   const runDir = path.join(root, ".emet", "runs", "r1");
   mkdirSync(path.join(runDir, "verify"), { recursive: true });
@@ -264,15 +266,13 @@ async function makeRoot(): Promise<string> {
 describe("gate phase file", () => {
   test("writes the checking phase", async () => {
     const { readPhase } = await import("./phase");
-    const root = await makeRoot();
+    const root = makeRoot();
     await runGateIn(root);
     expect(readPhase(root)?.phase).toBe("checking");
   });
 
   test("an unwritable phase file does not change the exit code", async () => {
-    const { mkdirSync } = await import("node:fs");
-    const path = await import("node:path");
-    const root = await makeRoot();
+    const root = makeRoot();
     mkdirSync(path.join(root, ".emet", "phase.json"), { recursive: true });
     const previousExit = process.exitCode;
     await runGateIn(root);
@@ -321,5 +321,138 @@ describe("pre-existing and user option findings", () => {
   test("a userOption finding holds under onHold stop", () => {
     const openFindings = [{ severity: "nit" as const, kind: "patch" as const, userOption: "S2" }];
     expect(decide({ ...clean, onHold: "stop", openFindings }).decision).toBe("hold");
+  });
+});
+
+describe("irreversible changes", () => {
+  const held = { ...clean, irreversible: ["db/migrations/1.sql"] };
+
+  test("unit wave stops a clean ticket and names the file, even with waves left", () => {
+    const result = decide({ ...held, autoChain: true, integration: "pass", wavesRemaining: 2 });
+    expect(result.decision).toBe("stop");
+    expect(result.reasons.join(" ")).toContain("db/migrations/1.sql");
+  });
+
+  test("unit spec leaves the hold to the final landing", () => {
+    expect(decide({ ...held, landingUnit: "spec" }).decision).toBe("merge");
+  });
+
+  test("a red check is reported before the hold", () => {
+    expect(decide({ ...held, ci: "fail" }).decision).toBe("hold");
+  });
+});
+
+async function runGate(): Promise<{ out: string; err: string }> {
+  const log = spyOn(console, "log").mockImplementation(() => undefined);
+  const error = spyOn(console, "error").mockImplementation(() => undefined);
+  await run(["CLA-1", "--run", "r1", "--ci", "pass"]);
+  const out = log.mock.calls.map((call) => String(call[0])).join("\n");
+  const err = error.mock.calls.map((call) => String(call[0])).join("\n");
+  log.mockRestore();
+  error.mockRestore();
+  process.exitCode = 0;
+  return { out, err };
+}
+
+describe("irreversible changes from the repository", () => {
+  let root = "";
+  let previousDirectory = "";
+  let previousStateDir: string | undefined;
+
+  function git(...args: string[]): string {
+    const result = Bun.spawnSync(["git", "-C", root, ...args]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout.toString().trim();
+  }
+
+  function write(name: string, content: string): void {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), content);
+  }
+
+  function commitFile(name: string, content: string): void {
+    write(name, content);
+    git("add", name);
+    git("commit", "-q", "-m", `add ${name}`);
+  }
+
+  function setUp(holdIrreversible: boolean): void {
+    commitFile(
+      "emet.config.json",
+      JSON.stringify({ version: 1, landing: { unit: "wave", holdIrreversible } }),
+    );
+    git("checkout", "-q", "-b", "wave");
+  }
+
+  function recordEvidence(irreversible: unknown): void {
+    const head = git("rev-parse", "HEAD");
+    const base = git("rev-parse", "main");
+    write(".emet/runs/r1/verify/CLA-1.json", JSON.stringify({ ok: true }));
+    write(
+      ".emet/runs/r1/assess.json",
+      JSON.stringify({ tier: "medium", head, base, irreversible }),
+    );
+    write(
+      ".emet/review/CLA-1.json",
+      JSON.stringify({ rounds: 1, fixRounds: 0, head, base, findings: [] }),
+    );
+  }
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-held-")));
+    previousDirectory = process.cwd();
+    previousStateDir = process.env.EMET_STATE_DIR;
+    process.env.EMET_STATE_DIR = path.join(root, ".emet", "state");
+    process.chdir(root);
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "T");
+  });
+
+  afterEach(() => {
+    process.chdir(previousDirectory);
+    if (previousStateDir === undefined) delete process.env.EMET_STATE_DIR;
+    else process.env.EMET_STATE_DIR = previousStateDir;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("stops on the files the assess record names", async () => {
+    setUp(true);
+    commitFile("src/app.ts", "export const a = 1;\n");
+    recordEvidence(["src/reset.ts"]);
+    const { out } = await runGate();
+    expect(out).toContain('"decision":"stop"');
+    expect(out).toContain("src/reset.ts");
+  });
+
+  test("stops on a migration the record missed", async () => {
+    setUp(true);
+    commitFile("db/migrations/1.sql", "CREATE TABLE a (id int);\n");
+    recordEvidence([]);
+    const { out } = await runGate();
+    expect(out).toContain('"decision":"stop"');
+    expect(out).toContain("db/migrations/1.sql");
+  });
+
+  test("merges when trunk turns the hold off", async () => {
+    setUp(false);
+    commitFile("db/migrations/1.sql", "CREATE TABLE a (id int);\n");
+    recordEvidence(["db/migrations/1.sql"]);
+    expect((await runGate()).out).toContain('"decision":"merge"');
+  });
+
+  test("a held change a person merged no longer stops", async () => {
+    setUp(true);
+    commitFile("db/migrations/1.sql", "CREATE TABLE a (id int);\n");
+    recordEvidence(["db/migrations/1.sql"]);
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--no-ff", "-m", "merged by a person", "wave");
+    expect((await runGate()).out).toContain('"decision":"merge"');
+  });
+
+  test("a record without a file list is malformed", async () => {
+    setUp(true);
+    recordEvidence(undefined);
+    expect((await runGate()).err).toContain("malformed assess record");
   });
 });

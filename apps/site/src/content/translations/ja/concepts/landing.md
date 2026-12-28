@@ -2,7 +2,7 @@
 title: ランディング
 description: スペックがどのようにランディングするかを説明します。デフォルトは 1 つのプルリクエストで、landing.unit を wave にするとウェーブごとになります。
 seoTitle: emet のランディング
-sourceHash: 11d51c9132097b57
+sourceHash: ca8fc2d258ef120b
 ---
 
 スペックがデフォルトで 1 つのプルリクエストとしてどのようにランディングするかを説明します。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。
@@ -26,6 +26,18 @@ sourceHash: 11d51c9132097b57
 ## プルリクエストかローカルマージか
 
 単位とは別に、`landing.mode` が作業をトランクに届ける方法を選びます。`pr` はプルリクエストを開き、`gh` が必要です。`merge` は `emet land` または `emet spec-branch land` でローカルにマージし、プッシュは行わず、リポジトリのセルフチェックコマンドが CI の代わりになります。[ADR-0010](../adr/0010-local-merge-landing.md) を参照してください。
+
+## 取り消せない変更は人を待つ
+
+マイグレーションのパスやデータを破壊する SQL は、コミットを戻しても元に戻せません。そのため `landing.holdIrreversible`(既定は `true`)は、そのようなランディングを人に任せます。
+
+- `landing.unit: spec` では、ウェーブは引き続き統合され、最後のランディングだけが待ちます。プルリクエストは開いたままでファイル名が示され、promote の手順は飛ばされます。
+- `landing.unit: wave` では、ゲートはそのウェーブで停止します。
+- `merge` モードでは、`--allow-irreversible` を渡さない限り `emet land` は拒否します。
+
+保留されたプルリクエストは、マージすることで承認します。キーが `false` なら、このような変更もほかと同じようにランディングします。[ADR-0055](../adr/0055-irreversible-changes-wait-for-a-person.md) を参照してください。
+
+ランディングのコマンドは、このキーとほかのポリシーのキーを[信頼できるベース](review-and-gates.md#policy-comes-from-the-trusted-base)から読みます。trunk が `pr.autoMerge: false` の場合はマージしません。
 
 ## 想定しておくこと
 

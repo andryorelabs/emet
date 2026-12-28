@@ -7,15 +7,22 @@
  * mode pushes the branch and opens one PR merged with
  * `landing.specMergeMethod` (a merge commit by default), or in
  * `merge` mode merges into local trunk with `--no-ff` and never pushes. It
- * journals `spec.land`.
+ * journals `spec.land`. With `pr.autoMerge` off nothing is merged: the PR is
+ * left open, or the local landing refused, for a person.
+ *
+ * An irreversible change waits for a person while `landing.holdIrreversible` is
+ * on: in `pr` mode the PR stays open, the output has `held: true` and names the
+ * files, and the exit code is 0; `merge` mode refuses without
+ * `--allow-irreversible`. Once a person merges the PR, a rerun counts it as landed.
  */
 
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
+import { findIrreversibleLanding } from "./assess";
 import { realGh, waitForChecks, type WaitForChecksDeps } from "./ci";
 import { exitCodes } from "./exit-codes";
-import { appendEvent } from "./journal";
+import { appendEvent, readJournalSegments } from "./journal";
 import { errorMessage } from "./narrow";
 import {
   moveSpecBranch,
@@ -51,7 +58,7 @@ async function requireGit(cwd: string, ...args: string[]): Promise<string> {
 }
 
 async function requireState(context: SpecBranchContext): Promise<SpecBranchState> {
-  const state = await readSpecBranchState(context.root, context.spec);
+  const state = await readSpecBranchState(context.root, context.spec, context.trunk);
   if (state === null) {
     throw new SpecLandingRefusedError(`${specBranchName(context.spec)} does not exist`);
   }
@@ -149,12 +156,20 @@ function landingBody(
   state: SpecBranchState,
   tickets: string[],
   trackerKind: string,
+  irreversible: readonly string[],
 ): string {
   const waves = state.waves.map((entry) => `- wave ${entry.wave}: ${entry.tickets.join(", ")}`);
   return [
     `Spec ${spec}, landed from ${state.branch}.`,
     "",
     ...waves,
+    ...(irreversible.length === 0
+      ? []
+      : [
+          "",
+          "Irreversible change, held for a person to merge:",
+          ...irreversible.map((file) => `- \`${file}\``),
+        ]),
     "",
     ...closesLines(tickets, trackerKind),
   ].join("\n");
@@ -203,13 +218,115 @@ export async function waitForSpecChecks(
   }
 }
 
+interface MergedLanding {
+  readonly pullRequest: string;
+  /** The spec branch commit the merged PR carried. */
+  readonly tip: string;
+  readonly waves: SpecBranchState["waves"];
+}
+
+/** Trunk as it was when `landed` last had it merged in: the ref its waves are counted from. */
+async function trunkBefore(
+  root: string,
+  trunk: string,
+  landed: string,
+): Promise<string | undefined> {
+  const since = await requireGit(root, "rev-list", "--first-parent", trunk, "--not", landed);
+  const oldest = since.split("\n").at(-1);
+  return oldest === undefined || oldest === "" ? undefined : `${oldest}^`;
+}
+
+/**
+ * The merged PR that already put the whole spec branch on trunk, or undefined.
+ * Its head must cover every commit of the branch that is not on trunk, sync
+ * merges aside, so a wave integrated after a partial landing still lands. `gh`
+ * is not asked while trunk has nothing the branch lacks and the two differ.
+ */
+async function findMergedLanding(context: SpecBranchContext): Promise<MergedLanding | undefined> {
+  const { root, spec, config, trunk } = context;
+  const branch = specBranchName(spec);
+  await requireState(context);
+  const contained = await git(root, "merge-base", "--is-ancestor", trunk, branch);
+  const same = await git(root, "diff", "--quiet", trunk, branch, "--");
+  if (contained.exitCode === 0 && same.exitCode !== 0) return undefined;
+  const listed = await runGh(
+    root,
+    "pr",
+    "list",
+    "--base",
+    config.repo.trunk,
+    "--head",
+    branch,
+    "--state",
+    "merged",
+    "--json",
+    "headRefOid,url",
+    "--jq",
+    '.[] | .headRefOid + " " + .url',
+  );
+  for (const line of listed.split("\n")) {
+    const [tip = "", pullRequest = ""] = line.split(" ");
+    if (!/^[0-9a-f]{40,64}$/.test(tip)) continue;
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential on purpose: the newest PR that covers the branch wins
+    const missing = await git(root, "rev-list", "--no-merges", branch, "--not", tip, trunk);
+    if (missing.exitCode !== 0 || missing.stdout !== "") continue;
+    // oxlint-disable-next-line eslint/no-await-in-loop -- runs once, for the PR that matched
+    const base = await trunkBefore(root, trunk, tip);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- runs once, for the PR that matched
+    const state = await readSpecBranchState(root, spec, base);
+    if (state === null || state.waves.length === 0) return undefined;
+    return { pullRequest, tip, waves: state.waves };
+  }
+  return undefined;
+}
+
+function isLandingJournaled(spec: string, tip: string): boolean {
+  return readJournalSegments().events.some(
+    (event) => event.kind === "spec.land" && event.data.spec === spec && event.data.tip === tip,
+  );
+}
+
+/** Reports a landing a person merged; journals it once, however often `land` is rerun. */
+function reportMergedLanding(
+  context: SpecBranchContext,
+  landing: MergedLanding,
+  partial: boolean,
+): void {
+  const { root, spec, config } = context;
+  const { pullRequest, tip, waves } = landing;
+  const summary = {
+    spec,
+    mode: config.landing.mode,
+    partial,
+    tickets: waves.flatMap((entry) => entry.tickets),
+    tip,
+    pullRequest,
+  };
+  if (!isLandingJournaled(spec, tip)) {
+    appendEvent({
+      kind: "spec.land",
+      repo: root,
+      origin: "human",
+      data: { ...summary, waves: waves.map((entry) => entry.wave) },
+    });
+  }
+  console.log(JSON.stringify({ ...summary, alreadyMerged: true }));
+}
+
+interface PullRequestLanding {
+  readonly state: SpecBranchState;
+  readonly title: string;
+  readonly body: string;
+  readonly partial: boolean;
+  /** Leave the PR open once its checks pass. */
+  readonly held: boolean;
+}
+
 async function landByPullRequest(
   context: SpecBranchContext,
-  state: SpecBranchState,
-  title: string,
-  body: string,
-  partial: boolean,
+  landing: PullRequestLanding,
 ): Promise<{ pullRequest: string }> {
+  const { state, title, body, partial, held } = landing;
   const { root, config } = context;
   const pushed = await git(root, "push", config.repo.remote, `${state.branch}:${state.branch}`);
   if (pushed.exitCode !== 0) {
@@ -222,6 +339,8 @@ async function landByPullRequest(
     root,
     "pr",
     "list",
+    "--base",
+    config.repo.trunk,
     "--head",
     state.branch,
     "--state",
@@ -247,7 +366,13 @@ async function landByPullRequest(
           "--body",
           body,
         );
+  if (!config.pr.autoMerge) {
+    throw new SpecLandingRefusedError(
+      `pr.autoMerge is off; ${pullRequest} stays open for a person to merge`,
+    );
+  }
   await waitForSpecChecks(pullRequest, { gh: realGh, sleep: Bun.sleep, now: Date.now });
+  if (held) return { pullRequest };
   await runGh(root, "pr", "merge", pullRequest, `--${config.landing.specMergeMethod}`);
   return { pullRequest };
 }
@@ -302,6 +427,18 @@ async function mainWorktree(cwd: string): Promise<string> {
 export async function runLand(argv: string[], context: SpecBranchContext): Promise<number> {
   try {
     const partial = argv.includes("--partial");
+    if (context.config.landing.mode === "merge" && !context.config.pr.autoMerge) {
+      throw new SpecLandingRefusedError(
+        `pr.autoMerge is off; ${specBranchName(context.spec)} is left unmerged`,
+      );
+    }
+    if (context.config.landing.mode !== "merge") {
+      const merged = await findMergedLanding(context);
+      if (merged !== undefined) {
+        reportMergedLanding(context, merged, partial);
+        return exitCodes.success;
+      }
+    }
     await mergeTrunkIntoSpecBranch(context);
     const state = await requireState(context);
     if (state.waves.length === 0) {
@@ -309,8 +446,24 @@ export async function runLand(argv: string[], context: SpecBranchContext): Promi
     }
     const tickets = state.waves.flatMap((entry) => entry.tickets);
     const title = landingTitle(context.spec, partial);
-    const body = landingBody(context.spec, state, tickets, context.config.tracker.kind ?? "github");
     const mode = context.config.landing.mode;
+    const irreversible = context.config.landing.holdIrreversible
+      ? await findIrreversibleLanding(context.root, context.trunk, state.tip)
+      : [];
+    const files = irreversible.join(", ");
+    if (mode === "merge" && irreversible.length > 0 && !argv.includes("--allow-irreversible")) {
+      throw new SpecLandingRefusedError(
+        `irreversible change in ${files}; ${state.branch} is left unmerged until a person approves it with --allow-irreversible`,
+      );
+    }
+    const held = mode !== "merge" && irreversible.length > 0;
+    const body = landingBody(
+      context.spec,
+      state,
+      tickets,
+      context.config.tracker.kind ?? "github",
+      held ? irreversible : [],
+    );
     const landed =
       mode === "merge"
         ? await landLocally(
@@ -319,7 +472,25 @@ export async function runLand(argv: string[], context: SpecBranchContext): Promi
             title,
             body,
           )
-        : await landByPullRequest(context, state, title, body, partial);
+        : await landByPullRequest(context, { state, title, body, partial, held });
+    if (held) {
+      console.error(
+        `emet spec-branch land: held, irreversible change in ${files}; the PR stays open for a person to merge`,
+      );
+      console.log(
+        JSON.stringify({
+          spec: context.spec,
+          mode,
+          partial,
+          tickets,
+          tip: state.tip,
+          ...landed,
+          held: true,
+          irreversible,
+        }),
+      );
+      return exitCodes.success;
+    }
     appendEvent({
       kind: "spec.land",
       repo: context.root,

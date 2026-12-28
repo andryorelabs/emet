@@ -3,28 +3,33 @@
  * `landing.mode: merge` counterpart of opening and merging a PR.
  *
  * Merges the integration branch into local trunk in the main worktree per
- * `pr.mergeMethod`, never pushes, and prints `{ "trunk": "<sha>", "tickets": [...] }`.
+ * `pr.mergeMethod`, as trunk's own config says, never pushes, and prints `{ "trunk": "<sha>", "tickets": [...] }`.
  * Every refusal exits 1 with a reason and leaves trunk, the index and the
- * working tree exactly as they were.
+ * working tree exactly as they were. An irreversible change is refused while
+ * `landing.holdIrreversible` is on, unless `--allow-irreversible` is given.
  */
 
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { loadForgeConfigWithDefaults, type ForgeConfig } from "./config";
+import { findIrreversibleLanding } from "./assess";
+import type { ForgeConfig } from "./config";
 import { EmetError } from "./errors";
 import { exitCodes } from "./exit-codes";
 import { errorMessage } from "./narrow";
 import { writePhase } from "./phase";
+import { loadTrustedRepoConfig, SpecBranchRefusedError } from "./specbranch";
 
 type MergeMethod = ForgeConfig["pr"]["mergeMethod"];
 
-const USAGE = `usage: emet land --spec <s> --branch <integration> --tickets <id,...> [--summary <text>] [--type <type>] [--wave <n>]
+const USAGE = `usage: emet land --spec <s> --branch <integration> --tickets <id,...> [--summary <text>] [--type <type>] [--wave <n>] [--allow-irreversible]
 
 Merges <integration> into local trunk (landing.mode "merge"), per pr.mergeMethod:
   squash  one commit "<type>: <summary> (wave <n> of <spec>)" whose body lists each ticket
   merge   a --no-ff merge commit with the same message
   rebase  a fast-forward; refused unless the branch already sits on trunk
+Refuses a migration or data-destroying SQL while landing.holdIrreversible is on;
+--allow-irreversible lands it after a person approved it.
 Never pushes. Prints {"trunk": "<sha>", "tickets": [...]}. Exit 1 on refusal.`;
 
 const EXIT_REFUSED = exitCodes.findings;
@@ -52,6 +57,8 @@ export interface LandOptions {
   readonly summary?: string;
   readonly type?: string;
   readonly wave?: number;
+  /** A person approved landing a migration or data-destroying SQL. */
+  readonly allowIrreversible?: boolean;
 }
 
 export interface LandResult {
@@ -176,7 +183,8 @@ async function restoreTrunk(mainTree: string, originalSha: string): Promise<void
 
 export async function land(options: LandOptions): Promise<LandResult> {
   const mainTree = await resolveMainWorktree(options.cwd);
-  const { config } = await loadForgeConfigWithDefaults(mainTree);
+  const { config, note } = await loadTrustedRepoConfig(mainTree);
+  if (note !== undefined) console.error(note);
   if (config.landing.mode !== "merge") {
     throw new LandRefusedError('landing.mode is not "merge"; open a PR instead');
   }
@@ -185,6 +193,14 @@ export async function land(options: LandOptions): Promise<LandResult> {
   }
   const trunk = config.repo.trunk;
   const originalSha = await requireLandableState(mainTree, trunk, options.branch);
+  if (config.landing.holdIrreversible && options.allowIrreversible !== true) {
+    const files = await findIrreversibleLanding(mainTree, trunk, options.branch);
+    if (files.length > 0) {
+      throw new LandRefusedError(
+        `irreversible change in ${files.join(", ")}; ${options.branch} is left unmerged until a person approves it with --allow-irreversible`,
+      );
+    }
+  }
   try {
     await applyMerge(mainTree, config.pr.mergeMethod, options.branch, formatCommitMessage(options));
   } catch (error) {
@@ -229,6 +245,7 @@ export function parseLandArguments(argv: readonly string[]): Omit<LandOptions, "
     ...(summary === undefined ? {} : { summary }),
     ...(type === undefined ? {} : { type }),
     ...(waveText === undefined ? {} : { wave: Number(waveText) }),
+    ...(argv.includes("--allow-irreversible") ? { allowIrreversible: true } : {}),
   };
 }
 
@@ -254,7 +271,7 @@ export async function run(argv: string[]): Promise<void> {
     if (error instanceof LandUsageError) {
       console.error(error.message);
       process.exitCode = EXIT_USAGE;
-    } else if (error instanceof LandRefusedError) {
+    } else if (error instanceof LandRefusedError || error instanceof SpecBranchRefusedError) {
       console.error(`emet land: ${error.message}`);
       process.exitCode = EXIT_REFUSED;
     } else {

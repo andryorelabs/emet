@@ -252,6 +252,22 @@ _Avoid_: config schema, settings list
 The thin layer that asks a question in one of three ways: a redrawn interactive prompt, numbered line prompts under `ACCESSIBLE=1`, or none, where any question fails with a usage error naming the flag. Closed input or Ctrl+C cancels and writes nothing.
 _Avoid_: prompt wrapper, wizard library
 
+**Trusted base**:
+The trunk revision whose config and standards judge a **Wave**.
+_Avoid_: baseline
+
+**Irreversible change**:
+A migration or data-destroying statement, which reverting the commit does not undo.
+_Avoid_: risky change
+
+**Route**:
+Which way a **Run** takes a request: direct, quick or full.
+_Avoid_: mode (**Mode** is about asking and printing)
+
+**Direct run**:
+A **Run** whose one **Ticket** the **Coordinator** implements itself, with a fresh **Reviewer**.
+_Avoid_: inline mode
+
 ## Relationships
 
 - A **Spec** yields many **Tickets**; each **Ticket** covers one or more numbered requirements of its **Spec**.

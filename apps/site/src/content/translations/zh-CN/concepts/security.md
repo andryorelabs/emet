@@ -2,7 +2,7 @@
 title: 安全
 description: emet 如何限制无人值守的运行可能造成的破坏。
 seoTitle: emet 的安全
-sourceHash: 359a25043b1d24d9
+sourceHash: a27537a0a3d55a65
 ---
 
 emet 如何限制无人值守的运行可能造成的破坏。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。要报告漏洞，参见 [SECURITY.md](../../.github/SECURITY.md)。
@@ -29,13 +29,21 @@ emet 如何限制无人值守的运行可能造成的破坏。术语遵循 [GLOS
 
 ## 防护覆盖什么
 
-**`emet guard`**（`emet/src/guard-destructive.ts`）是安装在主机上的 PreToolUse hook。它拒绝破坏性的 shell 命令和 SQL 客户端，能看穿 `env`、`sudo`、`timeout` 和 `xargs` 等包装器，并保护运行目录。
+**`emet guard`**（`emet/src/guard-destructive.ts`）是安装在主机上的 PreToolUse hook。它拒绝破坏性的 shell 命令和 SQL 客户端，能看穿 `env`、`sudo`、`timeout` 和 `xargs` 等包装器，并保护运行目录。Claude Code 上的 worker 可以在后台运行 Bash，因为命令结束时宿主会通知它们；停下来等待自己命令的 worker 不会被记录为已完成。Codex 的 worker 收不到通知，因此 guard 禁止它们这样做。
 
 **`rm-guard`**（`.claude/hooks/rm-guard.ts`）是本仓库自己的、作用于 Bash 的 PreToolUse hook。它按 `;`、`&&`、`||`、管道和换行拆分命令，包括 `sh -c` 内部的文本，并拒绝任何递归强制 `rm`（`-rf`、`-fr`、`-r -f`、`--recursive --force`），除非每个目标都严格解析到 `/tmp` 或操作系统临时目录之下。仓库内的任何位置都不在名单上，因此 `.emet/` 下的递归强制删除同样会被拒绝。使用 `$`、反引号或 `~` 的目标会被拒绝，因为它们无法解析。
 
 `.claude/settings.json` 中的 **推送拒绝规则** 会阻止 `git push origin main` 和 `git push origin develop`，以及 `HEAD:main` 和 `HEAD:develop` 形式。`pre-push` Git hook 拒绝相同的引用，以及任何不在允许模式之内的分支名。允许推送标签。
 
 **规则集** 在 GitHub 上强制执行同样的规则：`main` 和 `develop` 上禁止删除和非快进更新、要求检查通过，并保护 `v*` 标签。参见 [development.md](../development.md#rulesets)。
+
+## 运行无法放宽的内容
+
+- **策略。** 门禁和落地命令从可信基准读取配置，而不是从正在评审的工作中读取。
+- **检查。** 削弱评判自身手段的 diff，例如跳过测试或修改 lint 配置，会按 `high` 评审。
+- **不可逆改动。** 迁移或销毁数据的 SQL 要等人来合并，除非 `landing.holdIrreversible` 为 `false`。
+
+参见[评审与门禁](review-and-gates.md)和[落地](landing.md#irreversible-changes-wait-for-a-person)。
 
 ## 它们不覆盖什么
 

@@ -2,7 +2,7 @@
 title: Referencia de la CLI
 description: Cada subcomando de emet, las compuertas y los registros, los códigos de salida y las variables de entorno.
 seoTitle: Referencia de la CLI de emet
-sourceHash: 27148dde969daecd
+sourceHash: 43e8c89cea0b9b6f
 ---
 
 Cada subcomando de `emet`, las compuertas y los registros, los códigos de salida y las variables de entorno. Los términos siguen [GLOSSARY.md](../../GLOSSARY.md). Volver al [README](../../README.md). Cada comando imprime su uso con `--help`.
@@ -275,7 +275,7 @@ Cuando Orca informa que su ventana de escritorio está `blocked`, igualmente int
 
 ### `emet chain`
 
-`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` ejecuta `emet gate` con las banderas de compuerta que recibe e inicia la siguiente oleada solo cuando la decisión es `chain`. `--wave` es el número de la oleada que se va a lanzar, no el de la que terminó.
+`emet chain --ticket <id> --spec <id> --wave <n> [gate flags]` ejecuta `emet gate` con las banderas de compuerta que recibe e inicia la siguiente oleada solo cuando la decisión es `chain`. `--wave` es el número de la oleada que se va a lanzar, no el de la que terminó. Como la compuerta, lee la política de la [base de confianza](../concepts/review-and-gates.md#policy-comes-from-the-trusted-base).
 
 Antes de lanzar comprueba la preparación (margen de memoria del host, disco e inodos libres en el repositorio y en `/tmp`, la CLI `orca`) y después confirma que la sesión hija aparece en la lista. Cualquier otra decisión, un problema de preparación bloqueante (`low-memory`, `low-disk`, `low-inodes`, `orca-unavailable`) o una sesión ya existente para el mismo spec y oleada termina con 1 con los motivos y no lanza nada.
 
@@ -326,7 +326,7 @@ Cada comando `emet` agrega un evento `command.end` con el comando, el código de
 
 ### `emet usage`
 
-Informa el uso de las sesiones.
+Informa el uso de las sesiones. Cada mensaje de la API se cuenta una sola vez, aunque la transcripción lo repita en varias líneas.
 
 - `--session <id>` o `--file <path>`
 - `--stalled [--minutes N]`: lista los workers detenidos.
@@ -346,11 +346,11 @@ La nota puede llevar una sección `skills:`, escrita `skills: none` o `skills: l
 
 ### `emet metrics`
 
-`emet metrics --run <id> | --spec <id> [--json]` informa tokens, costo equivalente en API y tiempo de reloj por worker, por oleada y para toda la ejecución o spec, leídos de las transcripciones de sesión. También compara el presupuesto de contexto estimado por ticket con lo que cada worker usó realmente. Su resumen va al final del informe final de la ejecución.
+`emet metrics --run <id> | --spec <id> [--json]` informa tokens, costo equivalente en API y tiempo de reloj por worker, por oleada y para toda la ejecución o spec, leídos de las transcripciones de sesión. También compara el presupuesto de contexto estimado por ticket con lo que cada worker usó realmente. Su resumen va al final del informe final de la ejecución. También desglosa por rol (coordinator, worker, reviewer). El uso del coordinador y del revisor se recorta a la ventana de la ejecución, y cada mensaje de la API se cuenta una sola vez.
 
 - `--run <id>`: una ejecución.
 - `--spec <id>`: todas las ejecuciones de oleada de una spec.
-- `--json`: imprime `spec` (los totales de la ejecución o spec pedida), `wave`, `worker`, `missing` y `unavailable`.
+- `--json`: imprime `spec` (los totales de la ejecución o spec pedida), `wave`, `role`, `worker`, `missing` y `unavailable`.
 
 El tiempo de reloj se divide por causa, `byCause`: implementación, revisión, rondas de corrección, espera de CI y E2E, espera de claims o slots, espera de una persona e inactividad. La división requiere transcripciones de Claude Code. Una cifra sin datos que la respalden se omite, nunca se muestra como cero.
 
@@ -416,8 +416,11 @@ Salida `0` ok, `1` failed, `3` timeout. Sin `deploy.check` configurado termina c
 
 ### `emet assess`
 
-`emet assess --base <ref> --head <ref>` clasifica un diff como `passive`, `medium` o `high` e imprime JSON con el nivel, los motivos y el modelo y esfuerzo recomendados para el revisor. Consulta [Models & effort](../../README.md#models--effort) y [`review`](configuration.md#review).
+`emet assess --base <ref> --head <ref> [--run <id>]` clasifica un diff como `passive`, `medium` o `high` e imprime JSON con el nivel, los motivos y el modelo y esfuerzo recomendados para el revisor. Consulta [Models & effort](../../README.md#models--effort) y [`review`](configuration.md#review). Lee la configuración de la base de confianza.
 
+Un diff que edita la configuración de emet, `.gitattributes`, los ajustes o hooks del host, los archivos de estándares para agentes, la configuración de lint, tipos o pruebas o los scripts de `package.json` es `high`. También lo es uno que elimina una prueba, añade una marca skip u only, o quita más aserciones de las que añade.
+
+- `--run <id>`: registra el nivel en `.emet/runs/<run-id>/assess.json` para la compuerta. El registro solo se escribe con esta bandera.
 - `--quick`: el JSON incluye además `"quickRejected": true|false` y el comando sale con código 1 cuando el nivel es `high` (un **Stop** para una **Quick run**: sin auto-merge, el PR queda abierto) y con 0 en caso contrario. Sin `--quick` la salida y los códigos de salida no cambian.
 
 El JSON incluye además dos decisiones:
@@ -427,7 +430,9 @@ El JSON incluye además dos decisiones:
 
 ### `emet land`
 
-`emet land --spec <s> --branch <integration> --tickets <id,...>` fusiona una rama de integración en la rama troncal local (`landing.mode` `merge`). `commands.selfCheck` sustituye al CI y no se publica nada.
+`emet land --spec <s> --branch <integration> --tickets <id,...>` fusiona una rama de integración en la rama troncal local (`landing.mode` `merge`). `commands.selfCheck` sustituye al CI y no se publica nada. La política viene de la rama troncal local, no del checkout.
+
+- `--allow-irreversible`: necesario para fusionar una migración o un SQL que destruye datos mientras [`landing.holdIrreversible`](configuration.md#landing) sea `true`.
 
 ### `emet spec-branch`
 
@@ -437,7 +442,7 @@ El JSON incluye además dos decisiones:
 - `integrate --wave <n> --branch <integration> --tickets a,b`: fusiona la rama de la oleada en `spec/<id>` con `--no-ff` y los trailers `Emet-Wave` y `Emet-Tickets`, registra la oleada, añade `spec.integrate` y, cuando `landing.pushSpecBranch` es true, publica la rama sin abrir un PR.
 - `status`: imprime `branch`, `tip`, las oleadas y los tickets integrados y `behindTrunk`, o `exists: false` con salida 0 cuando la rama no existe. Reconstruye `branch.json` a partir de los trailers cuando falta una oleada.
 - `sync`: fusiona la troncal en la rama, nunca hace rebase, y ante un conflicto aborta, lista las rutas y termina con un código distinto de cero.
-- `land [--partial]`: sincroniza y luego, en modo `pr`, publica la rama, abre un PR con una línea `Closes` por ticket, espera sus checks y lo fusiona con `landing.specMergeMethod` (un merge commit por defecto, ignorando `pr.mergeMethod`). En modo `merge` fusiona en la troncal local con `--no-ff` y nunca publica. Añade `spec.land`.
+- `land [--partial]`: sincroniza y luego, en modo `pr`, publica la rama, abre un PR con una línea `Closes` por ticket, espera sus checks y lo fusiona con `landing.specMergeMethod` (un merge commit por defecto, ignorando `pr.mergeMethod`). En modo `merge` fusiona en la troncal local con `--no-ff` y nunca publica. Añade `spec.land`. La política viene de la rama troncal: con `pr.autoMerge: false` allí, o con un [cambio irreversible](../concepts/landing.md#irreversible-changes-wait-for-a-person), no fusiona.
 - `abandon --force`: etiqueta `abandoned/spec-<id>`, borra la rama, añade `spec.abandon` y devuelve a `ready-for-agent` los tickets integrados de un tracker local; sin `--force` se niega.
 
 `integrate`, `sync` y `land` también funcionan cuando otro worktree limpio tiene `spec/<id>`: ese worktree se adelanta con fast-forward. Cuando falla un push, el mensaje indica que el merge es local y cómo volver a ejecutar.
@@ -465,6 +470,8 @@ Con `specs.enabled` activado, el coordinador escribe los deltas y lo ejecuta una
 El hook `PreToolUse` de Claude Code; lee el JSON del hook por stdin (la forma de Codex está en [Host de Codex](#host-de-codex)). `emet self install` lo conecta en `~/.claude/settings.json`. Bloquea un puñado de desencadenantes conocidos de fallos en ejecuciones sin supervisión (consulta `emet/src/guard.ts`).
 
 Dentro de un worktree de worker también deniega `playwright test` y los scripts `e2e` del paquete, como `bun run test:e2e`. El coordinador ejecuta E2E una vez por oleada, al integrarla.
+
+Un worker de Claude Code puede ejecutar Bash en segundo plano; un worker de Codex no.
 
 ## Tracker local
 
@@ -526,7 +533,7 @@ Los hallazgos pueden llevar los campos opcionales `s` y `userOption` descritos e
 
 ### `emet guard` en Codex
 
-Con `EMET_AGENT_HOST=codex`, `emet guard` lee la entrada de hook de Codex, comprueba las rutas de `apply_patch` contra `.emet/surface.json` y mantiene cerrada la compuerta de aprobación hasta una línea de prompt `approve <id>`.
+Con `EMET_AGENT_HOST=codex`, `emet guard` lee la entrada de hook de Codex, comprueba las rutas de `apply_patch` contra `.emet/surface.json` y mantiene cerrada la compuerta de aprobación hasta una línea de prompt `approve <id>`. Deniega Bash en segundo plano en el worktree de un worker.
 
 ## Compuertas y registros
 
@@ -595,12 +602,15 @@ Revisión: `emet review --ticket <t> --findings <file>` mantiene el ledger de ha
 
 - `--merge <a.json> <b.json>` (sin `--ticket`): imprime un único arreglo de hallazgos fusionado para `--findings -`. Dos hallazgos forman pareja cuando comparten `s` o comparten `file` con líneas a lo sumo a 3 de distancia, y una pareja conserva el `id` del primer archivo, la mayor severidad y `agreement: "both"`. Un hallazgo sin pareja recibe `agreement: "single"`, con un id en colisión del segundo archivo con el prefijo `X-`; un hallazgo `userOption` nunca se descarta.
 - `--recheck --verdicts <file>`: termina una ronda de correcciones. Solo se evalúan los hallazgos abiertos cuando empezó, un hallazgo pasa a `resolved` únicamente mediante un veredicto, y el recheck cuenta contra `budgets.fixRounds` (termina con 1 nombrando el tope cuando se agota). Los veredictos que solo nombran hallazgos cerrados no cambian nada.
+- `--reject <findingId> --why <reason>`: marca un hallazgo como `rejected`. Deja de bloquear, se cuenta aparte y se ignora si vuelve a informarse. Las opciones del usuario y los hallazgos `intent_gap` no se pueden rechazar.
 - `--escalate`: pasa al siguiente nivel de modelo.
 - `--rule` y `--rulings`: registran y listan los "Rulings I made" para el informe y el cuerpo del PR. `--rulings` acepta `--ticket <t>`, o bien `--run <id>` o `--spec <id>` para agregar los de sus tickets.
 
 ### `emet gate`
 
 Merge o encadenamiento: `emet gate <ticket> --tier … --ci … --integration …` imprime `merge`, `hold`, `chain`, `stop` o `defer` como JSON con sus motivos. Lee el registro de verify, los hallazgos abiertos, el nivel de riesgo, el CI, la suite de integración y los presupuestos. Un `hold` lleva `next`: `fix-findings`, `rerun-failed-specs`, `rerun-ci` o `report-infrastructure`. Consulta [`gate`](configuration.md#gate). Sin `--run` toma la ejecución del ticket despachada más recientemente que cleanup no haya cerrado.
+
+La compuerta y `emet self-check` leen la política de la [base de confianza](../concepts/review-and-gates.md#policy-comes-from-the-trusted-base). Por encima de `passive`, la compuerta retiene si no hay un registro de revisión para el `HEAD` revisado, o si `HEAD` avanzó sin una nueva comprobación, y toma el nivel del registro de `emet assess`.
 
 - `--no-record`: mantiene la decisión fuera del journal.
 

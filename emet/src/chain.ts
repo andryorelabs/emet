@@ -2,12 +2,7 @@ import { statfsSync } from "node:fs";
 import os from "node:os";
 
 import type { AgentHost } from "./agenthost";
-import {
-  ForgeConfigError,
-  loadForgeConfigWithDefaults,
-  resolveRepoRoot,
-  type HandoffLauncher,
-} from "./config";
+import { ForgeConfigError, resolveRepoRoot, type HandoffLauncher } from "./config";
 import { reportCaught } from "./errors";
 import type { GateResult } from "./gate";
 import {
@@ -26,6 +21,7 @@ import {
   resolveMemReserveBytesFromEnvironment,
   type HostResources,
 } from "./resources";
+import { loadTrustedRepoConfig } from "./specbranch";
 
 /**
  * `emet chain`: runs `emet gate` as a subprocess and starts the next wave only
@@ -265,7 +261,8 @@ export async function run(argv: string[], runner: CommandRunner = defaultRunner)
     const request = parseRequest(argv);
     const repoRoot = await resolveRepoRoot();
     if (!repoRoot) throw new ForgeConfigError(`${BINARY} chain: not inside a git repository`);
-    const { config } = await loadForgeConfigWithDefaults(repoRoot);
+    const { config, note } = await loadTrustedRepoConfig(repoRoot);
+    if (note !== undefined) console.error(note);
     const settings = launchSettingsFor(config);
     const outcome = await chainNextWave(request, {
       runner,

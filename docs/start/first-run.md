@@ -29,9 +29,13 @@ Then run emet inside Claude Code (on Codex, use `$emet:run` instead of `/emet:ru
 
 ```
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
+/emet:run --quick <describe the feature>      # one ticket, one worker
+/emet:run --direct <describe the feature>     # one ticket, no worker
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
+
+When you give no route flag, `/emet:run` proposes a route (direct, quick or full), says why, and you pick. Direct and quick are for a change that fits one ticket. See [Routes](../concepts/runs-waves-specs.md#routes).
 
 ## Check the result
 

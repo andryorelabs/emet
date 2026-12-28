@@ -535,6 +535,11 @@
           "type": "boolean",
           "default": true,
           "description": "Whether the spec branch is pushed to the remote."
+        },
+        "holdIrreversible": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether a change with a migration path or data-destroying SQL leaves the landing for a person."
         }
       }
     },

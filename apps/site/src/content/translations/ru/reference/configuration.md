@@ -2,7 +2,7 @@
 title: Справочник по конфигурации
 description: Каждый ключ emet.config.json со значением по умолчанию и смыслом.
 seoTitle: Справочник по конфигурации emet
-sourceHash: d7898e480f2f3bed
+sourceHash: 453798394cbe424c
 ---
 
 Каждый ключ `emet.config.json` со значением по умолчанию и смыслом. Источник истины — [`emet/schema/emet.config.schema.json`](../../emet/schema/emet.config.schema.json). Термины соответствуют [GLOSSARY.md](../../GLOSSARY.md). Назад к [README](../../README.md).
@@ -229,6 +229,7 @@ sourceHash: d7898e480f2f3bed
 - `unit` (по умолчанию `spec`): `spec` интегрирует каждую волну в ветку `spec/<id>` командой `emet spec-branch integrate` и приземляет спецификацию один раз командой `emet spec-branch land`; `wave` приземляет каждую волну отдельно, как раньше. Любое другое значение не загружается с ошибкой `"landing.unit" must be one of spec|wave`. `spec` требует `worktree.baseRef: "head"` в настройках Claude Code (настройка харнесса, а не ключ emet), которую проверяют `emet preflight` и `emet doctor`. См. [ADR-0037](../adr/0037-landing-per-spec.md).
 - `specMergeMethod` (по умолчанию `merge`): как сливается PR спецификации: `merge`, `squash` или `rebase`. `merge` сохраняет один merge-коммит на волну, поэтому волну можно откатить; `squash` и `rebase` подходят для trunk, который не допускает merge-коммитов, ценой этого отката. Он игнорирует `pr.mergeMethod`. `emet doctor` предупреждает, когда настройки репозитория или ruleset trunk не разрешают выбранный метод.
 - `pushSpecBranch` (по умолчанию `true`): отправлять `spec/<id>` после каждого `emet spec-branch integrate`, не открывая PR. Укажите `false`, чтобы держать ветку локальной до итоговой посадки.
+- `holdIrreversible` (по умолчанию `true`): изменение с путём миграции или SQL, уничтожающим данные, оставляет посадку человеку даже при зелёном CI: PR остаётся открытым, файл называется, а promote пропускается. Человек одобряет изменение, сливая PR. При `unit` `spec` волны по-прежнему интегрируются и ждёт только финальная посадка; при `unit` `wave` гейт останавливается; при `mode` `merge` `emet land` отказывает без `--allow-irreversible`. Задайте `false`, чтобы такие изменения садились как любые другие.
 
 ## tracker
 
@@ -345,14 +346,14 @@ emet config set landing.mode=merge       # validated against the catalog and the
 emet config set landing.mode=merge --dry-run
 ```
 
-| Menu section | Keys                                                                                                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracker      | [`tracker.kind`](#tracker)                                                                                                                                           |
-| Branches     | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                      |
-| Landing      | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`handoff.afterSpec`](#handoff) |
-| Self-check   | [`commands.selfCheck`](#commands)                                                                                                                                    |
-| Schema       | [`schema.ownedPaths`](#schema)                                                                                                                                       |
-| Concurrency  | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                               |
+| Menu section | Keys                                                                                                                                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tracker      | [`tracker.kind`](#tracker)                                                                                                                                                                                   |
+| Branches     | [`repo.trunk`](#repo), [`repo.remote`](#repo), [`ticket.branchPrefix`](#ticket)                                                                                                                              |
+| Landing      | [`landing.mode`](#landing), [`landing.unit`](#landing), [`landing.specMergeMethod`](#landing), [`landing.pushSpecBranch`](#landing), [`landing.holdIrreversible`](#landing), [`handoff.afterSpec`](#handoff) |
+| Self-check   | [`commands.selfCheck`](#commands)                                                                                                                                                                            |
+| Schema       | [`schema.ownedPaths`](#schema)                                                                                                                                                                               |
+| Concurrency  | [`concurrency.waveSize`](#concurrency), [`concurrency.maxLiveWorkers`](#concurrency), [`concurrency.runIdleThresholdMs`](#concurrency)                                                                       |
 
 Значения-списки передаются в `config set` через запятую, например `commands.selfCheck="bun run check,bun run test"`. Значение, которое отклоняет каталог или загрузчик конфигурации, завершается с кодом `2`, перечисляет допустимые значения и ничего не записывает.
 
