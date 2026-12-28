@@ -17,16 +17,29 @@ const { about } = strings;
 
 <section class="about" aria-labelledby="about-title">
   <div class="letter">
-    <h2 id="about-title" data-reveal="heading"><span class="reveal-line">{about.heading}</span></h2>
+    <h2 id="about-title" data-reveal="heading">
+      <span class="reveal-line">{about.heading}</span>
+    </h2>
     <div class="hebrew-pair" data-reveal="item" role="img" aria-label={about.wordLabel}>
       <div class="hebrew-word" aria-hidden="true">
-        <span class="hebrew" lang="he" dir="rtl"><span class="hebrew-aleph">א</span>מת</span>
-        <span class="hebrew-glosses"><span>{about.truth}</span><span>{about.dead}</span></span>
+        <span class="hebrew" lang="he" dir="rtl">
+          <span class="hebrew-aleph">א</span>מת
+        </span>
+        <span class="hebrew-glosses">
+          <span>{about.truth}</span>
+          <span>{about.dead}</span>
+        </span>
       </div>
-      <span class="latin" aria-hidden="true"><span class="latin-e">e</span>met</span>
+      <span class="latin" aria-hidden="true">
+        <span class="latin-e">e</span>met
+      </span>
     </div>
     <p>{about.lineOne}</p>
-    <p class="mute">{about.lineTwoBefore}<span class="mark">{about.flag}</span>{about.lineTwoAfter}</p>
+    <p class="mute">
+      {about.lineTwoBefore}
+      <span class="mark">{about.flag}</span>
+      {about.lineTwoAfter}
+    </p>
   </div>
   <figure class="portrait">
     <div class="portrait-frame">
@@ -38,11 +51,14 @@ const { about } = strings;
         sizes="(min-width: 1001px) 420px, 100vw"
         alt={about.alt}
         loading="lazy"
-          decoding="async"
+        decoding="async"
       />
       <canvas data-pixel-reveal aria-hidden="true"></canvas>
     </div>
-    <figcaption><span>{about.caption}</span><span>{about.role}</span></figcaption>
+    <figcaption>
+      <span>{about.caption}</span>
+      <span>{about.role}</span>
+    </figcaption>
   </figure>
 </section>
 

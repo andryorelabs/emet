@@ -7,7 +7,7 @@ import { exitCodes } from "./exit-codes";
 type DeployCheckConfig = NonNullable<NonNullable<ForgeConfig["deploy"]>["check"]>;
 
 /** How a deploy check ended. */
-export type DeployCheckState = "ok" | "failed" | "timeout";
+type DeployCheckState = "ok" | "failed" | "timeout";
 
 /** The outcome of {@link runDeployCheck}. */
 export interface DeployCheckResult {

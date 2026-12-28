@@ -19,14 +19,29 @@ interface Props {
 const { flagLabel, heldText } = Astro.props;
 ---
 
-<div class="scene scene-flags bento-visual" data-scene data-interact="flags" data-held-text={heldText}>
+<div
+  class="scene scene-flags bento-visual"
+  data-scene
+  data-interact="flags"
+  data-held-text={heldText}
+>
   <div class="flags-graph" aria-hidden="true">
-    <span class="flags-branch"><span class="flags-dash"></span></span>
-    <span class="flags-branch"><span class="flags-dash"></span></span>
-    <span class="flags-branch"><span class="flags-dash"></span></span>
-    <span class="flags-node"><span class="flags-node-lit"></span></span>
+    <span class="flags-branch">
+      <span class="flags-dash"></span>
+    </span>
+    <span class="flags-branch">
+      <span class="flags-dash"></span>
+    </span>
+    <span class="flags-branch">
+      <span class="flags-dash"></span>
+    </span>
+    <span class="flags-node">
+      <span class="flags-node-lit"></span>
+    </span>
     <span class="flags-flag"></span>
   </div>
-  <button type="button" class="flags-toggle" aria-pressed="false" inert>{flagLabel}</button>
+  <button type="button" class="flags-toggle" aria-pressed="false" inert>
+    {flagLabel}
+  </button>
   <p class="flags-caption" role="status"></p>
 </div>

@@ -15,7 +15,7 @@ import { mutateStatus } from "./tracker";
 const READY_STATUS = "ready-for-agent";
 
 /** The tag that keeps an abandoned spec branch reachable: `abandoned/spec-<id>`. */
-export function abandonedTagName(spec: string): string {
+function abandonedTagName(spec: string): string {
   return `abandoned/spec-${spec}`;
 }
 

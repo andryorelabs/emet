@@ -30,7 +30,10 @@ const locale =
       Astro.url.pathname.startsWith(`/${localeSegment(candidate)}/`),
   ) ??
   DEFAULT_LOCALE;
-const copyStrings = { copy: SEARCH_STRINGS[locale].copy, copied: PAGE_ACTIONS_STRINGS[locale].copied };
+const copyStrings = {
+  copy: SEARCH_STRINGS[locale].copy,
+  copied: PAGE_ACTIONS_STRINGS[locale].copied,
+};
 ---
 
 <section class="closing" aria-labelledby="closing-title">
@@ -52,7 +55,13 @@ const copyStrings = { copy: SEARCH_STRINGS[locale].copy, copied: PAGE_ACTIONS_ST
     </h2>
     <div class="closing-actions">
       <div class="closing-command">
-        <HomeCodeBlock client:idle code={INSTALL_COMMAND} lang="bash" prompt strings={copyStrings} />
+        <HomeCodeBlock
+          client:idle
+          code={INSTALL_COMMAND}
+          lang="bash"
+          prompt
+          strings={copyStrings}
+        />
       </div>
     </div>
   </div>
@@ -66,7 +75,8 @@ const copyStrings = { copy: SEARCH_STRINGS[locale].copy, copied: PAGE_ACTIONS_ST
   if (panel && command) {
     const fx = initClosingFx(panel, command);
     panel.addEventListener("click", (event) => {
-      if (event.target instanceof Element && event.target.closest("[data-home-code-copy]")) fx.blink();
+      if (event.target instanceof Element && event.target.closest("[data-home-code-copy]"))
+        fx.blink();
     });
   }
 </script>

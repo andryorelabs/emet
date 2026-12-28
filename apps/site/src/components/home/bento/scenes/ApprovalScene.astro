@@ -28,16 +28,14 @@ const { labels } = Astro.props;
   data-done-text={labels.approved}
 >
   <ul class="approval-tickets" aria-hidden="true">
-    {
-      tickets.map((ticket) => (
-        <li>
-          <span class="approval-name">
-            <span class="approval-skeleton" />
-            <span class="approval-text">{ticket}</span>
-          </span>
-        </li>
-      ))
-    }
+    {tickets.map((ticket) => (
+      <li>
+        <span class="approval-name">
+          <span class="approval-skeleton" />
+          <span class="approval-text">{ticket}</span>
+        </span>
+      </li>
+    ))}
   </ul>
   <div class="approval-footer">
     <button type="button" class="approval-button" aria-label={labels.approveName} inert>
@@ -46,7 +44,9 @@ const { labels } = Astro.props;
     <svg class="approval-cursor" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
       <path d="M1 1l4.5 12 1.8-4.7L12 6.5z"></path>
     </svg>
-    <span class="approval-stamp" aria-hidden="true">{labels.approved}</span>
+    <span class="approval-stamp" aria-hidden="true">
+      {labels.approved}
+    </span>
   </div>
   <span class="approval-status" role="status"></span>
 </div>

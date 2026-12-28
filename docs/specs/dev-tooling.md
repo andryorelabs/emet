@@ -30,3 +30,25 @@ Lint and type fallout from a dependency major is fixed in code, and no tsconfig 
 
 - **WHEN** `bun run check` runs
 - **THEN** typecheck, lint, format, knip and docs-link checks pass with no new rule-off in config
+
+### Requirement: GitHub Actions are pinned at current releases
+
+Source: #1188 S5
+
+Every GitHub Action is SHA-pinned at its current release.
+
+#### Scenario: The workflow checks run on a pull request
+
+- **WHEN** a pull request runs
+- **THEN** `actionlint + zizmor`, the label sync dry run and `tools/workflows-invariants.test.ts` pass
+
+### Requirement: Lockfiles are bun-generated and frozen installs pass
+
+Source: #1188 S7
+
+`bun.lock` and `emet/bun.lock` are regenerated only by bun.
+
+#### Scenario: A frozen install runs
+
+- **WHEN** `bun install --frozen-lockfile` runs at the root and in `emet/`
+- **THEN** both exit 0

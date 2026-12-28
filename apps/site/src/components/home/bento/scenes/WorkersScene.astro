@@ -20,22 +20,22 @@ const worktrees = [
 
 <div class="scene scene-workers bento-visual" data-scene data-interact="workers">
   <ul class="trees">
-    <li class="trees-root" aria-hidden="true">repo/</li>
-    {
-      worktrees.map((tree) => (
-        <li class="trees-branch">
-          <button type="button" class="trees-box" data-diff={tree.diff} inert>
-            <span class="trees-name">{tree.name}</span>
-            <span class="trees-typing" aria-hidden="true">
-              <i />
-              <i />
-            </span>
-            <span class="trees-mini" aria-hidden="true" />
-            <span class="trees-check" aria-hidden="true" />
-          </button>
-        </li>
-      ))
-    }
+    <li class="trees-root" aria-hidden="true">
+      repo/
+    </li>
+    {worktrees.map((tree) => (
+      <li class="trees-branch">
+        <button type="button" class="trees-box" data-diff={tree.diff} inert>
+          <span class="trees-name">{tree.name}</span>
+          <span class="trees-typing" aria-hidden="true">
+            <i />
+            <i />
+          </span>
+          <span class="trees-mini" aria-hidden="true" />
+          <span class="trees-check" aria-hidden="true" />
+        </button>
+      </li>
+    ))}
   </ul>
 </div>
 

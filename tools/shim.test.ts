@@ -39,7 +39,7 @@ function publishRelease(options: { checksum?: string; listAsset?: boolean } = {}
 }
 
 interface ShimResult {
-  code: number;
+  code: number | null;
   stdout: string;
   stderr: string;
 }

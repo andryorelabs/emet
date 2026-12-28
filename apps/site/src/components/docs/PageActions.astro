@@ -26,4 +26,11 @@ const markdownUrl = markdownTwinPath(pageId);
 const pageUrl = new URL(Astro.url.pathname, Astro.site ?? Astro.url).href;
 ---
 
-<PageActions client:idle markdownUrl={markdownUrl} pageUrl={pageUrl} labels={labels} prev={prev} next={next} />
+<PageActions
+  client:idle
+  markdownUrl={markdownUrl}
+  pageUrl={pageUrl}
+  labels={labels}
+  prev={prev}
+  next={next}
+/>

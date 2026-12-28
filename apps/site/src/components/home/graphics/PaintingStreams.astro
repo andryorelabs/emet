@@ -38,7 +38,8 @@ const LATIN_GLYPH_WIDTH = 14;
 const WIDE_GLYPH_WIDTH = 25;
 const BADGE_PADDING = 88;
 const labelWidth = [...merged].reduce(
-  (total, glyph) => total + ((glyph.codePointAt(0) ?? 0) < 256 ? LATIN_GLYPH_WIDTH : WIDE_GLYPH_WIDTH),
+  (total, glyph) =>
+    total + ((glyph.codePointAt(0) ?? 0) < 256 ? LATIN_GLYPH_WIDTH : WIDE_GLYPH_WIDTH),
   0,
 );
 const badgeHalf = Math.round((labelWidth + BADGE_PADDING) / 2);
@@ -53,20 +54,18 @@ const badgeHalf = Math.round((labelWidth + BADGE_PADDING) / 2);
   preserveAspectRatio="xMidYMid slice"
 >
   <defs>
-    {
-      (["26", "14", "5", "2"] as const).map((deviation) => (
-        <filter
-          id={`ps-blur-${deviation}`}
-          filterUnits="userSpaceOnUse"
-          x="0"
-          y="0"
-          width="1672"
-          height="941"
-        >
-          <feGaussianBlur stdDeviation={deviation} />
-        </filter>
-      ))
-    }
+    {(["26", "14", "5", "2"] as const).map((deviation) => (
+      <filter
+        id={`ps-blur-${deviation}`}
+        filterUnits="userSpaceOnUse"
+        x="0"
+        y="0"
+        width="1672"
+        height="941"
+      >
+        <feGaussianBlur stdDeviation={deviation} />
+      </filter>
+    ))}
     <radialGradient id="ps-bloom">
       <stop offset="0" stop-color="#fff6bd" stop-opacity="0.95"></stop>
       <stop offset="0.35" stop-color="#ffd45a" stop-opacity="0.5"></stop>
@@ -74,49 +73,51 @@ const badgeHalf = Math.round((labelWidth + BADGE_PADDING) / 2);
     </radialGradient>
   </defs>
   <g class="ps-light">
-    {
-      streams.map((stream) =>
-        layers.map((layer) => (
-          <path
-            class={`ps-layer ps-${layer} ps-stream-${stream.order}`}
-            d={stream.d}
-            pathLength="1"
-            filter={layer === "core" ? undefined : `url(#${blurs[layer]})`}
-          />
-        ))
-      )
-    }
-    {
-      riverLayers.map((layer) => (
+    {streams.map((stream) =>
+      layers.map((layer) => (
         <path
-          class={`ps-layer ps-${layer} ps-river`}
-          d={paths.river}
+          class={`ps-layer ps-${layer} ps-stream-${stream.order}`}
+          d={stream.d}
           pathLength="1"
           filter={layer === "core" ? undefined : `url(#${blurs[layer]})`}
         />
-      ))
-    }
-    <circle class="ps-bloom" cx={WATERFALL[0]} cy={WATERFALL[1]} r="110" fill="url(#ps-bloom)"></circle>
+      )),
+    )}
+    {riverLayers.map((layer) => (
+      <path
+        class={`ps-layer ps-${layer} ps-river`}
+        d={paths.river}
+        pathLength="1"
+        filter={layer === "core" ? undefined : `url(#${blurs[layer]})`}
+      />
+    ))}
+    <circle
+      class="ps-bloom"
+      cx={WATERFALL[0]}
+      cy={WATERFALL[1]}
+      r="110"
+      fill="url(#ps-bloom)"
+    ></circle>
     <circle class="ps-ring" cx={WATERFALL[0]} cy={WATERFALL[1]} r="130"></circle>
   </g>
-  {
-    streams.map((stream) => (
-      <g class="ps-chip">
-        <line
-          class="ps-stem"
-          x1={stream.chip[0]}
-          y1={stream.chip[1] + 21}
-          x2={stream.source[0]}
-          y2={stream.source[1]}
-        />
-        <circle class="ps-source" cx={stream.source[0]} cy={stream.source[1]} r="7" />
-        <g transform={`translate(${stream.chip[0]} ${stream.chip[1]})`}>
-          <rect class="ps-chip-bg" x="-42" y="-21" width="84" height="42" rx="21"></rect>
-          <text class="ps-chip-text" y="8" text-anchor="middle">{stream.id}</text>
-        </g>
+  {streams.map((stream) => (
+    <g class="ps-chip">
+      <line
+        class="ps-stem"
+        x1={stream.chip[0]}
+        y1={stream.chip[1] + 21}
+        x2={stream.source[0]}
+        y2={stream.source[1]}
+      />
+      <circle class="ps-source" cx={stream.source[0]} cy={stream.source[1]} r="7" />
+      <g transform={`translate(${stream.chip[0]} ${stream.chip[1]})`}>
+        <rect class="ps-chip-bg" x="-42" y="-21" width="84" height="42" rx="21"></rect>
+        <text class="ps-chip-text" y="8" text-anchor="middle">
+          {stream.id}
+        </text>
       </g>
-    ))
-  }
+    </g>
+  ))}
   <g transform="translate(822 842)">
     <g class="ps-merged">
       <rect
@@ -131,7 +132,9 @@ const badgeHalf = Math.round((labelWidth + BADGE_PADDING) / 2);
         class="ps-check"
         d={`M${22 - badgeHalf} 1 L${29 - badgeHalf} 8 L${41 - badgeHalf} -6`}
       ></path>
-      <text class="ps-merged-text" x={56 - badgeHalf} y="9" text-anchor="start">{merged}</text>
+      <text class="ps-merged-text" x={56 - badgeHalf} y="9" text-anchor="start">
+        {merged}
+      </text>
     </g>
   </g>
 </svg>

@@ -2,8 +2,16 @@
 title: Novità
 description: Note di rilascio di emet: cosa è cambiato in ogni versione.
 seoTitle: "Novità di emet: note di rilascio"
-sourceHash: 852b903708377461
+sourceHash: 8c1b5959e0f7013f
 ---
+
+## 0.27.1
+
+2026-12-28
+
+### Modificato
+
+- La toolchain (bun 1.5.0, node 26.15.1, Oxc, TypeScript 7.1.2), GitHub Actions e tutte le dipendenze sono alle versioni più recenti, inclusi motion 15 e Astro 7.5 sul sito web.
 
 ## 0.27.0
 

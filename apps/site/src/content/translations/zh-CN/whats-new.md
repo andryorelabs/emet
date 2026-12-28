@@ -2,8 +2,16 @@
 title: 新功能
 description: emet 的发布说明：每个版本都有哪些变化。
 seoTitle: "emet 新功能：发布说明"
-sourceHash: 852b903708377461
+sourceHash: 8c1b5959e0f7013f
 ---
+
+## 0.27.1
+
+2026-12-28
+
+### 变更
+
+- 工具链(bun 1.5.0、node 26.15.1、Oxc、TypeScript 7.1.2)、GitHub Actions 和所有依赖均已更新到最新版本,包括网站上的 motion 15 和 Astro 7.5。
 
 ## 0.27.0
 

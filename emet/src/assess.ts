@@ -55,13 +55,13 @@ import { loadTrustedRepoConfig } from "./specbranch";
 type AssessTier = "passive" | "medium" | "high";
 
 /** Whether a reviewer should drive the app in a browser, and why or why not. */
-export interface BrowserVerify {
+interface BrowserVerify {
   readonly run: boolean;
   readonly reason: string;
 }
 
 /** Whether a second, Codex reviewer runs beside the Claude one, and why or why not. */
-export interface DualReview {
+interface DualReview {
   readonly run: boolean;
   readonly reason: string;
 }

@@ -57,7 +57,7 @@ export interface FleetLaunch {
 }
 
 /** A value that the config loader rejects for a key; nothing was written. */
-export class FleetValueError extends EmetError {
+class FleetValueError extends EmetError {
   constructor(message: string) {
     super("config-invalid", message, "fix the value and rerun", exitCodes.findings);
   }
@@ -359,10 +359,7 @@ function selectRepos(entries: FleetEntry[], repos: string | undefined): FleetEnt
 }
 
 /** The session fields `emet fleet status` prints; the repo is the group key. */
-export type FleetSession = Pick<
-  SessionAttention,
-  "sessionId" | "state" | "blocked" | "since" | "runId"
->;
+type FleetSession = Pick<SessionAttention, "sessionId" | "state" | "blocked" | "since" | "runId">;
 
 /** Sessions grouped per repo, with the count of sessions that wait on a decision. */
 export interface FleetStatus {

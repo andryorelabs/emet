@@ -616,7 +616,7 @@ function hasFullSuite(commands: Record<string, unknown>): boolean {
   return isObject(fullSuite) && typeof fullSuite.run === "string" && fullSuite.run !== "";
 }
 
-export function parseState(value: string | undefined, flag: string): CheckState {
+function parseState(value: string | undefined, flag: string): CheckState {
   if (value === undefined) return "none";
   if (value === "pass" || value === "fail" || value === "pending" || value === "none") return value;
   throw new Error(`${flag} must be pass|fail|pending|none`);

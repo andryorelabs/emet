@@ -105,7 +105,7 @@ function pathspecs(paths: readonly string[], magic: string): string[] {
 }
 
 /** Changed package names read off a lockfile's `-U0` diff; a best-effort heuristic. */
-export function extractLockfilePackageNames(diff: string): readonly string[] {
+function extractLockfilePackageNames(diff: string): readonly string[] {
   const names = new Set<string>();
   const patterns = [
     /\["((?:@[^/"@\s]+\/)?[^/"@\s]+)@/,
@@ -343,7 +343,7 @@ export async function buildReviewPackage(
   );
 }
 
-export type TicketPackages =
+type TicketPackages =
   | {
       readonly ok: true;
       readonly packages: readonly { readonly ticket: string; readonly content: string }[];
@@ -370,7 +370,7 @@ async function authoredCommits(cwd: string, commits: readonly Commit[]): Promise
  * built from that ticket's commits only; commits naming none are grouped as
  * `unreferenced`, so nothing in the range goes unreviewed.
  */
-export async function buildTicketPackages(
+async function buildTicketPackages(
   base: string,
   head: string,
   startDirectory: string = process.cwd(),

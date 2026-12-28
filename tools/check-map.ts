@@ -33,7 +33,7 @@ export function runMapGate(
   const result = Bun.spawnSync([...command], { stdout: "pipe", stderr: "pipe" });
   const output = `${result.stdout.toString()}${result.stderr.toString()}`;
   stream.write(output);
-  return mapGateExitCode(result.exitCode, output);
+  return mapGateExitCode(result.exitCode ?? 1, output);
 }
 
 if (import.meta.main) process.exit(runMapGate());

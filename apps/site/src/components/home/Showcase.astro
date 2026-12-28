@@ -6,8 +6,8 @@
  */
 import { getImage, Picture } from "astro:assets";
 
-import dayImage from "../../assets/source.webp";
 import duskImage from "../../../design/pictures/held.webp";
+import dayImage from "../../assets/source.webp";
 import type { UiStrings } from "../../i18n/ui/en";
 import Fireflies from "./graphics/Fireflies.astro";
 import Valley from "./graphics/Valley.astro";
@@ -37,59 +37,66 @@ const duskSrcset = duskVariants
   aria-labelledby="showcase-title"
 >
   <div class="showcase-frame">
-  <div class="showcase-stage" aria-hidden="true">
-    <Picture
-      class="showcase-day"
-      src={dayImage}
-      formats={["avif", "webp"]}
-      fallbackFormat="webp"
-      widths={widths}
-      sizes="100vw"
-      alt=""
-      loading="lazy"
-      decoding="async"
-    />
-    <picture data-fx-dusk>
-      <img
-        class="showcase-dusk"
+    <div class="showcase-stage" aria-hidden="true">
+      <Picture
+        class="showcase-day"
+        src={dayImage}
+        formats={["avif", "webp"]}
+        fallbackFormat="webp"
+        widths={widths}
+        sizes="100vw"
         alt=""
-        data-srcset={duskSrcset}
-        data-sizes="100vw"
-        width={duskVariants[2]?.options.width}
-        height={duskVariants[2]?.options.height}
+        loading="lazy"
         decoding="async"
       />
-    </picture>
-    <Valley variant="showcase"><Fireflies /></Valley>
-  </div>
-  <div class="showcase-marks" aria-hidden="true">
-    <i class="showcase-corner" data-corner="a"></i>
-    <i class="showcase-corner" data-corner="b"></i>
-    <i class="showcase-corner" data-corner="c"></i>
-    <i class="showcase-corner" data-corner="d"></i>
-  </div>
-  <h2 id="showcase-title" class="showcase-heading showcase-stack">
-    <span data-variant="merged">{showcase.heading}</span>
-    <span data-variant="held">{showcase.headingHeld}</span>
-  </h2>
-  <div class="showcase-panel">
-    <button type="button" class="showcase-flag" aria-pressed="false" data-showcase-flag hidden>
-      <span class="showcase-switch" aria-hidden="true"><span class="showcase-knob"></span></span>
-      <span>{showcase.flag}</span>
-    </button>
-    <canvas
-      class="showcase-lanes"
-      data-showcase-lanes
-      data-label-review={showcase.laneReview}
-      data-label-merged={strings.how.merged}
-      data-label-held={showcase.laneHeld}
-      aria-hidden="true"></canvas>
-    <p class="showcase-status showcase-stack" data-showcase-status>
-      <span data-variant="merged">{showcase.status}</span>
-      <span data-variant="held">{showcase.statusHeld}</span>
-    </p>
-    <noscript><p class="showcase-status">{showcase.statusHeld}</p></noscript>
-  </div>
+      <picture data-fx-dusk>
+        <img
+          class="showcase-dusk"
+          alt=""
+          data-srcset={duskSrcset}
+          data-sizes="100vw"
+          width={duskVariants[2]?.options.width}
+          height={duskVariants[2]?.options.height}
+          decoding="async"
+        />
+      </picture>
+      <Valley variant="showcase">
+        <Fireflies />
+      </Valley>
+    </div>
+    <div class="showcase-marks" aria-hidden="true">
+      <i class="showcase-corner" data-corner="a"></i>
+      <i class="showcase-corner" data-corner="b"></i>
+      <i class="showcase-corner" data-corner="c"></i>
+      <i class="showcase-corner" data-corner="d"></i>
+    </div>
+    <h2 id="showcase-title" class="showcase-heading showcase-stack">
+      <span data-variant="merged">{showcase.heading}</span>
+      <span data-variant="held">{showcase.headingHeld}</span>
+    </h2>
+    <div class="showcase-panel">
+      <button type="button" class="showcase-flag" aria-pressed="false" data-showcase-flag hidden>
+        <span class="showcase-switch" aria-hidden="true">
+          <span class="showcase-knob"></span>
+        </span>
+        <span>{showcase.flag}</span>
+      </button>
+      <canvas
+        class="showcase-lanes"
+        data-showcase-lanes
+        data-label-review={showcase.laneReview}
+        data-label-merged={strings.how.merged}
+        data-label-held={showcase.laneHeld}
+        aria-hidden="true"
+      ></canvas>
+      <p class="showcase-status showcase-stack" data-showcase-status>
+        <span data-variant="merged">{showcase.status}</span>
+        <span data-variant="held">{showcase.statusHeld}</span>
+      </p>
+      <noscript>
+        <p class="showcase-status">{showcase.statusHeld}</p>
+      </noscript>
+    </div>
   </div>
 </section>
 
