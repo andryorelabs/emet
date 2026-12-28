@@ -430,9 +430,9 @@ Source: #1089 S6
 
 ### Requirement: Website dependencies track Latest
 
-Source: #1093 S4
+Source: #1188 S6
 
-The Website's dependencies, including Astro, Starlight and the nginx image digest, are at Latest and the site builds and behaves unchanged.
+The Website's dependencies, including Astro, Starlight, motion and the nginx image digest, are at Latest and the site builds and behaves unchanged.
 
 #### Scenario: Checks run after a site dependency bump
 
