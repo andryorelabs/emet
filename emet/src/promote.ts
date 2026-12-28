@@ -241,7 +241,7 @@ async function openPullRequest(
  * non-numeric answer throws instead of reading as "no content", so an unreadable
  * comparison never silently skips the sync.
  */
-export async function mainCarriesContentDevelopLacks(gh: GhRunner): Promise<boolean> {
+async function mainCarriesContentDevelopLacks(gh: GhRunner): Promise<boolean> {
   const output = await gh([
     "api",
     `repos/{owner}/{repo}/compare/${DEVELOP_BRANCH}...${MAIN_BRANCH}`,

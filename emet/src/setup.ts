@@ -38,7 +38,7 @@ import {
  * tests never touch the host.
  */
 
-export type SetupItemId =
+type SetupItemId =
   | "mattpocock-skills"
   | "engram"
   | "agent-browser"
@@ -50,7 +50,7 @@ export type SetupItemId =
   | "claude-settings";
 
 /** One effect an item's `install()` would have: a command it runs, a file it writes or removes, or a note. */
-export interface PlannedStep {
+interface PlannedStep {
   readonly kind: "run" | "write" | "remove" | "note";
   readonly description: string;
 }
@@ -66,7 +66,7 @@ export interface SetupItem {
   readonly plan: () => Promise<readonly PlannedStep[]>;
 }
 
-export type SetupStatus = "installed" | "already-present" | "skipped" | "failed" | "planned";
+type SetupStatus = "installed" | "already-present" | "skipped" | "failed" | "planned";
 
 export interface SetupResult {
   readonly id: string;

@@ -522,7 +522,7 @@ function readRequiredContexts(): unknown[] {
 function runChangelogGate(
   script: string,
   tag: string,
-): { exitCode: number; output: string; releaseNotes: string } {
+): { exitCode: number | null; output: string; releaseNotes: string } {
   const directory = mkdtempSync(join(tmpdir(), "emet-changelog-gate-"));
   try {
     writeFileSync(join(directory, "CHANGELOG.md"), CHANGELOG_FIXTURE);
@@ -726,7 +726,7 @@ describe("deploy-coolify.sh", () => {
   /**
    * Runs the deploy script with a fake token and the given app UUID; it must exit before any request.
    */
-  function runScript(appUuid: string): { exitCode: number; output: string } {
+  function runScript(appUuid: string): { exitCode: number | null; output: string } {
     const result = Bun.spawnSync(["bash", DEPLOY_SCRIPT], {
       env: {
         PATH: process.env.PATH ?? "",

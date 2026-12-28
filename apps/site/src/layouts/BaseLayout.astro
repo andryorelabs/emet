@@ -8,10 +8,9 @@
 import "../styles/global.css";
 // oxlint-disable-next-line import/no-unassigned-import -- Astro bundles a stylesheet imported for its side effect
 import "../styles/header-controls.css";
-
+import { THEME_INIT_SCRIPT } from "../components/site/theme";
 import type { Locale } from "../i18n/locales";
 import { getStrings } from "../i18n/ui";
-import { THEME_INIT_SCRIPT } from "../components/site/theme";
 import ShareMeta from "../seo/ShareMeta.astro";
 
 interface Props {
@@ -47,7 +46,9 @@ const skipLabel = getStrings(locale).nav.skip;
     <slot name="head" />
   </head>
   <body class="min-h-dvh bg-bg text-text antialiased">
-    <a class="skip-link" href="#main">{skipLabel}</a>
+    <a class="skip-link" href="#main">
+      {skipLabel}
+    </a>
     <slot />
     <script>
       document.querySelector(".skip-link")?.addEventListener("click", () => {

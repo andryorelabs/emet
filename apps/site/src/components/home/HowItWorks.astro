@@ -11,14 +11,14 @@
 import { getImage, Picture } from "astro:assets";
 
 import sourceImage from "../../assets/source.webp";
+import { PAGE_ACTIONS_STRINGS } from "../../docs/page-actions-strings";
+import { SEARCH_STRINGS } from "../../docs/search-strings";
 import type { Locale } from "../../i18n/locales";
 import { DEFAULT_LOCALE, localePath, LOCALES, localeSegment } from "../../i18n/locales";
 import type { UiStrings } from "../../i18n/ui/en";
 import { HomeCodeBlock } from "../code/HomeCodeBlock";
 import { HomeHostTabs } from "../code/HomeHostTabs";
 import { HomeTerminal } from "../code/HomeTerminal";
-import { PAGE_ACTIONS_STRINGS } from "../../docs/page-actions-strings";
-import { SEARCH_STRINGS } from "../../docs/search-strings";
 import PaintingStreams from "./graphics/PaintingStreams.astro";
 import PixelMascot from "./graphics/PixelMascot.astro";
 
@@ -37,7 +37,10 @@ const locale =
       Astro.url.pathname.startsWith(`/${localeSegment(candidate)}/`),
   ) ??
   DEFAULT_LOCALE;
-const copyStrings = { copy: SEARCH_STRINGS[locale].copy, copied: PAGE_ACTIONS_STRINGS[locale].copied };
+const copyStrings = {
+  copy: SEARCH_STRINGS[locale].copy,
+  copied: PAGE_ACTIONS_STRINGS[locale].copied,
+};
 const installPath = localePath(locale, "/docs/start/install/");
 
 const ditherSource = await getImage({ src: sourceImage, format: "webp", width: 1672 });
@@ -72,15 +75,33 @@ const landLines = [
 <section class="how" id="how" data-how-pin aria-labelledby="how-title">
   <div class="how-stick">
     <div class="how-column">
-      <h2 id="how-title" data-reveal="heading"><span class="reveal-line">{how.heading}</span></h2>
+      <h2 id="how-title" data-reveal="heading">
+        <span class="reveal-line">{how.heading}</span>
+      </h2>
 
       <article class="exchange step" id="install">
-        <h3><span class="step-dot" aria-hidden="true"></span>{how.install}</h3>
+        <h3>
+          <span class="step-dot" aria-hidden="true"></span>
+          {how.install}
+        </h3>
         <div class="step-body">
           <div class="step-inner">
-            <p class="io how-term"><Fragment set:html={terminalIcon} />{how.youType}</p>
-            <div class="snippet"><HomeCodeBlock client:idle code={standaloneCommand} lang="bash" prompt strings={copyStrings} /></div>
-            <a class="install-more" href={installPath}>{how.otherInstall}</a>
+            <p class="io how-term">
+              <Fragment set:html={terminalIcon} />
+              {how.youType}
+            </p>
+            <div class="snippet">
+              <HomeCodeBlock
+                client:idle
+                code={standaloneCommand}
+                lang="bash"
+                prompt
+                strings={copyStrings}
+              />
+            </div>
+            <a class="install-more" href={installPath}>
+              {how.otherInstall}
+            </a>
             <p class="io">{how.emetReplies}</p>
             <div class="fragment banner" data-ui data-reveal="item">
               <PixelMascot />
@@ -91,10 +112,16 @@ const landLines = [
       </article>
 
       <article class="exchange step">
-        <h3><span class="step-dot" aria-hidden="true"></span>{how.describe}</h3>
+        <h3>
+          <span class="step-dot" aria-hidden="true"></span>
+          {how.describe}
+        </h3>
         <div class="step-body">
           <div class="step-inner">
-            <p class="io how-term"><Fragment set:html={terminalIcon} />{how.youType}</p>
+            <p class="io how-term">
+              <Fragment set:html={terminalIcon} />
+              {how.youType}
+            </p>
             <div class="snippet">
               <HomeHostTabs
                 client:idle
@@ -106,17 +133,33 @@ const landLines = [
               />
             </div>
             <p class="io">{how.emetReplies}</p>
-            <div class="snippet"><HomeCodeBlock client:idle code={planOutput} lang="text" strings={copyStrings} copyable={false} /></div>
+            <div class="snippet">
+              <HomeCodeBlock
+                client:idle
+                code={planOutput}
+                lang="text"
+                strings={copyStrings}
+                copyable={false}
+              />
+            </div>
           </div>
         </div>
       </article>
 
       <article class="exchange step">
-        <h3><span class="step-dot" aria-hidden="true"></span>{how.land}</h3>
+        <h3>
+          <span class="step-dot" aria-hidden="true"></span>
+          {how.land}
+        </h3>
         <div class="step-body">
           <div class="step-inner">
-            <p class="io how-term"><Fragment set:html={terminalIcon} />{how.youType}</p>
-            <div class="snippet"><HomeTerminal client:visible lines={landLines} /></div>
+            <p class="io how-term">
+              <Fragment set:html={terminalIcon} />
+              {how.youType}
+            </p>
+            <div class="snippet">
+              <HomeTerminal client:visible lines={landLines} />
+            </div>
           </div>
         </div>
       </article>

@@ -1,4 +1,5 @@
 ---
+import { SEARCH_STRINGS } from "../../docs/search-strings";
 /**
  * The header's search bar: a button styled as an input with a magnifier, the
  * label and the Ctrl K hint. It opens the Pagefind dialog of `DocsSearch`,
@@ -6,7 +7,6 @@
  * becomes an icon-only square on a phone.
  */
 import type { Locale } from "../../i18n/locales";
-import { SEARCH_STRINGS } from "../../docs/search-strings";
 import { buttonVariants } from "../ui/button";
 
 interface Props {
@@ -30,15 +30,16 @@ const kbdClass =
     <circle cx="11" cy="11" r="6.5"></circle>
     <path d="m16 16 4.5 4.5"></path>
   </svg>
-  <span class="search-button-label search-button-label--full">
-    {strings.searchButton}
-  </span>
-  <span class="search-button-label search-button-label--short">
-    {strings.searchButtonShort}
-  </span>
+  <span class="search-button-label search-button-label--full">{strings.searchButton}</span>
+  <span class="search-button-label search-button-label--short">{strings.searchButtonShort}</span>
   <span class="sr-only search-button-name">{strings.searchButtonLabel}</span>
   <span class="search-button-keys">
-    <kbd data-slot="kbd" class={kbdClass} data-search-modifier>Ctrl</kbd>{" "}<kbd data-slot="kbd" class={kbdClass}>K</kbd>
+    <kbd data-slot="kbd" class={kbdClass} data-search-modifier>
+      Ctrl
+    </kbd>{" "}
+    <kbd data-slot="kbd" class={kbdClass}>
+      K
+    </kbd>
   </span>
 </button>
 

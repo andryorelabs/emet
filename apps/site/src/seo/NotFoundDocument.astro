@@ -5,7 +5,6 @@
  */
 // oxlint-disable-next-line import/no-unassigned-import -- Astro bundles a stylesheet imported for its side effect
 import "../styles/home.css";
-
 import { Picture } from "astro:assets";
 
 import bookendImage from "../assets/bookend.webp";
@@ -45,11 +44,19 @@ const copy = NOT_FOUND_STRINGS[locale];
       />
       <div data-slot="empty" class="not-found-copy">
         <div data-slot="empty-header" class="not-found-header">
-          <h1 id="not-found-title" data-slot="empty-title">{copy.title}</h1>
+          <h1 id="not-found-title" data-slot="empty-title">
+            {copy.title}
+          </h1>
           <p data-slot="empty-description">{copy.text}</p>
         </div>
         <div data-slot="empty-content" class="not-found-actions">
-          <a data-slot="button" class:list={["button", buttonVariants()]} href={localePath(locale, "/")}>{copy.homeAction}</a>
+          <a
+            data-slot="button"
+            class:list={["button", buttonVariants()]}
+            href={localePath(locale, "/")}
+          >
+            {copy.homeAction}
+          </a>
           <a href={localePath(locale, "/docs/")}>{copy.docsAction}</a>
         </div>
       </div>

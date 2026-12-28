@@ -15,4 +15,6 @@ const { locale, path } = Astro.props;
 ---
 
 <link rel="canonical" href={absoluteUrl(locale, path)} />
-{hreflangAlternates(path).map(({ hreflang, href }) => <link rel="alternate" hreflang={hreflang} href={href} />)}
+{hreflangAlternates(path).map(({ hreflang, href }) => (
+  <link rel="alternate" hreflang={hreflang} href={href} />
+))}

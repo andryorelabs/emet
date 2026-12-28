@@ -79,7 +79,7 @@ function listSourceFiles(directory: string, relative = ""): string[] {
 
 function sameBytes(left: string, right: string): boolean {
   const rightStat = lstatOrUndefined(right);
-  if (rightStat === undefined || !rightStat.isFile()) return false;
+  if (!rightStat?.isFile()) return false;
   return readFileSync(left).equals(readFileSync(right));
 }
 

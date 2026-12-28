@@ -20,7 +20,7 @@ let emptyBin = "";
 let scratchDir = "";
 
 interface CliResult {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
 }

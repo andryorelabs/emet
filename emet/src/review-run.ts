@@ -200,7 +200,7 @@ export function extractFindings(message: string): Finding[] {
 }
 
 /** Coverage verdicts from the reviewer's final message; empty when it has none. */
-export function extractCoverage(message: string): CoverageVerdict[] {
+function extractCoverage(message: string): CoverageVerdict[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(message);

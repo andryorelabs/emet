@@ -1344,7 +1344,7 @@ export async function checkHeadDescendsFromTrunk(
 const PHASE_FIVE_RECORD_PATHS = ["GLOSSARY.md", "docs/adr/"] as const;
 
 /** The run's spec branch, as the spec id and branch name. */
-export interface ActiveSpecBranch {
+interface ActiveSpecBranch {
   readonly id: string;
   readonly name: string;
 }
