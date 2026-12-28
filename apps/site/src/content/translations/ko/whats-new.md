@@ -2,8 +2,16 @@
 title: 새로운 소식
 description: emet 릴리스 노트. 각 버전에서 무엇이 바뀌었는지 정리합니다.
 seoTitle: "emet 새로운 소식: 릴리스 노트"
-sourceHash: 852b903708377461
+sourceHash: 8c1b5959e0f7013f
 ---
+
+## 0.27.1
+
+2026-12-28
+
+### 변경
+
+- 툴체인(bun 1.5.0, node 26.15.1, Oxc, TypeScript 7.1.2), GitHub Actions, 모든 의존성이 최신 버전입니다. 웹사이트의 motion 15와 Astro 7.5도 포함됩니다.
 
 ## 0.27.0
 

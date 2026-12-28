@@ -2,8 +2,16 @@
 title: Novidades
 description: Notas de versão do emet: o que mudou em cada versão.
 seoTitle: Novidades do emet: notas de versão
-sourceHash: 852b903708377461
+sourceHash: 8c1b5959e0f7013f
 ---
+
+## 0.27.1
+
+2026-12-28
+
+### Alterado
+
+- A cadeia de ferramentas (bun 1.5.0, node 26.15.1, Oxc, TypeScript 7.1.2), o GitHub Actions e todas as dependências estão nas versões mais recentes, incluindo motion 15 e Astro 7.5 no site.
 
 ## 0.27.0
 

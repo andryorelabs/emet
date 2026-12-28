@@ -2,8 +2,16 @@
 title: Neuigkeiten
 description: Release Notes für emet: was sich in jeder Version geändert hat.
 seoTitle: "Neuigkeiten in emet: Release Notes"
-sourceHash: 852b903708377461
+sourceHash: 8c1b5959e0f7013f
 ---
+
+## 0.27.1
+
+2026-12-28
+
+### Geändert
+
+- Die Toolchain (bun 1.5.0, node 26.15.1, Oxc, TypeScript 7.1.2), GitHub Actions und alle Abhängigkeiten sind auf dem neuesten Stand, darunter motion 15 und Astro 7.5 auf der Website.
 
 ## 0.27.0
 
