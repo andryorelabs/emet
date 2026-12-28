@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { findCommand } from "./commands";
+import * as config from "./config";
 import { isObject } from "./narrow";
 import { run } from "./selfcheck";
 import { useBarePath } from "./test-preload";
@@ -181,16 +182,12 @@ describe("emet self-check", () => {
   });
 
   test("is a usage error outside a git repository", async () => {
-    rmSync(path.join(repo, ".git"), { recursive: true, force: true });
-    const previousCeiling = process.env.GIT_CEILING_DIRECTORIES;
-    process.env.GIT_CEILING_DIRECTORIES = path.dirname(repo);
+    const rootSpy = spyOn(config, "resolveRepoRoot").mockResolvedValue(null);
 
     try {
       expect(await run([])).toBe(2);
     } finally {
-      if (previousCeiling === undefined)
-        Reflect.deleteProperty(process.env, "GIT_CEILING_DIRECTORIES");
-      else process.env.GIT_CEILING_DIRECTORIES = previousCeiling;
+      rootSpy.mockRestore();
     }
 
     expect(reported()).toContain("not a git repository");
