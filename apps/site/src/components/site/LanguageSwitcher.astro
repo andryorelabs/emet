@@ -8,7 +8,6 @@
 import { LOCALES, LOCALE_NAMES, localePath, type Locale } from "../../i18n/locales";
 import { LanguageMenu } from "./LanguageMenu";
 
-
 interface Props {
   locale: Locale;
   currentPath: string;
@@ -23,26 +22,27 @@ const { locale, currentPath, label = "Language" } = Astro.props;
   <noscript>
     <details>
       <summary aria-label={`${label}: ${LOCALE_NAMES[locale]}`}>
-        <span>{LOCALE_NAMES[locale]}</span><span class="lang-caret" aria-hidden="true">▾</span>
+        <span>{LOCALE_NAMES[locale]}</span>
+        <span class="lang-caret" aria-hidden="true">
+          ▾
+        </span>
       </summary>
       <ul>
-        {
-          LOCALES.map((target) => (
-            <li>
-              <a
-                href={localePath(target, currentPath)}
-                hreflang={target}
-                lang={target}
-                aria-current={target === locale ? "true" : undefined}
-              >
-                <span>{LOCALE_NAMES[target]}</span>
-                <span class="lang-code" lang="en">
-                  {target}
-                </span>
-              </a>
-            </li>
-          ))
-        }
+        {LOCALES.map((target) => (
+          <li>
+            <a
+              href={localePath(target, currentPath)}
+              hreflang={target}
+              lang={target}
+              aria-current={target === locale ? "true" : undefined}
+            >
+              <span>{LOCALE_NAMES[target]}</span>
+              <span class="lang-code" lang="en">
+                {target}
+              </span>
+            </a>
+          </li>
+        ))}
       </ul>
     </details>
   </noscript>

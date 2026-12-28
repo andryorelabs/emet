@@ -53,12 +53,7 @@ const labels = { menu: nav.menu, navigation: nav.label, newTab: strings.links.ne
 ---
 
 <div class="docs-header">
-  <SiteHeader
-    variant="docs"
-    locale={locale}
-    currentPath={currentPath}
-    strings={nav}
-  >
+  <SiteHeader variant="docs" locale={locale} currentPath={currentPath} strings={nav}>
     <div slot="menu" class="mobile-menu" data-mobile-menu data-docs-menu>
       <MobileMenu client:interaction links={menuLinks} locale={locale} labels={labels}>
         <div data-menu-sidebar>
@@ -74,7 +69,10 @@ const labels = { menu: nav.menu, navigation: nav.label, newTab: strings.links.ne
   const footer = document.querySelector(".docs-site-footer");
   if (footer && "IntersectionObserver" in window) {
     new IntersectionObserver(([entry]) => {
-      document.documentElement.toggleAttribute("data-footer-reached", entry?.isIntersecting === true);
+      document.documentElement.toggleAttribute(
+        "data-footer-reached",
+        entry?.isIntersecting === true,
+      );
     }).observe(footer);
   }
 </script>

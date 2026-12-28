@@ -109,7 +109,9 @@ describe("external links wiring", () => {
 
   test("the footer author link keeps its hidden new-tab label inside the link", async () => {
     const footer = await readSource("components/site/SiteFooter.astro");
-    expect(footer).toContain('{strings.builtBy}<span class="sr-only">{newTab}</span></a');
+    expect(footer).toMatch(
+      /\{strings\.builtBy\}\s*<span class="sr-only">\{newTab\}<\/span>\s*<\/a/,
+    );
   });
 
   test("the docs loader marks external links with the page's own locale", async () => {

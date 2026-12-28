@@ -43,7 +43,7 @@ const GATE_VALUE_FLAGS = [
   "--waves-remaining",
 ] as const;
 
-export type ReadinessCode = "low-memory" | "low-disk" | "low-inodes" | "orca-unavailable";
+type ReadinessCode = "low-memory" | "low-disk" | "low-inodes" | "orca-unavailable";
 
 export interface ReadinessIssue {
   readonly code: ReadinessCode;
@@ -80,7 +80,7 @@ export interface ChainRequest {
   readonly gateArgs: readonly string[];
 }
 
-export type ChainGateResult = GateResult & { readonly next?: string };
+type ChainGateResult = GateResult & { readonly next?: string };
 
 export interface ChainOutcome {
   readonly launched: boolean;

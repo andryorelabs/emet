@@ -50,9 +50,10 @@ function branchName(ref: string): string {
   return ref.startsWith(BRANCH_PREFIX) ? ref.slice(BRANCH_PREFIX.length) : ref;
 }
 
-/** Maps a finished gate to a push-blocking code; a signal-killed gate reports a null exit code at runtime, so it blocks with 1. */
-export function gateFailureCode(result: { success: boolean; exitCode: number }): number {
-  return result.success ? 0 : result.exitCode || 1;
+/** Maps a finished gate to a push-blocking code; a signal-killed gate reports a null exit code, so it blocks with 1. */
+export function gateFailureCode(result: { success: boolean; exitCode: number | null }): number {
+  if (result.success) return 0;
+  return result.exitCode === null || result.exitCode === 0 ? 1 : result.exitCode;
 }
 
 /** Runs each gate in order and returns the first failing code, or 0 when all pass. */

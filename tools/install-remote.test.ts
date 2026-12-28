@@ -74,7 +74,7 @@ function publishRelease(options: ReleaseOptions = {}): void {
 
 /** Result of one installer run. */
 interface RunResult {
-  readonly code: number;
+  readonly code: number | null;
   readonly stderr: string;
   readonly handedOff: boolean;
   readonly handoffArgs: string[];

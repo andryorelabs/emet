@@ -18,9 +18,14 @@ const { title, description, locale } = Astro.props;
 const { path: sharePath, isNotFound } = resolveSharePage(Astro.url.pathname);
 const metaTags = shareMetaTags(locale, sharePath, title, description);
 const linkTags = installLinkTags();
-const jsonLd = sharePath === "/" && !isNotFound ? homeJsonLdTag(locale, title, description) : undefined;
+const jsonLd =
+  sharePath === "/" && !isNotFound ? homeJsonLdTag(locale, title, description) : undefined;
 ---
 
-{metaTags.map(({ attrs }) => <meta {...attrs} />)}
-{linkTags.map(({ attrs }) => <link {...attrs} />)}
+{metaTags.map(({ attrs }) => (
+  <meta {...attrs} />
+))}
+{linkTags.map(({ attrs }) => (
+  <link {...attrs} />
+))}
 {jsonLd && <script type="application/ld+json" is:inline set:html={jsonLd.content} />}

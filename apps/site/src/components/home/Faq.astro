@@ -18,4 +18,10 @@ const { faq } = strings;
 const troubleshootingPath = localePath(locale, "/docs/troubleshooting/");
 ---
 
-<FaqAccordion client:visible items={faq.items} heading={faq.heading} more={faq.more} href={troubleshootingPath} />
+<FaqAccordion
+  client:visible
+  items={faq.items}
+  heading={faq.heading}
+  more={faq.more}
+  href={troubleshootingPath}
+/>

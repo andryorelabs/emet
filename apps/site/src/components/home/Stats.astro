@@ -18,17 +18,15 @@ const isCount = (value: string): boolean => /^\d+$/.test(value);
 <section class="stats" aria-label={stats.label}>
   <canvas class="stats-topo" data-topo aria-hidden="true"></canvas>
   <dl class="stats-grid">
-    {
-      stats.items.map((item) => (
-        <div class="stat" data-reveal="item" data-n={isCount(item.value) ? item.value : undefined}>
-          <dt class="stat-label">{item.label}</dt>
-          <dd class="stat-value">
-            <span class="stat-text">{item.value}</span>
-          </dd>
-          <dd class="stat-detail">{item.detail}</dd>
-        </div>
-      ))
-    }
+    {stats.items.map((item) => (
+      <div class="stat" data-reveal="item" data-n={isCount(item.value) ? item.value : undefined}>
+        <dt class="stat-label">{item.label}</dt>
+        <dd class="stat-value">
+          <span class="stat-text">{item.value}</span>
+        </dd>
+        <dd class="stat-detail">{item.detail}</dd>
+      </div>
+    ))}
   </dl>
 </section>
 

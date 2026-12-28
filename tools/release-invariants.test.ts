@@ -329,7 +329,7 @@ function runWithGhStub(
   script: string,
   ghStub: string,
   env: Record<string, string>,
-): { exitCode: number; output: string } {
+): { exitCode: number | null; output: string } {
   const directory = mkdtempSync(join(tmpdir(), "release-step-"));
   try {
     const stubPath = join(directory, "gh");
@@ -353,7 +353,10 @@ function runWithGhStub(
 }
 
 /** Runs the tag check against a gh stub that answers the ref and tag-object API calls. */
-function runTagCheck(refJson: string, tagJson: string): { exitCode: number; output: string } {
+function runTagCheck(
+  refJson: string,
+  tagJson: string,
+): { exitCode: number | null; output: string } {
   const stub = [
     'case "$2" in',
     `  */git/ref/tags/*) [[ -n '${refJson}' ]] || exit 1; echo '${refJson}' ;;`,
@@ -399,7 +402,7 @@ describe("release tag check behaviour", () => {
 });
 
 /** Runs the smoke step against a fake linux-x64 binary that prints `printed` for `--version`. */
-function runSmoke(printed: string): { exitCode: number; output: string; summary: string } {
+function runSmoke(printed: string): { exitCode: number | null; output: string; summary: string } {
   const directory = mkdtempSync(join(tmpdir(), "release-smoke-"));
   try {
     mkdirSync(join(directory, "dist"));

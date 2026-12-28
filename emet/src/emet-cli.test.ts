@@ -15,7 +15,7 @@ function parseEnvelope(text: string): unknown {
 
 const entry = path.join(import.meta.dir, "..", "bin", "emet.ts");
 
-function runCli(args: string[]): { stdout: string; stderr: string; exitCode: number } {
+function runCli(args: string[]): { stdout: string; stderr: string; exitCode: number | null } {
   const result = Bun.spawnSync(["bun", entry, ...args], {
     env: { ...process.env, NO_COLOR: "1" },
   });

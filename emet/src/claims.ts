@@ -654,7 +654,7 @@ function withReservationLock<T>(lockPath: string, action: () => T): T | undefine
   }
 }
 
-export type ExtendClaimResult =
+type ExtendClaimResult =
   | {
       readonly outcome: "extended";
       readonly runId: string;
@@ -667,7 +667,7 @@ export type ExtendClaimResult =
   | { readonly outcome: "busy" }
   | { readonly outcome: "overlap"; readonly denial: SurfaceDenial };
 
-export interface ExtendClaimOptions {
+interface ExtendClaimOptions {
   /** The checkout the dispatch record and the worker worktrees are resolved from. */
   readonly repoRoot: string;
   /** When set, the claim must belong to this run unless `force`. */
@@ -682,7 +682,7 @@ export interface ExtendClaimOptions {
  * `surface.json` of its worker worktree. All three are read before any is
  * written, and added globs that overlap another run's claim change nothing.
  */
-export async function extendClaim(
+async function extendClaim(
   ticket: string,
   surfaces: readonly string[],
   options: ExtendClaimOptions,

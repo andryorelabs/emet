@@ -12,7 +12,11 @@ import { framePixelRuns, runsBounds } from "./mascot-pixels";
 const PIXEL_SIZE = 7;
 
 const frames = [
-  ...MASCOT_FRAMES.sleep.frames.map((frame) => ({ state: "sleep", frame, set: MASCOT_FRAMES.sleep })),
+  ...MASCOT_FRAMES.sleep.frames.map((frame) => ({
+    state: "sleep",
+    frame,
+    set: MASCOT_FRAMES.sleep,
+  })),
   ...MASCOT_FRAMES.work.frames.map((frame) => ({ state: "work", frame, set: MASCOT_FRAMES.work })),
 ].map(({ state, frame, set }, index) => ({
   state,
@@ -38,13 +42,15 @@ const bounds = runsBounds(frames.flatMap((entry) => entry.runs)) ?? {
   focusable="false"
   data-mascot
 >
-  {
-    frames.map((entry) => (
-      <g class={entry.isOn ? "mascot-frame is-on" : "mascot-frame"} data-state={entry.state} data-ms={entry.ms}>
-        {entry.runs.map((run) => (
-          <rect x={run.x} y={run.y} width={run.width} height="1" fill={run.color} />
-        ))}
-      </g>
-    ))
-  }
+  {frames.map((entry) => (
+    <g
+      class={entry.isOn ? "mascot-frame is-on" : "mascot-frame"}
+      data-state={entry.state}
+      data-ms={entry.ms}
+    >
+      {entry.runs.map((run) => (
+        <rect x={run.x} y={run.y} width={run.width} height="1" fill={run.color} />
+      ))}
+    </g>
+  ))}
 </svg>
