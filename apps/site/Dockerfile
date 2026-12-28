@@ -22,7 +22,7 @@ RUN bun run --cwd apps/site build
 RUN bun apps/site/src/security/render-security-headers.ts apps/site/dist \
   apps/site/docker/security-headers.conf /repo/security-headers.conf
 
-FROM nginx:1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+FROM nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY apps/site/docker/nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /repo/security-headers.conf /etc/nginx/snippets/security-headers.conf
