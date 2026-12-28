@@ -45,7 +45,7 @@ export interface MemoryDeps {
 }
 
 /** A lesson note as `emet memory search` prints it. */
-export interface MemoryResult {
+interface MemoryResult {
   readonly id: number;
   readonly topicKey: string;
   readonly title: string;
@@ -204,7 +204,7 @@ export function mergeNote(existing: string, section: string, header: string): st
  * Fits `content` into `max` characters keeping the preamble header and the
  * most recent sections; older sections are dropped first.
  */
-export function tailNote(content: string, max: number): string {
+function tailNote(content: string, max: number): string {
   if (content.length <= max) return content;
   const { preamble, sections } = splitSections(content);
   if (sections.length === 0) return content.slice(0, max);

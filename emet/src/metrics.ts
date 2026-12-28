@@ -211,9 +211,9 @@ const CAUSES = [
   "idle",
 ] as const;
 
-export type Cause = (typeof CAUSES)[number];
+type Cause = (typeof CAUSES)[number];
 
-export type ByCause = Partial<Record<Cause, number>>;
+type ByCause = Partial<Record<Cause, number>>;
 
 interface Interval {
   readonly start: number;
@@ -491,7 +491,7 @@ type GroupMetrics = TokenTotals & {
 
 const ROLES = ["coordinator", "worker", "reviewer"] as const;
 
-export type Role = (typeof ROLES)[number];
+type Role = (typeof ROLES)[number];
 
 /** The usage of one coordinator or reviewer transcript, counted in the wave it served. */
 export interface RoleUsage {

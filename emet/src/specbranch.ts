@@ -26,7 +26,7 @@ import { isObject } from "./narrow";
 import { trunkReference } from "./worktrees";
 
 /** One integrated wave recorded in `branch.json`. */
-export interface IntegratedWave {
+interface IntegratedWave {
   wave: number;
   tickets: string[];
   sha: string;

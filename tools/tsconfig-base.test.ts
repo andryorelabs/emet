@@ -59,6 +59,12 @@ describe("tsconfig.base.json", () => {
     },
   );
 
+  test("apps/site/tsconfig.check.json only adds the content mappers, so the lint and check configs agree", () => {
+    const { contentMappers, ...rest } = readTsconfig("apps/site/tsconfig.check.json");
+    expect(contentMappers).toBeArray();
+    expect(rest).toEqual({ extends: "./tsconfig.json" });
+  });
+
   test("emet/tsconfig.json carries every base flag itself, because `emet self install --from` copies only emet/", () => {
     const emetOptions = compilerOptionsOf(readTsconfig("emet/tsconfig.json"));
     const drifted = Object.entries(baseOptions)

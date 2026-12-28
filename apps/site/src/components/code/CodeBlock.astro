@@ -7,7 +7,6 @@
  */
 // oxlint-disable-next-line import/no-unassigned-import -- Astro bundles a stylesheet imported for its side effect
 import "../../styles/code.css";
-
 import { createHash } from "node:crypto";
 
 import { renderCodeWithStyles } from "../../highlight/render";
@@ -39,42 +38,38 @@ const showLabel = variant === "output" && lang !== "text";
 
 <style is:inline set:html={tokenCss}></style>
 <div class="emet-code" data-variant={variant} data-code-block>
-  {
-    hasTabs && (
-      <div class="emet-code__header">
-        <div class="emet-code__tabs" role="tablist">
-          {panels.map((panel, index) => (
-            <button
-              type="button"
-              role="tab"
-              class="emet-code__tab"
-              data-tab={panel.label}
-              aria-selected={index === 0 ? "true" : "false"}
-              tabindex={index === 0 ? 0 : -1}
-            >
-              {panel.label}
-            </button>
-          ))}
-        </div>
-        <Fragment set:html={copyButton} />
+  {hasTabs && (
+    <div class="emet-code__header">
+      <div class="emet-code__tabs" role="tablist">
+        {panels.map((panel, index) => (
+          <button
+            type="button"
+            role="tab"
+            class="emet-code__tab"
+            data-tab={panel.label}
+            aria-selected={index === 0 ? "true" : "false"}
+            tabindex={index === 0 ? 0 : -1}
+          >
+            {panel.label}
+          </button>
+        ))}
       </div>
-    )
-  }
+      <Fragment set:html={copyButton} />
+    </div>
+  )}
   <div class="emet-code__body">
-    {
-      panels.map((panel, index) => (
-        <div
-          class="emet-code__panel"
-          tabindex="0"
-          role={hasTabs ? "tabpanel" : undefined}
-          data-panel={panel.label}
-          data-code={panel.code}
-          hidden={index === 0 ? undefined : true}
-        >
-          <Fragment set:html={panel.rendered.html} />
-        </div>
-      ))
-    }
+    {panels.map((panel, index) => (
+      <div
+        class="emet-code__panel"
+        tabindex="0"
+        role={hasTabs ? "tabpanel" : undefined}
+        data-panel={panel.label}
+        data-code={panel.code}
+        hidden={index === 0 ? undefined : true}
+      >
+        <Fragment set:html={panel.rendered.html} />
+      </div>
+    ))}
     {showLabel && <span class="emet-code__label">{lang}</span>}
     {!hasTabs && <Fragment set:html={copyButton} />}
   </div>

@@ -43,40 +43,40 @@ const ticketSurfacesList = fc.uniqueArray(
 );
 
 describe("globsOverlap properties", () => {
-  test("is symmetric", () => {
-    fc.assert(
+  test("is symmetric", async () => {
+    await fc.assert(
       fc.property(glob, glob, (left, right) => {
         expect(globsOverlap(left, right)).toBe(globsOverlap(right, left));
       }),
     );
   });
 
-  test("every glob overlaps itself", () => {
-    fc.assert(
+  test("every glob overlaps itself", async () => {
+    await fc.assert(
       fc.property(glob, (value) => {
         expect(globsOverlap(value, value)).toBe(true);
       }),
     );
   });
 
-  test("a bare ** overlaps every glob", () => {
-    fc.assert(
+  test("a bare ** overlaps every glob", async () => {
+    await fc.assert(
       fc.property(glob, (value) => {
         expect(globsOverlap("**", value)).toBe(true);
       }),
     );
   });
 
-  test("a leading ./ does not change the answer", () => {
-    fc.assert(
+  test("a leading ./ does not change the answer", async () => {
+    await fc.assert(
       fc.property(glob, glob, (left, right) => {
         expect(globsOverlap(`./${left}`, right)).toBe(globsOverlap(left, right));
       }),
     );
   });
 
-  test("distinct literal paths never overlap", () => {
-    fc.assert(
+  test("distinct literal paths never overlap", async () => {
+    await fc.assert(
       fc.property(literalPath, literalPath, (left, right) => {
         fc.pre(left !== right);
         expect(globsOverlap(left, right)).toBe(false);
@@ -84,8 +84,8 @@ describe("globsOverlap properties", () => {
     );
   });
 
-  test("escaping brackets and parentheses matches the literal path", () => {
-    fc.assert(
+  test("escaping brackets and parentheses matches the literal path", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.stringMatching(/^[[(]?[a-c]{1,3}[\])]?$/), { minLength: 1, maxLength: 4 }),
         (segments) => {
@@ -96,8 +96,8 @@ describe("globsOverlap properties", () => {
     );
   });
 
-  test("a directory ** glob overlaps every literal path below it", () => {
-    fc.assert(
+  test("a directory ** glob overlaps every literal path below it", async () => {
+    await fc.assert(
       fc.property(literalSegments, literalSegments, (directory, below) => {
         const directoryGlob = `${directory.join("/")}/**`;
         expect(globsOverlap(directoryGlob, [...directory, ...below].join("/"))).toBe(true);
@@ -105,8 +105,8 @@ describe("globsOverlap properties", () => {
     );
   });
 
-  test("a brace alternation overlaps exactly when one of its options does", () => {
-    fc.assert(
+  test("a brace alternation overlaps exactly when one of its options does", async () => {
+    await fc.assert(
       fc.property(
         fc.array(literalSegment, { minLength: 1, maxLength: 3 }),
         glob,
@@ -135,8 +135,8 @@ function bruteForceOverlapCount(tickets: readonly TicketSurfaces[]): number {
 }
 
 describe("findSurfaceOverlaps properties", () => {
-  test("reports exactly the overlapping cross-ticket glob pairs", () => {
-    fc.assert(
+  test("reports exactly the overlapping cross-ticket glob pairs", async () => {
+    await fc.assert(
       fc.property(ticketSurfacesList, (tickets) => {
         const overlaps = findSurfaceOverlaps(tickets);
         expect(overlaps.length).toBe(bruteForceOverlapCount(tickets));
@@ -148,8 +148,8 @@ describe("findSurfaceOverlaps properties", () => {
     );
   });
 
-  test("orders each pair by ticket position", () => {
-    fc.assert(
+  test("orders each pair by ticket position", async () => {
+    await fc.assert(
       fc.property(ticketSurfacesList, (tickets) => {
         const position = new Map(tickets.map((entry, index) => [entry.ticket, index]));
         for (const overlap of findSurfaceOverlaps(tickets)) {
@@ -161,8 +161,8 @@ describe("findSurfaceOverlaps properties", () => {
     );
   });
 
-  test("tickets with distinct literal surfaces never overlap", () => {
-    fc.assert(
+  test("tickets with distinct literal surfaces never overlap", async () => {
+    await fc.assert(
       fc.property(fc.uniqueArray(literalPath, { minLength: 1, maxLength: 8 }), (paths) => {
         const tickets = paths.map((path, index) => ({ ticket: `CLA-${index}`, surfaces: [path] }));
         expect(findSurfaceOverlaps(tickets)).toEqual([]);
@@ -170,8 +170,8 @@ describe("findSurfaceOverlaps properties", () => {
     );
   });
 
-  test("a single ticket never overlaps itself", () => {
-    fc.assert(
+  test("a single ticket never overlaps itself", async () => {
+    await fc.assert(
       fc.property(ticketId, fc.array(glob, { maxLength: 4 }), (ticket, surfaces) => {
         expect(findSurfaceOverlaps([{ ticket, surfaces }])).toEqual([]);
       }),
@@ -180,16 +180,16 @@ describe("findSurfaceOverlaps properties", () => {
 });
 
 describe("parseTicketSurfaces properties", () => {
-  test("round-trips the array form", () => {
-    fc.assert(
+  test("round-trips the array form", async () => {
+    await fc.assert(
       fc.property(ticketSurfacesList, (tickets) => {
         expect(parseTicketSurfaces(tickets)).toEqual(tickets);
       }),
     );
   });
 
-  test("accepts the record form as the same list in key order", () => {
-    fc.assert(
+  test("accepts the record form as the same list in key order", async () => {
+    await fc.assert(
       fc.property(ticketSurfacesList, (tickets) => {
         const record = Object.fromEntries(tickets.map((entry) => [entry.ticket, entry.surfaces]));
         expect(parseTicketSurfaces(record)).toEqual(
@@ -199,8 +199,8 @@ describe("parseTicketSurfaces properties", () => {
     );
   });
 
-  test("rejects anything that is not an object or array", () => {
-    fc.assert(
+  test("rejects anything that is not an object or array", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(fc.string(), fc.double(), fc.boolean(), fc.constant(null), fc.constant(undefined)),
         (raw) => {
@@ -210,8 +210,8 @@ describe("parseTicketSurfaces properties", () => {
     );
   });
 
-  test("rejects array entries without a string ticket and string[] surfaces", () => {
-    fc.assert(
+  test("rejects array entries without a string ticket and string[] surfaces", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.record({ ticket: fc.integer(), surfaces: fc.array(fc.string()) }),
@@ -228,8 +228,8 @@ describe("parseTicketSurfaces properties", () => {
     );
   });
 
-  test("rejects record values that are not string[]", () => {
-    fc.assert(
+  test("rejects record values that are not string[]", async () => {
+    await fc.assert(
       fc.property(
         ticketId,
         fc.oneof(fc.string(), fc.integer(), fc.array(fc.integer(), { minLength: 1 })),

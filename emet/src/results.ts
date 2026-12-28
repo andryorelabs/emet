@@ -41,7 +41,7 @@ function resultPath(resultsDirectory: string, ticket: string): string {
 }
 
 /** Same-worker continuations allowed per ticket before a fresh `workerAttempts` retry. */
-export const MAX_CONTINUATIONS = 1;
+const MAX_CONTINUATIONS = 1;
 
 export interface ContinuationGrant {
   readonly granted: boolean;

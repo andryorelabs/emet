@@ -20,26 +20,37 @@ interface Props {
 const { label } = Astro.props;
 const firstSegment = Astro.url.pathname.split("/")[1] ?? "";
 const locale: Locale =
-  LOCALES.find((candidate) => candidate !== DEFAULT_LOCALE && localeSegment(candidate) === firstSegment) ??
-  DEFAULT_LOCALE;
-const release = latestRelease(readFileSync(path.join(REPOSITORY_ROOT, "CHANGELOG.md"), "utf8"), locale);
+  LOCALES.find(
+    (candidate) => candidate !== DEFAULT_LOCALE && localeSegment(candidate) === firstSegment,
+  ) ?? DEFAULT_LOCALE;
+const release = latestRelease(
+  readFileSync(path.join(REPOSITORY_ROOT, "CHANGELOG.md"), "utf8"),
+  locale,
+);
 ---
 
-{
-  release && (
-    <a
-      data-slot="badge"
-      class:list={["announcement", badgeVariants({ variant: "outline" })]}
-      href={release.href}
-    >
-      <span class="announcement-version">v{release.version}</span>
-      <span class="announcement-divider" aria-hidden="true" />
-      <span class="announcement-label">{label}</span>
-      <span class="announcement-arrow" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M5 12h14M13 6l6 6-6 6" />
-        </svg>
-      </span>
-    </a>
-  )
-}
+{release && (
+  <a
+    data-slot="badge"
+    class:list={["announcement", badgeVariants({ variant: "outline" })]}
+    href={release.href}
+  >
+    <span class="announcement-version">v{release.version}</span>
+    <span class="announcement-divider" aria-hidden="true" />
+    <span class="announcement-label">{label}</span>
+    <span class="announcement-arrow" aria-hidden="true">
+      <svg
+        viewBox="0 0 24 24"
+        width="12"
+        height="12"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M5 12h14M13 6l6 6-6 6" />
+      </svg>
+    </span>
+  </a>
+)}

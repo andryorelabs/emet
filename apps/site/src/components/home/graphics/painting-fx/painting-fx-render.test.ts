@@ -44,7 +44,7 @@ let frames: ((now: number) => void)[] = [];
 let intersections: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
 let resizes: (() => void)[] = [];
 let probeLost = 0;
-let observeCalls = 0;
+const ignoreCall = (): void => undefined;
 const originalGetContext = (): unknown => undefined;
 let restoreGetContext: () => void = originalGetContext;
 
@@ -114,24 +114,16 @@ class FakeIntersectionObserver {
   constructor(handler: (entries: { isIntersecting: boolean }[]) => void) {
     intersections.push(handler);
   }
-  observe(): void {
-    observeCalls += 1;
-  }
-  disconnect(): void {
-    observeCalls -= 1;
-  }
+  readonly observe = ignoreCall;
+  readonly disconnect = ignoreCall;
 }
 
 class FakeResizeObserver {
   constructor(handler: () => void) {
     resizes.push(handler);
   }
-  observe(): void {
-    observeCalls += 1;
-  }
-  disconnect(): void {
-    observeCalls -= 1;
-  }
+  readonly observe = ignoreCall;
+  readonly disconnect = ignoreCall;
 }
 
 beforeAll(() => {
@@ -160,7 +152,6 @@ beforeEach(() => {
   intersections = [];
   resizes = [];
   probeLost = 0;
-  observeCalls = 0;
   define("matchMedia", (query: string) => ({
     matches: query.includes("reduced-motion") ? env.reducedMotion : env.coarse,
   }));
@@ -304,9 +295,7 @@ const init = (): Parameters<typeof createWaterLayer>[0] => ({
   canvas: document.createElement("canvas"),
   image: makeImage(),
   painting: VALLEY_PAINTING,
-  onLost: () => {
-    observeCalls += 1;
-  },
+  onLost: ignoreCall,
 });
 
 describe("layers", () => {

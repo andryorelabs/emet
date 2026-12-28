@@ -491,7 +491,7 @@ describe("claims --reserve --surfaces CLI", () => {
     runId: string,
     ticket: string,
     surfaces: string,
-  ): { exitCode: number; stderr: string } {
+  ): { exitCode: number | null; stderr: string } {
     const result = Bun.spawnSync(
       [
         "bun",

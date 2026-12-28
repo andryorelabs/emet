@@ -18,7 +18,7 @@ describe("FAQ", () => {
     for (const locale of LOCALES) {
       expect(getStrings(locale).faq.items).toHaveLength(8);
     }
-    expect(faqSource).toContain("<FaqAccordion client:visible");
+    expect(faqSource).toMatch(/<FaqAccordion\s+client:visible/);
     expect(faqAccordionSource).toContain("AccordionTrigger");
   });
 
