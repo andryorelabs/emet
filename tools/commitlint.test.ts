@@ -4,7 +4,7 @@ import { join } from "node:path";
 const repoRoot = join(import.meta.dir, "..");
 
 /** Runs commitlint against a message piped on stdin and returns the exit code. */
-function lintMessage(message: string): number {
+function lintMessage(message: string): number | null {
   const result = Bun.spawnSync(
     ["bun", "x", "--no-install", "commitlint", "--config", "commitlint.config.ts"],
     { cwd: repoRoot, stdin: new TextEncoder().encode(message), stdout: "pipe", stderr: "pipe" },

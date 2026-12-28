@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- The toolchain (bun 1.5.0, node 26.15.1, Oxc, TypeScript 7.1.2), GitHub Actions and every dependency are at their latest versions, including motion 15 and Astro 7.5 on the Website.
+
 ## [0.27.0] - 2026-12-27
 
 ### Added

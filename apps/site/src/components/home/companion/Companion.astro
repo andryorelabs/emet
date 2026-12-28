@@ -28,17 +28,19 @@ const docsHref = localePath(locale, "/docs/");
   hidden
 >
   <div data-companion-bubble>
-    <p data-companion-say role="status">{companion.sleep}</p>
-    <a data-companion-docs href={docsHref} hidden>{companion.docs}</a>
+    <p data-companion-say role="status">
+      {companion.sleep}
+    </p>
+    <a data-companion-docs href={docsHref} hidden>
+      {companion.docs}
+    </a>
   </div>
   <div data-companion-menu id="companion-menu" role="menu" aria-label={companion.menu} hidden>
-    {
-      companion.questions.map((item) => (
-        <button type="button" role="menuitem" data-answer={item.answer}>
-          {item.question}
-        </button>
-      ))
-    }
+    {companion.questions.map((item) => (
+      <button type="button" role="menuitem" data-answer={item.answer}>
+        {item.question}
+      </button>
+    ))}
   </div>
   <button
     type="button"
@@ -50,9 +52,15 @@ const docsHref = localePath(locale, "/docs/");
   >
     <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
       <path data-part="body" d="M9 28Q5 28 5 24L6 14Q6 7 16 7Q26 7 26 14L27 24Q27 28 23 28Z"></path>
-      <path data-part="moss" d="M6 14Q6.2 9 10.5 7.6L13 7.3Q12 9.5 10.6 10Q9.6 11.6 10.6 12.6Q8.4 12.2 8 14.6Z"></path>
+      <path
+        data-part="moss"
+        d="M6 14Q6.2 9 10.5 7.6L13 7.3Q12 9.5 10.6 10Q9.6 11.6 10.6 12.6Q8.4 12.2 8 14.6Z"
+      ></path>
       <path data-part="sprout" d="M16 7.2V3.6"></path>
-      <path data-part="moss" d="M16 4.6Q12.4 1.6 10.6 3.8Q13.4 6.2 16 4.6ZM16 4.6Q19.6 1.4 22 3.4Q19 6.2 16 4.6Z"></path>
+      <path
+        data-part="moss"
+        d="M16 4.6Q12.4 1.6 10.6 3.8Q13.4 6.2 16 4.6ZM16 4.6Q19.6 1.4 22 3.4Q19 6.2 16 4.6Z"
+      ></path>
       <rect data-part="mouth" x="14" y="20" width="4" height="0.9" rx="0.45"></rect>
       <path
         data-part="moss"

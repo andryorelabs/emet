@@ -23,6 +23,8 @@
     },
     // The Astro and Starlight Website.
     "apps/site": {
+      // The Astro content mapper is declared in the config that only the `check` script reads, so the type-aware linter can load tsconfig.json.
+      "typescript": { "config": ["tsconfig.json", "tsconfig.check.json"] },
       "entry": [
         // The code block stub is the scaffold's contract for the home page ticket, which consumes it.
         "src/components/code/CodeBlock.astro",

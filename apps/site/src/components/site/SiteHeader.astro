@@ -8,7 +8,6 @@
 import "../../styles/site.css";
 // oxlint-disable-next-line import/no-unassigned-import -- Astro bundles a stylesheet imported for its side effect
 import "../../styles/header-controls.css";
-
 import mark from "../../assets/mark.svg";
 import { localePath, type Locale } from "../../i18n/locales";
 import { getStrings } from "../../i18n/ui";
@@ -47,50 +46,44 @@ const links = [
     <span>emet</span>
   </a>
   <nav aria-label={strings.label}>
-    {
-      isHome ? (
+    {isHome ? (
+      <a href={docsPath} aria-current={onDocs ? "page" : undefined}>
+        {strings.docs}
+      </a>
+    ) : (
+      <>
         <a href={docsPath} aria-current={onDocs ? "page" : undefined}>
           {strings.docs}
         </a>
-      ) : (
-        <>
-          <a href={docsPath} aria-current={onDocs ? "page" : undefined}>
-            {strings.docs}
-          </a>
-          <a href={whatsNewPath} aria-current={onWhatsNew ? "page" : undefined}>
-            {strings.whatsNew}
-          </a>
-          <a class="github-pill" href={githubUrl} {...externalLinkAttributes(githubUrl)}>
-            <GithubStars locale={locale} label={strings.github} placement="header" />
-            <span class="sr-only">{linkStrings.newTab}</span>
-          </a>
-        </>
-      )
-    }
-  </nav>
-  <div class="site-header-end">
-    <slot name="search" />
-    {
-      isHome && (
+        <a href={whatsNewPath} aria-current={onWhatsNew ? "page" : undefined}>
+          {strings.whatsNew}
+        </a>
         <a class="github-pill" href={githubUrl} {...externalLinkAttributes(githubUrl)}>
           <GithubStars locale={locale} label={strings.github} placement="header" />
           <span class="sr-only">{linkStrings.newTab}</span>
         </a>
-      )
-    }
+      </>
+    )}
+  </nav>
+  <div class="site-header-end">
+    <slot name="search" />
+    {isHome && (
+      <a class="github-pill" href={githubUrl} {...externalLinkAttributes(githubUrl)}>
+        <GithubStars locale={locale} label={strings.github} placement="header" />
+        <span class="sr-only">{linkStrings.newTab}</span>
+      </a>
+    )}
     <ThemeSelect labels={theme} />
     <LanguageSwitcher locale={locale} currentPath={currentPath} label={strings.language} />
     {variant === "docs" && <slot name="menu" />}
-    {
-      variant !== "docs" && (
-        <MobileMenu
-          locale={locale}
-          currentPath={currentPath}
-          strings={strings}
-          theme={theme}
-          links={links}
-        />
-      )
-    }
+    {variant !== "docs" && (
+      <MobileMenu
+        locale={locale}
+        currentPath={currentPath}
+        strings={strings}
+        theme={theme}
+        links={links}
+      />
+    )}
   </div>
 </header>

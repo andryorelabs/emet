@@ -103,7 +103,7 @@ export function emptyLedger(ticket: string): Ledger {
 export const MAX_CLAIM_BYTES = 1024;
 
 /** Largest findings file `parseFindings` accepts, in UTF-8 bytes. */
-export const MAX_FINDINGS_BYTES = 8192;
+const MAX_FINDINGS_BYTES = 8192;
 
 const LINE_CLAIM_CHARS = 160;
 
@@ -258,7 +258,7 @@ function isBlocking(severity: Severity): boolean {
   return severity === "blocker" || severity === "critical";
 }
 
-export type AddedLines = ReadonlyMap<string, readonly (readonly [number, number])[]>;
+type AddedLines = ReadonlyMap<string, readonly (readonly [number, number])[]>;
 
 export interface RoundOptions {
   readonly changedFiles: readonly string[];
@@ -541,7 +541,7 @@ function matchesJoinedTitle(
  * True when the text holds `name`, or `name` is a test title qualified by its
  * `describe` titles, joined by spaces, `>` or `\u203a`.
  */
-export function provesTestName(content: string, name: string): boolean {
+function provesTestName(content: string, name: string): boolean {
   if (content.includes(name)) return true;
   const describes = new Set<string>();
   const leaves = new Set<string>();
@@ -622,7 +622,7 @@ export function parseVerdicts(text: string): RecheckVerdict[] {
 }
 
 /** Rejects one finding: it stops blocking and the ledger keeps the reason. */
-export function rejectFinding(ledger: Ledger, id: string, why: string): RoundResult {
+function rejectFinding(ledger: Ledger, id: string, why: string): RoundResult {
   const matches = ledger.findings.filter((entry) => entry.id === id);
   const target = matches.find((entry) => entry.status !== "rejected") ?? matches[0];
   if (target === undefined) return { ok: false, reason: `no finding ${id} in this ledger` };

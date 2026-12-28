@@ -268,7 +268,7 @@ describe("scene markup and stylesheets", () => {
   it.each([
     ["CiScene.astro", "ci", /<button type="button" class="ci-rerun" inert>/],
     ["WorkersScene.astro", "workers", /<button type="button" class="trees-box"[^>]* inert>/],
-    ["TrackerScene.astro", "tracker", /<button[^>]* class="tracker-chip"[^>]* inert>/],
+    ["TrackerScene.astro", "tracker", /<button[^>]*\sclass="tracker-chip"[^>]*\sinert\s*>/],
   ])("%s is wired, inert until script and not aria-hidden at the root", (file, name, button) => {
     const source = read(`../scenes/${file}`);
     expect(source).toContain(`data-interact="${name}"`);

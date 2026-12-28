@@ -61,8 +61,8 @@ export interface ValidationResult {
 }
 
 const SPEC_ITEM_START = /^\s*[-*]\s+\*\*(S\d+)\*\*/;
-export const MAX_SPEC_WORDS = 650;
-export const MAX_SPEC_ITEM_LINES = 3;
+const MAX_SPEC_WORDS = 650;
+const MAX_SPEC_ITEM_LINES = 3;
 
 /** Counts the words of the spec's `## Specs` section, or of the whole spec when it has none. */
 function countSpecWords(specMarkdown: string): number {

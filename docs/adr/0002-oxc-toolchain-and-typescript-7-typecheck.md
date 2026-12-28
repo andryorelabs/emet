@@ -11,12 +11,12 @@ The repo had a single typecheck (`tsc --noEmit`) and no linter, formatter or dea
 
 ## Decision
 
-Lint with `oxlint --type-aware --deny-warnings`, format every file (markdown included) with `oxfmt`, find dead code with `knip`, and typecheck with an aliased `"typescript7": "npm:typescript@7.1.0-beta"` called by path (`node_modules/typescript7/bin/tsc`), never as bare `tsc`. Both tsconfigs enable the strict extras (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `erasableSyntaxOnly` and the rest of S2) and drop `"DOM"` from `lib`. Settings are tightened, never loosened, to make a check pass. Oxc and `typescript7` are pinned to exact versions and never automerged.
+Lint with `oxlint --type-aware --deny-warnings`, format every file (markdown included) with `oxfmt`, find dead code with `knip`, and typecheck with an aliased `"typescript7": "npm:typescript@7.1.2"` called by path (`node_modules/typescript7/bin/tsc`), never as bare `tsc`. Both tsconfigs enable the strict extras (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `erasableSyntaxOnly` and the rest of S2) and drop `"DOM"` from `lib`. Settings are tightened, never loosened, to make a check pass. Oxc and `typescript7` are pinned to exact versions and never automerged.
 
 ## Consequences
 
 - Checks are fast enough to run on every commit through lint-staged.
-- The beta compiler can break on upgrade, so its bumps are manual and reviewed.
+- The native compiler can break on upgrade, so its bumps are manual and reviewed.
 - `forge selftest` keeps using the stable `typescript` in `forge/`, so the two compilers coexist on purpose.
 - `tools/typescript7-version.test.ts` guards against a script calling bare `tsc`.
 

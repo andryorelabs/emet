@@ -1257,7 +1257,7 @@ describe("findDeadGuardHooks", () => {
        * made this two-run test time out under `bun run test`'s turbo load.
        * Both runs share that environment, so the exit codes still compare.
        */
-      const runDoctor = (): { exitCode: number; stdout: string } => {
+      const runDoctor = (): { exitCode: number | null; stdout: string } => {
         const result = Bun.spawnSync(
           [process.execPath, path.join(import.meta.dir, "doctor.ts"), home],
           {

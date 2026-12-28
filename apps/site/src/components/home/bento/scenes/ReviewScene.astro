@@ -27,27 +27,27 @@ const { labels } = Astro.props;
     <span class="review-lane" aria-hidden="true"></span>
     <span class="review-lane" aria-hidden="true"></span>
     <button type="button" class="review-gate" aria-label={labels.gateName} inert>
-      <span class="review-tip" role="tooltip">{labels.gateTip}</span>
+      <span class="review-tip" role="tooltip">
+        {labels.gateTip}
+      </span>
     </button>
     <span class="review-merge" aria-hidden="true"></span>
   </div>
   <ul class="review-waves" aria-hidden="true">
-    {
-      waves.map((wave, index) => (
-        <li>
-          <span class="review-name">{wave}</span>
-          <span class="review-bar" />
-          <span class="review-check">&#10003;</span>
-          {index === 1 && (
-            <span class="review-diff">
-              <span class="review-line" />
-              <span class="review-line review-line-flagged" />
-              <span class="review-line" />
-              <span class="review-scan" />
-            </span>
-          )}
-        </li>
-      ))
-    }
+    {waves.map((wave, index) => (
+      <li>
+        <span class="review-name">{wave}</span>
+        <span class="review-bar" />
+        <span class="review-check">&#10003;</span>
+        {index === 1 && (
+          <span class="review-diff">
+            <span class="review-line" />
+            <span class="review-line review-line-flagged" />
+            <span class="review-line" />
+            <span class="review-scan" />
+          </span>
+        )}
+      </li>
+    ))}
   </ul>
 </div>

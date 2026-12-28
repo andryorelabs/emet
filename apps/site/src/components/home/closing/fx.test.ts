@@ -71,6 +71,6 @@ describe("closing fx", () => {
   test("frames the painting at 50% 70%", () => {
     const host = document.createElement("section");
     initClosingFx(host, document.createElement("div"), fakePaintingFx);
-    expect(received?.options.painting?.objectPosition).toEqual([0.5, 0.7]);
+    expect(received?.options.painting.objectPosition).toEqual([0.5, 0.7]);
   });
 });

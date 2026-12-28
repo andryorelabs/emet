@@ -1,4 +1,5 @@
 ---
+import { DEFAULT_LOCALE, localePath, LOCALES, localeSegment } from "../../i18n/locales";
 /**
  * Five more claims as compact cards under the bento: the claim and the
  * run-report line it leaves behind, each linking to the docs page that covers
@@ -6,7 +7,6 @@
  * are not translated; only the claim is.
  */
 import type { UiStrings } from "../../i18n/ui/en";
-import { DEFAULT_LOCALE, localePath, LOCALES, localeSegment } from "../../i18n/locales";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Kbd } from "../ui/kbd";
 
@@ -19,7 +19,8 @@ const { features } = strings;
 const locale =
   LOCALES.find(
     (candidate) =>
-      candidate !== DEFAULT_LOCALE && Astro.url.pathname.startsWith(`/${localeSegment(candidate)}/`),
+      candidate !== DEFAULT_LOCALE &&
+      Astro.url.pathname.startsWith(`/${localeSegment(candidate)}/`),
   ) ?? DEFAULT_LOCALE;
 
 const reports = [
@@ -32,9 +33,8 @@ const reports = [
 ---
 
 <li class="bento-compact">
-<ul class="feature-rows">
-  {
-    features.extra.map((note, index) => {
+  <ul class="feature-rows">
+    {features.extra.map((note, index) => {
       const report = reports[index];
       return (
         report && (
@@ -56,9 +56,8 @@ const reports = [
           </li>
         )
       );
-    })
-  }
-</ul>
+    })}
+  </ul>
 </li>
 
 <style>

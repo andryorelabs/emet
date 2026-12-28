@@ -6,8 +6,8 @@
  */
 // oxlint-disable-next-line import/no-unassigned-import -- Astro bundles a stylesheet imported for its side effect
 import "../../styles/site.css";
-
 import { Separator } from "@/components/ui/separator";
+
 import mark from "../../assets/mark.svg";
 import { localePath, type Locale } from "../../i18n/locales";
 import { getStrings } from "../../i18n/ui";
@@ -59,8 +59,7 @@ const columns = [
       <p>{strings.description}</p>
     </div>
     <div class="footer-columns">
-    {
-      columns.map((column) => (
+      {columns.map((column) => (
         <nav class="footer-column" aria-labelledby={column.id}>
           <p class="footer-heading" id={column.id}>
             {column.heading}
@@ -76,16 +75,18 @@ const columns = [
             ))}
           </ul>
         </nav>
-      ))
-    }
+      ))}
     </div>
   </div>
   <Separator className="mt-10" />
   <div class="footer-bottom">
-    <span>{strings.legal} {strings.notice}</span>
+    <span>
+      {strings.legal} {strings.notice}
+    </span>
     <span>{strings.paintings}</span>
-    <a href={AUTHOR_URL} {...externalLinkAttributes(AUTHOR_URL, "author")}
-      >{strings.builtBy}<span class="sr-only">{newTab}</span></a
-    >
+    <a href={AUTHOR_URL} {...externalLinkAttributes(AUTHOR_URL, "author")}>
+      {strings.builtBy}
+      <span class="sr-only">{newTab}</span>
+    </a>
   </div>
 </footer>
