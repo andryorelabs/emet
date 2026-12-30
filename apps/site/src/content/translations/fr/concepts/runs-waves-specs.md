@@ -2,7 +2,7 @@
 title: Runs, vagues et specs
 description: Comment un run, une vague et une spec se relient entre eux.
 seoTitle: Runs, vagues et specs dans emet
-sourceHash: a4a7d02fcd5d7e64
+sourceHash: 7bef12a8231ddb3e
 ---
 
 Comment un run, une vague et une spec se relient entre eux. Les termes suivent [GLOSSARY.md](../../GLOSSARY.md).
@@ -34,15 +34,18 @@ Une **Route** est le chemin qu'un run prend pour traiter une demande. `/emet:run
 - **Direct** : le coordinator implémente lui-même l'unique ticket, et aucun worker n'est distribué.
 - **Quick** : un worker implémente l'unique ticket.
 - **Full** : la spec est découpée en autant de tickets et de vagues que nécessaire.
+- **Polish** : le coordinator implémente de petits ajustements un par un, et vous les approuvez à la clôture. Il ne démarre qu'avec `--polish` et n'est jamais proposé.
 
 Un **Quick run** est le cas réduit : une spec avec exactement un ticket, un tour d'entretien et une vague qui atterrit seule, quelle que soit l'unité d'atterrissage du dépôt. Voir l'[ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
 
 Un **Direct run** est un quick run dont le coordinator implémente lui-même l'unique ticket. Il passe par la même approbation, les mêmes verify, assess, review, gate et atterrissage qu'un quick run, et la review est faite par un reviewer neuf. Il porte sur au plus `sizing.inlineMaxLines` lignes de nouvelle surface, et un niveau assess `high` est un **Stop** : rien n'est fusionné automatiquement et une personne tranche. Voir l'[ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
+Un **Polish run** sert aux petits ajustements qui arrivent un à un pendant que vous essayez une application. `/emet:run --polish` le démarre sans entretien : le coordinator implémente chaque demande dans son propre commit et demande l'unique approbation quand vous clôturez le lot. Vous pouvez rejeter n'importe quel changement, et son commit est annulé. La spec et son unique ticket sont créés après cette approbation. Verify, assess, la review par un reviewer neuf, le gate et l'atterrissage sont ceux d'un direct run, et un niveau assess `high` est un **Stop**. Voir l'[ADR-0057](../adr/0057-polish-runs-approve-at-the-close.md).
+
 ## Comment tout s'articule
 
 1. Le run vous interroge et écrit la spec, puis en dérive des tickets et les regroupe en vagues.
-2. Vous approuvez une seule fois. L'approbation enregistre des hachages de la spec et de la liste de tickets, et la distribution refuse si l'un des deux a changé ensuite.
+2. Vous approuvez une seule fois. L'approbation enregistre des hachages de la spec et de la liste de tickets, et la distribution refuse si l'un des deux a changé ensuite. Un Polish run demande cette approbation à la clôture, une fois les changements réalisés.
 3. Pour chaque vague, les workers implémentent leurs tickets dans des worktrees parallèles. Le coordinateur fusionne leurs branches dans une branche d'intégration, et la vague passe par la [revue et les gates](review-and-gates.md).
 4. Une vague qui passe [atterrit](landing.md), seule ou avec le reste de sa spec.
 5. À la fin du run, le coordinateur enregistre ce qu'il a appris sous forme de [Lessons](memory.md).
