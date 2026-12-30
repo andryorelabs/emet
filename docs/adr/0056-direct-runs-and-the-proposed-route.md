@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-27)
 Spec: #1167 (S16)
+Amended by [0057](0057-polish-runs-approve-at-the-close.md): a fourth route, started only by its flag, asks for the approval at the close.
 
 ## Context
 
