@@ -4,11 +4,11 @@ description: One-shot feature pipeline — interview, spec, tickets, one OK, the
 
 ## Modes
 
-Parse `$ARGUMENTS` for a leading `--draft`, `--dispatch <spec-id>`, `--quick` or
-`--direct` flag and for `--no-promote` before anything else. When `$ARGUMENTS` carries
+Parse `$ARGUMENTS` for a leading `--draft`, `--dispatch <spec-id>`, `--quick`,
+`--direct` or `--polish` flag and for `--no-promote` before anything else. When `$ARGUMENTS` carries
 `--no-promote` (anywhere among the leading flags, e.g. also `--dispatch <id>
 --no-promote`), remove it from FEATURE and, once the spec id exists (end of
-Phase 5, or at the start of `--dispatch`), run `emet promote --spec <spec-id>
+Phase 5, a Polish run's close, or the start of `--dispatch`), run `emet promote --spec <spec-id>
 --hold`. A session without `--no-promote` never holds the spec:
 
 - **No flag** (default): Phases 1–5 in this session; with `handoff.autoChain` on,
@@ -24,6 +24,9 @@ Phase 5, or at the start of `--dispatch`), run `emet promote --spec <spec-id>
 - **`--direct <feature>`**: a Direct run, a quick run you implement yourself, with
   no worker. Read `${CLAUDE_PLUGIN_ROOT}/emet/reference/phases-direct.md`;
   rejected with `--quick`, `--draft` or `--dispatch`.
+- **`--polish`**: a Polish run, small requests taken one by one, approved at the
+  close. Read `${CLAUDE_PLUGIN_ROOT}/emet/reference/phases-polish.md`; rejected
+  with `--quick`, `--direct`, `--draft` or `--dispatch`.
 - **`--draft <feature>`**: run Phases 0–5 and then stop (see the note at the
   end of Phase 5). Nothing gets dispatched; the run ends with a spec issue
   and its tickets sitting in the tracker, ready for `--dispatch` later, in
@@ -40,7 +43,8 @@ Phase 5, or at the start of `--dispatch`), run `emet promote --spec <spec-id>
 `direct` for one ticket with at most `sizing.inlineMaxLines` of new surface, no
 screen and no high-risk path; `quick` for one ticket with no screen; `full`
 otherwise. The user picks. For `direct` or `quick`, follow that route's
-reference from the approval on, with the plan cut to one `folded` ticket.
+reference from the approval on, with the plan cut to one `folded` ticket. A
+Polish run starts only with `--polish`.
 
 ## 0. Repo gate
 

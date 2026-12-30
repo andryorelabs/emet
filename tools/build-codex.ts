@@ -122,6 +122,11 @@ const RULES: readonly Rule[] = [
       "Show the plan and ask the user to reply with `approve <id>` on its own line (or approve it under `/plan $emet:run`).",
   },
   {
+    pattern: /`EnterPlanMode`,\s+present[\s\S]*?then\s+`ExitPlanMode`:\s+the\s+single\s+approval\./,
+    replacement:
+      "Present the numbered list and the out-of-batch requests as the plan and wait for the user to approve it: the single approval.",
+  },
+  {
     pattern: /Workers dispatch as `subagent_type[\s\S]*?ship with the plugin\./,
     replacement:
       "Workers dispatch with `emet dispatch --role worker` and Phase 8's review runs with `emet review-run`; both resolve their model and effort from the `codex` section of `emet.config.json`.",
