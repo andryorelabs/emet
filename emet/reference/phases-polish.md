@@ -44,7 +44,7 @@ nothing to the tracker: `polish.md` and the branch are enough to resume.
 Start this when the user says "close".
 
 1. Fetch and rebase on the trunk, resolving conflicts before the list is shown.
-   The new trunk sha is the baseline.
+   The new trunk sha is the baseline. Update the commit ids in `polish.md`.
 2. Run `commands.selfCheck` and fix what fails.
 3. `EnterPlanMode`, present the numbered list and the out-of-batch requests as
    the plan, then `ExitPlanMode`: the single approval.
@@ -54,8 +54,11 @@ Start this when the user says "close".
 5. Materialize as in Phase 5 of `phases-1-5.md`: the spec, with one `S<n>` per
    accepted request, and one `folded` ticket whose surfaces are the changed paths
    and whose `Covers:` lists every S#.
-6. Add the `commit.trailer` to the unpushed commits, then `emet approve --run
-   spec<spec-id> --spec <file> --tickets <file> --quick`.
+6. Add the `commit.trailer` to the unpushed commits. Write the spec and tickets
+   files in `.emet/runs/<runId>/`: a `spec<spec-id>` directory without its
+   approval closes the Codex gate. Then `emet approve --run spec<spec-id> --spec
+   <file> --tickets <file> --quick` with those paths, and copy the tickets file to
+   `.emet/runs/spec<spec-id>/tickets.json`.
 
 ## Land
 
@@ -66,7 +69,7 @@ with the template in `worker-prompt.md`.
 
 ## Final report
 
-List the landed requests, the rejected ones and the out-of-batch ones.
+Stop the server started in Open. List the landed requests, the rejected ones and the out-of-batch ones.
 
 **High-risk Stop**, as in `phases-quick.md`: when `emet assess --quick` exits 1,
 merge nothing, leave the PR open and name the reasons.

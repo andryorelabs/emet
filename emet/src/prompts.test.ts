@@ -390,6 +390,7 @@ describe("polish route prompts", () => {
       "emet approve --run spec<spec-id> --spec <file> --tickets <file> --quick",
       "steps 2, 3 and 5-9 of `phases-direct.md`",
       "High-risk Stop",
+      "files in `.emet/runs/<runId>/`",
     ]) {
       expect(content).toContain(required);
     }
