@@ -2,7 +2,7 @@
 title: 首次运行
 description: 用 emet doctor 检查安装，并首次运行 emet。
 seoTitle: emet 首次运行
-sourceHash: e8d8a3b54a19c16f
+sourceHash: 2869e111205d6af8
 ---
 
 用 `emet doctor` 检查安装，并首次运行 emet。请先安装 emet；参见[安装](install.md)。
@@ -36,11 +36,12 @@ emet preflight     # confirms the repo is dispatch-ready
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
 /emet:run --quick <describe the feature>      # one ticket, one worker
 /emet:run --direct <describe the feature>     # one ticket, no worker
+/emet:run --polish                            # small adjustments one by one, approved at the close
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
 
-当你没有给出路线标志时，`/emet:run` 会提出一条路线（direct、quick 或 full）并说明理由，由你选择。direct 和 quick 适用于一个工单就能容纳的改动。参见[路线](../concepts/runs-waves-specs.md#路线)。
+当你没有给出路线标志时，`/emet:run` 会提出一条路线（direct、quick 或 full）并说明理由，由你选择。direct 和 quick 适用于一个工单就能容纳的改动。参见[路线](../concepts/runs-waves-specs.md#路线)。路线建议从不提出 Polish run：它只能通过 `--polish` 启动。
 
 ## 检查结果
 

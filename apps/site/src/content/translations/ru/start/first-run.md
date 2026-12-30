@@ -2,7 +2,7 @@
 title: Первый запуск
 description: Проверьте установку командой emet doctor и запустите emet в первый раз.
 seoTitle: Первый запуск emet
-sourceHash: e8d8a3b54a19c16f
+sourceHash: 2869e111205d6af8
 ---
 
 Проверьте установку командой `emet doctor` и запустите emet в первый раз. Сначала установите emet; см. [Установка](install.md).
@@ -36,11 +36,12 @@ emet preflight     # confirms the repo is dispatch-ready
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
 /emet:run --quick <describe the feature>      # one ticket, one worker
 /emet:run --direct <describe the feature>     # one ticket, no worker
+/emet:run --polish                            # small adjustments one by one, approved at the close
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
 
-Если флаг маршрута не указан, `/emet:run` предлагает маршрут (direct, quick или full), объясняет почему, а выбираете вы. Direct и quick подходят для изменения, которое помещается в один тикет. См. [Маршруты](../concepts/runs-waves-specs.md#маршруты).
+Если флаг маршрута не указан, `/emet:run` предлагает маршрут (direct, quick или full), объясняет почему, а выбираете вы. Direct и quick подходят для изменения, которое помещается в один тикет. См. [Маршруты](../concepts/runs-waves-specs.md#маршруты). Предложение маршрута никогда не включает Polish run: он начинается только с `--polish`.
 
 ## Проверьте результат
 

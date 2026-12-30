@@ -2,7 +2,7 @@
 title: Esecuzioni, ondate e spec
 description: Come un'esecuzione, un'ondata e una spec si relazionano tra loro.
 seoTitle: Esecuzioni, ondate e spec in emet
-sourceHash: a4a7d02fcd5d7e64
+sourceHash: 7bef12a8231ddb3e
 ---
 
 Come un'esecuzione, un'ondata e una spec si relazionano tra loro. I termini seguono [GLOSSARY.md](../../GLOSSARY.md).
@@ -34,15 +34,18 @@ Un **Percorso** (Route) è la strada che un'esecuzione prende per una richiesta.
 - **Direct**: il coordinatore implementa da sé l'unico ticket, e non viene inviato alcun worker.
 - **Quick**: un worker implementa l'unico ticket.
 - **Full**: la spec viene divisa in tanti ticket e ondate quanti ne servono.
+- **Polish**: il coordinatore implementa piccoli aggiustamenti uno alla volta, e tu li approvi alla chiusura. Parte solo con `--polish` e non viene mai proposto.
 
 Una **Quick run** è il caso piccolo: una spec con esattamente un ticket, un round di intervista e un'ondata che atterra da sola, qualunque sia l'unità di landing del repository. Vedi [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
 
 Una **Direct run** è una quick run il cui unico ticket è implementato dal coordinatore stesso. Passa per la stessa approvazione, verify, assess, review, gate e landing di una quick run, e la review è fatta da un reviewer nuovo. Ammette al massimo `sizing.inlineMaxLines` righe di nuova superficie, e un livello assess `high` è uno **Stop**: niente viene unito automaticamente e decide una persona. Vedi [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
+Una **Polish run** serve per i piccoli aggiustamenti che arrivano uno alla volta mentre provi un'applicazione. `/emet:run --polish` la avvia senza intervista: il coordinatore implementa ogni richiesta in un commit a sé e chiede l'unica approvazione quando chiudi il lotto. Puoi rifiutare qualsiasi modifica, e il suo commit viene annullato. La spec e il suo unico ticket sono creati dopo quell'approvazione. Verify, assess, la review di un reviewer nuovo, il gate e il landing sono quelli di una Direct run, e un livello assess `high` è uno **Stop**. Vedi [ADR-0057](../adr/0057-polish-runs-approve-at-the-close.md).
+
 ## Come si incastrano
 
 1. L'esecuzione ti intervista e scrive la spec, poi ricava i ticket e li raggruppa in ondate.
-2. Approvi una sola volta. L'approvazione registra gli hash della spec e dell'elenco dei ticket, e il dispatch rifiuta di procedere se uno dei due cambia in seguito.
+2. Approvi una sola volta. L'approvazione registra gli hash della spec e dell'elenco dei ticket, e il dispatch rifiuta di procedere se uno dei due cambia in seguito. Una Polish run chiede questa approvazione alla chiusura, quando le modifiche esistono già.
 3. Per ogni ondata, i worker implementano i loro ticket in worktree paralleli. Il coordinatore unisce i loro branch in un branch di integrazione, e l'ondata passa per [review e gate](review-and-gates.md).
 4. Un'ondata che supera i controlli viene [fatta atterrare](landing.md), da sola o insieme al resto della sua spec.
 5. Alla fine dell'esecuzione il coordinatore salva ciò che ha imparato come [lezioni](memory.md).
