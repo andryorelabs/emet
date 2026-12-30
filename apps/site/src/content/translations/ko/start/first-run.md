@@ -2,7 +2,7 @@
 title: 첫 실행
 description: emet doctor로 설치를 확인하고 emet을 처음으로 실행합니다.
 seoTitle: emet 첫 실행
-sourceHash: e8d8a3b54a19c16f
+sourceHash: 2869e111205d6af8
 ---
 
 `emet doctor`로 설치를 확인하고 emet을 처음으로 실행합니다. 먼저 emet을 설치하세요. [설치](install.md)를 참고하세요.
@@ -36,11 +36,12 @@ emet preflight     # confirms the repo is dispatch-ready
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
 /emet:run --quick <describe the feature>      # one ticket, one worker
 /emet:run --direct <describe the feature>     # one ticket, no worker
+/emet:run --polish                            # small adjustments one by one, approved at the close
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
 
-경로 플래그를 주지 않으면 `/emet:run`이 경로(direct, quick, full)를 이유와 함께 제안하고, 사용자가 선택합니다. direct와 quick은 티켓 하나에 들어가는 변경을 위한 것입니다. 참고: [경로](../concepts/runs-waves-specs.md#경로).
+경로 플래그를 주지 않으면 `/emet:run`이 경로(direct, quick, full)를 이유와 함께 제안하고, 사용자가 선택합니다. direct와 quick은 티켓 하나에 들어가는 변경을 위한 것입니다. 참고: [경로](../concepts/runs-waves-specs.md#경로). 경로 제안은 Polish run을 제안하지 않습니다. `--polish`를 줄 때만 시작합니다.
 
 ## 결과 확인
 
