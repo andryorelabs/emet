@@ -261,12 +261,16 @@ A migration or data-destroying statement, which reverting the commit does not un
 _Avoid_: risky change
 
 **Route**:
-Which way a **Run** takes a request: direct, quick or full.
+Which way a **Run** takes a request: direct, quick, full or polish.
 _Avoid_: mode (**Mode** is about asking and printing)
 
 **Direct run**:
 A **Run** whose one **Ticket** the **Coordinator** implements itself, with a fresh **Reviewer**.
 _Avoid_: inline mode
+
+**Polish run**:
+A **Run** that takes small requests one after another, implemented by the **Coordinator**, and asks for its one approval when the batch closes.
+_Avoid_: polish mode, batch run
 
 ## Relationships
 
