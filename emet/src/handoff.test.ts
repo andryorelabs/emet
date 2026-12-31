@@ -157,7 +157,9 @@ describe("emet handoff --check", () => {
       const filePath = await writeHandoff("AO-330", DONE);
       await run(["--check", filePath]);
       expect(process.exitCode).toBe(1);
-      expect(errors.join("\n")).toMatch(/"skills:" is required[\s\S]*loaded: a, b; missing: c/);
+      expect(errors.join("\n")).toMatch(
+        /"skills:" is required[\s\S]*loaded: a, b; missing: c[\s\S]*is optional/,
+      );
     });
 
     test("a non-done handoff may omit skills", async () => {
@@ -220,6 +222,37 @@ describe("emet handoff --check", () => {
       const filePath = await writeHandoff("AO-338", VALID_HANDOFF);
       await run(["--check", filePath, "--expect-skills", ""]);
       expect(process.exitCode).toBe(0);
+    });
+
+    test.each([
+      ["loaded: tdd, find-docs", "tdd,find-docs"],
+      ["loaded: mattpocock-skills:tdd", "mattpocock-skills:tdd"],
+      [
+        "loaded: tdd, next-best-practices, better-auth-best-practices, playwright-best-practices",
+        "tdd,playwright-best-practices",
+      ],
+    ])("the short form %p passes with its expected skills", async (value, expected) => {
+      const filePath = await writeHandoff("AO-340", `${DONE}\nskills: ${value}`);
+      await run(["--check", filePath, "--expect-skills", expected]);
+      expect(process.exitCode).toBe(0);
+      expect(logs.join("\n")).not.toMatch(/missing skills/);
+    });
+
+    test.each(["loaded:", "loaded: none", "loaded: tdd, missing: x"])(
+      "the short form %p fails and says the missing list is optional",
+      async (value) => {
+        const filePath = await writeHandoff("AO-341", `${DONE}\nskills: ${value}`);
+        await run(["--check", filePath]);
+        expect(process.exitCode).toBe(1);
+        expect(errors.join("\n")).toMatch(/must be "none" or .*"; missing: c" is optional/);
+      },
+    );
+
+    test("an expected skill absent from the short form fails and names it", async () => {
+      const filePath = await writeHandoff("AO-342", `${DONE}\nskills: loaded: tdd`);
+      await run(["--check", filePath, "--expect-skills", "tdd,other"]);
+      expect(process.exitCode).toBe(1);
+      expect(errors.join("\n")).toMatch(/expected skill "other"/);
     });
   });
 
