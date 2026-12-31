@@ -18,6 +18,7 @@ interface RenovateConfig {
   extends: string[];
   baseBranchPatterns: string[];
   rangeStrategy: string;
+  rebaseWhen: string;
   minimumReleaseAge: string;
   osvVulnerabilityAlerts: boolean;
   lockFileMaintenance: { enabled: boolean };
@@ -76,6 +77,10 @@ describe("renovate.json5 policy", () => {
     expect(config.minimumReleaseAge).toBe("3 days");
     expect(config.osvVulnerabilityAlerts).toBe(true);
     expect(config.lockFileMaintenance.enabled).toBe(true);
+  });
+
+  test("lets Renovate decide when to rebase", () => {
+    expect(config.rebaseWhen).toBe("auto");
   });
 
   test("merges itself with squash, flags vulnerability PRs, and caps branches", () => {
