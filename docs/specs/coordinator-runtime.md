@@ -421,3 +421,13 @@ When `emet assess --quick` exits 1, nothing merges, the PR stays open and the fi
 
 - WHEN the tier is `high`
 - THEN the PR stays open and the report names the reasons
+
+### Requirement: Handoff notes may omit the missing skills list
+
+Source: #1206 S1
+
+`emet handoff --check` accepts `skills: loaded: a, b` as loaded `a, b` with an empty missing list; names may carry a plugin prefix. The short form needs at least one name and rejects a value containing `missing:`.
+
+#### Scenario: A done note lists only loaded skills
+
+WHEN a done note says `skills: loaded: tdd, find-docs` THEN the check passes, and WHEN it says `skills: loaded: tdd, missing: x` THEN the check fails.
