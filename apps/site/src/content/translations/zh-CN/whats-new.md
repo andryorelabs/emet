@@ -2,8 +2,16 @@
 title: 新功能
 description: emet 的发布说明：每个版本都有哪些变化。
 seoTitle: "emet 新功能：发布说明"
-sourceHash: 8c1b5959e0f7013f
+sourceHash: b4ba81f26c8c8a8f
 ---
+
+## 0.28.0
+
+2026-12-31
+
+### 新增
+
+- `/emet:run --polish` 逐个接收小改动，由协调器自己实现，在批次结束时请求唯一一次批准，验证、评审、门禁和落地流程保持不变。
 
 ## 0.27.1
 

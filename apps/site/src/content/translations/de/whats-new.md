@@ -2,8 +2,16 @@
 title: Neuigkeiten
 description: Release Notes für emet: was sich in jeder Version geändert hat.
 seoTitle: "Neuigkeiten in emet: Release Notes"
-sourceHash: 8c1b5959e0f7013f
+sourceHash: b4ba81f26c8c8a8f
 ---
+
+## 0.28.0
+
+2026-12-31
+
+### Hinzugefügt
+
+- `/emet:run --polish` nimmt kleine Anpassungen nacheinander entgegen, die der Koordinator selbst umsetzt, und fragt erst beim Abschluss des Stapels nach der einen Freigabe, mit derselben Verifikation, demselben Review, Gate und Landing.
 
 ## 0.27.1
 
