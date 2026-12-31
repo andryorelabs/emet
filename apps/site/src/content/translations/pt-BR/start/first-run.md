@@ -2,7 +2,7 @@
 title: Primeira execução
 description: Confirme a instalação com emet doctor e execute o emet pela primeira vez.
 seoTitle: Primeira execução do emet
-sourceHash: e8d8a3b54a19c16f
+sourceHash: 2869e111205d6af8
 ---
 
 Confirme a instalação com `emet doctor` e execute o emet pela primeira vez. Instale o emet antes; veja [Instalar](install.md).
@@ -36,11 +36,12 @@ Depois, execute o emet dentro do Claude Code (no Codex, use `$emet:run` em vez d
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
 /emet:run --quick <describe the feature>      # one ticket, one worker
 /emet:run --direct <describe the feature>     # one ticket, no worker
+/emet:run --polish                            # small adjustments one by one, approved at the close
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
 
-Quando você não informa uma flag de rota, `/emet:run` propõe uma rota (direta, rápida ou completa), diz por quê, e você escolhe. A direta e a rápida servem para uma mudança que cabe em um ticket. Veja [Rotas](../concepts/runs-waves-specs.md#rotas).
+Quando você não informa uma flag de rota, `/emet:run` propõe uma rota (direta, rápida ou completa), diz por quê, e você escolhe. A direta e a rápida servem para uma mudança que cabe em um ticket. Veja [Rotas](../concepts/runs-waves-specs.md#rotas). A proposta de rota nunca sugere uma execução de polimento: ela só começa com `--polish`.
 
 ## Verifique o resultado
 

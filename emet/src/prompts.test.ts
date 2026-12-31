@@ -19,13 +19,14 @@ const AGENTS_DIRECTORY = join(REPO_ROOT, "agents");
 const BYTE_CEILINGS: Readonly<Record<string, number>> = {
   "commands/doctor.md": 570,
   "commands/init.md": 570,
-  "commands/run.md": 9520,
+  "commands/run.md": 10070,
   "commands/setup.md": 1150,
   "emet/reference/incidents.md": 12950,
   "emet/reference/phases-1-5.md": 13060,
   "emet/reference/phases-quick.md": 2100,
   "emet/reference/phases-6-7-dispatch.md": 11740,
   "emet/reference/phases-direct.md": 2750,
+  "emet/reference/phases-polish.md": 3800,
   "emet/reference/phases-8-landing.md": 9350,
   "emet/reference/phases-8-spec-landing.md": 4470,
   "emet/reference/living-specs.md": 1330,
@@ -95,13 +96,28 @@ const MODE_FILES: Readonly<Record<string, readonly string[]>> = {
     "emet/reference/phases-9-handoff.md",
     "emet/reference/living-specs.md",
   ],
+  polish: [
+    "commands/run.md",
+    "emet/reference/phases-polish.md",
+    "emet/reference/phases-direct.md",
+    "emet/reference/phases-quick.md",
+    "emet/reference/phases-6-7-dispatch.md",
+    "emet/reference/worker-prompt.md",
+    "emet/reference/tracker-linear.md",
+    "emet/reference/phases-8-review.md",
+    "emet/reference/reviewer-prompt.md",
+    "emet/reference/phases-8-landing.md",
+    "emet/reference/phases-9-handoff.md",
+    "emet/reference/living-specs.md",
+  ],
 };
 
 const MODE_CEILINGS: Readonly<Record<string, number>> = {
-  default: 87500,
-  dispatch: 74500,
-  quick: 72000,
-  direct: 74700,
+  default: 88050,
+  dispatch: 75050,
+  quick: 72550,
+  direct: 75250,
+  polish: 79050,
 };
 
 /** Total ceiling for every `emet/templates/*.tpl` file together. */
@@ -338,6 +354,46 @@ describe("direct route prompts", () => {
     expect(read("commands/run.md")).toContain("**Route.**");
     expect(readReference("phases-1-5.md")).toContain("**Route**");
     expect(readReference("phases-quick.md")).toContain("phases-direct.md");
+  });
+});
+
+describe("polish route prompts", () => {
+  test("run.md offers --polish, only by its flag", () => {
+    const run = read("commands/run.md").replaceAll(/\s+/g, " ");
+    expect(run).toContain("**`--polish`**");
+    expect(run).toContain("emet/reference/phases-polish.md");
+    expect(run).toContain("rejected with `--quick`, `--direct`, `--draft` or `--dispatch`");
+    expect(run).toContain("A Polish run starts only with `--polish`");
+  });
+
+  test("phases-polish.md collects requests and lands them on one approval", () => {
+    const content = readReference("phases-polish.md").replaceAll(/\s+/g, " ");
+    for (const required of [
+      "plan mode",
+      "dirty checkout",
+      "rejected with `--quick`, `--direct`, `--draft` or `--dispatch`, naming both flags",
+      "`--no-promote` is accepted",
+      "verify.browser.startCommand",
+      ".emet/runs/<runId>/polish.md",
+      "new dependency",
+      "`GLOSSARY.md`",
+      "sizing.inlineMaxLines",
+      "create no issue",
+      "`tdd` skill only when behaviour changes",
+      "10 requests or 500 new lines",
+      "commands.selfCheck",
+      "EnterPlanMode",
+      "ExitPlanMode",
+      "git revert",
+      "`folded`",
+      "commit.trailer",
+      "emet approve --run spec<spec-id> --spec <file> --tickets <file> --quick",
+      "steps 2, 3 and 5-9 of `phases-direct.md`",
+      "High-risk Stop",
+      "files in `.emet/runs/<runId>/`",
+    ]) {
+      expect(content).toContain(required);
+    }
   });
 });
 

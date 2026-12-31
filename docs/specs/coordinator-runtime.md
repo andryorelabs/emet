@@ -344,3 +344,80 @@ Source: #1167 S16
 
 - **WHEN** no route flag is given
 - **THEN** the plan states the proposed route and why; WHEN direct is chosen THEN no worker is dispatched and a fresh reviewer still runs
+
+### Requirement: The Polish run starts only by its flag
+
+Source: #1200 S1
+
+`/emet:run --polish` starts a Polish run. It is rejected together with `--quick`, `--direct`, `--draft` or `--dispatch`, naming both flags; `--no-promote` is accepted. Route never proposes it.
+
+#### Scenario: Flag listed and never proposed
+
+- WHEN `commands/run.md` is read
+- THEN it lists `--polish`, points to `phases-polish.md`, and the Route paragraph says polish starts only with its flag
+
+### Requirement: The Polish run keeps risky work out of the batch
+
+Source: #1200 S2
+
+A Polish run accepts any small adjustment. Schema, auth, payments, a new dependency, a `GLOSSARY.md` or ADR edit, or a single request over `sizing.inlineMaxLines` stays out of the batch and is named in the final report without creating an issue.
+
+#### Scenario: New dependency requested
+
+- WHEN a request needs a new dependency
+- THEN it is not implemented, no issue is created and the final report names it
+
+### Requirement: The coordinator implements each polish request
+
+Source: #1200 S3
+
+The run has no interview and dispatches no worker. It branches from the fetched trunk in the current checkout, starts `verify.browser.startCommand` when set, and gives each request a number and its own commit.
+
+#### Scenario: Two requests
+
+- WHEN two requests are accepted
+- THEN the branch has two commits and the list has S1 and S2, each with its commit
+
+### Requirement: A polish batch stays local until the close
+
+Source: #1200 S4
+
+The numbered list, commits, branch and out-of-batch requests live in `.emet/runs/<runId>/polish.md`, updated after each request, and nothing is written to the tracker before the close.
+
+#### Scenario: Abandoned batch
+
+- WHEN the batch is abandoned before the close
+- THEN the tracker has no spec or ticket from it and the file is enough to resume
+
+### Requirement: The Polish run suggests closing a large batch
+
+Source: #1200 S5
+
+At 10 requests or 500 new lines the run suggests closing, once per threshold, and keeps accepting requests.
+
+#### Scenario: Tenth request
+
+- WHEN the tenth request is committed
+- THEN the run suggests closing and accepts an eleventh
+
+### Requirement: The Polish run approves once at the close
+
+Source: #1200 S6
+
+On "close" the run rebases on the fetched trunk, runs `commands.selfCheck` and presents the list for the single approval. A rejected request is reverted by its commit and left out of the spec. After approval the run creates the spec and one `folded` ticket and follows the Direct run through verify, assess, fresh review, gate and one landing.
+
+#### Scenario: One rejected request
+
+- WHEN one of three requests is rejected at the close
+- THEN its commit is reverted, the spec has the other two and a fresh reviewer still runs
+
+### Requirement: A high-risk polish batch stays open
+
+Source: #1200 S7
+
+When `emet assess --quick` exits 1, nothing merges, the PR stays open and the final report names the reasons.
+
+#### Scenario: High tier
+
+- WHEN the tier is `high`
+- THEN the PR stays open and the report names the reasons

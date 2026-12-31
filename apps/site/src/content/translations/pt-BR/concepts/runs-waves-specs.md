@@ -2,7 +2,7 @@
 title: Execuções, ondas e specs
 description: Como uma execução, uma onda e uma spec se relacionam entre si.
 seoTitle: Execuções, ondas e specs no emet
-sourceHash: a4a7d02fcd5d7e64
+sourceHash: 7bef12a8231ddb3e
 ---
 
 Como uma execução, uma onda e uma spec se relacionam entre si. Os termos seguem o [GLOSSARY.md](../../GLOSSARY.md).
@@ -34,15 +34,18 @@ Uma **Rota** é o caminho que uma execução segue para atender um pedido. `/eme
 - **Direta**: o coordenador implementa ele mesmo o único ticket, e nenhum worker é despachado.
 - **Rápida**: um worker implementa o único ticket.
 - **Completa**: a spec é dividida em quantos tickets e ondas forem necessários.
+- **Polimento**: o coordenador implementa pequenos ajustes um por um, e você os aprova no fechamento. Só começa com `--polish` e nunca é proposta.
 
 Uma **Execução rápida** é o caso pequeno: uma spec com exatamente um ticket, uma rodada de entrevista e uma onda que aterrissa sozinha, seja qual for a unidade de aterrissagem do repositório. Veja o [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
 
 Uma **Execução direta** é uma execução rápida cujo único ticket o próprio coordenador implementa. Ela passa pela mesma aprovação, verify, assess, revisão, gate e aterrissagem de uma execução rápida, e a revisão é feita por um revisor novo. Aceita no máximo `sizing.inlineMaxLines` linhas de superfície nova, e um nível `high` no assess é um **Stop**: nada é mesclado automaticamente e uma pessoa decide. Veja o [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
+Uma **Execução de polimento** serve para os pequenos ajustes que chegam um de cada vez enquanto você testa um aplicativo. `/emet:run --polish` a inicia sem entrevista: o coordenador implementa cada pedido em seu próprio commit e pede a única aprovação quando você fecha o lote. Você pode rejeitar qualquer mudança, e o commit dela é revertido. A spec e seu único ticket são criados depois dessa aprovação. Verify, assess, a revisão por um revisor novo, o gate e a aterrissagem são os de uma execução direta, e um nível `high` no assess é um **Stop**. Veja o [ADR-0057](../adr/0057-polish-runs-approve-at-the-close.md).
+
 ## Como tudo se encaixa
 
 1. A execução entrevista você e escreve a spec, depois deriva os tickets e os agrupa em ondas.
-2. Você aprova uma vez. A aprovação registra hashes da spec e da lista de tickets, e o despacho se recusa se um dos dois mudar depois.
+2. Você aprova uma vez. A aprovação registra hashes da spec e da lista de tickets, e o despacho se recusa se um dos dois mudar depois. Uma execução de polimento pede essa aprovação no fechamento, quando as mudanças já existem.
 3. Em cada onda, os workers implementam seus tickets em worktrees paralelos. O coordenador mescla seus branches em um branch de integração, e a onda passa por [revisão e gates](review-and-gates.md).
 4. Uma onda aprovada é [aterrissada](landing.md), sozinha ou junto com o resto de sua spec.
 5. No fim da execução, o coordenador salva o que aprendeu como [lições](memory.md).

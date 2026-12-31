@@ -2,7 +2,7 @@
 title: Erster Lauf
 description: Die Installation mit emet doctor prüfen und emet zum ersten Mal ausführen.
 seoTitle: Erster Lauf mit emet
-sourceHash: e8d8a3b54a19c16f
+sourceHash: 2869e111205d6af8
 ---
 
 Die Installation mit `emet doctor` prüfen und emet zum ersten Mal ausführen. Zuerst emet installieren; siehe [Installation](install.md).
@@ -36,11 +36,12 @@ Dann emet in Claude Code ausführen (unter Codex `$emet:run` statt `/emet:run` v
 /emet:run <describe the feature>              # interview, then wave 1; later waves via --dispatch/autoChain
 /emet:run --quick <describe the feature>      # one ticket, one worker
 /emet:run --direct <describe the feature>     # one ticket, no worker
+/emet:run --polish                            # small adjustments one by one, approved at the close
 /emet:run --draft <describe the feature>      # stop after tickets are created
 /emet:run --dispatch <spec-id>                # dispatch a --draft'd spec later
 ```
 
-Gibst du kein Routen-Flag an, schlägt `/emet:run` eine Route vor (direct, quick oder full), begründet sie, und du wählst. Direct und quick sind für eine Änderung gedacht, die in ein Ticket passt. Siehe [Routen](../concepts/runs-waves-specs.md#routen).
+Gibst du kein Routen-Flag an, schlägt `/emet:run` eine Route vor (direct, quick oder full), begründet sie, und du wählst. Direct und quick sind für eine Änderung gedacht, die in ein Ticket passt. Siehe [Routen](../concepts/runs-waves-specs.md#routen). Einen Polish-Lauf schlägt die Route nie vor: Er startet nur mit `--polish`.
 
 ## Das Ergebnis prüfen
 
