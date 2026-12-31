@@ -2,8 +2,16 @@
 title: Novedades
 description: Notas de versión de emet: qué cambió en cada versión.
 seoTitle: Novedades de emet: notas de versión
-sourceHash: b4ba81f26c8c8a8f
+sourceHash: 7ae34e3b09c28743
 ---
+
+## 0.28.1
+
+2026-12-31
+
+### Cambiado
+
+- `emet handoff --check` acepta `skills: loaded: a, b`: `; missing: c` es opcional.
 
 ## 0.28.0
 

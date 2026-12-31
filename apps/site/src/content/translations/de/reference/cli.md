@@ -2,7 +2,7 @@
 title: CLI-Referenz
 description: Jeder emet-Unterbefehl, die Tabelle der Gates und Aufzeichnungen, Exit-Codes und Umgebungsvariablen.
 seoTitle: emet-CLI-Referenz
-sourceHash: 43e8c89cea0b9b6f
+sourceHash: b1f9b4f953759774
 ---
 
 Jeder `emet`-Unterbefehl, die Gates und Aufzeichnungen, Exit-Codes und Umgebungsvariablen. Die Begriffe folgen [GLOSSARY.md](../../GLOSSARY.md). Zurück zur [README](../../README.md). Jeder Befehl gibt seine Verwendung mit `--help` aus.
@@ -342,7 +342,7 @@ Berichtet die Sitzungsnutzung. Jede API-Nachricht zählt einmal, auch wenn das T
 
 Ein Abschnitt beginnt mit einer Zeile `key:` oder einer Überschrift `## Key`, und `state` liest nur seine erste Zeile.
 
-Die Notiz kann einen Abschnitt `skills:` enthalten, geschrieben als `skills: none` oder `skills: loaded: a, b; missing: c`. Er ist nur erforderlich, wenn `state` `done` ist, und jeder andere Wert lässt die Prüfung fehlschlagen.
+Die Notiz kann einen Abschnitt `skills:` enthalten, geschrieben als `skills: none` oder `skills: loaded: a, b; missing: c`. `; missing: c` ist optional: `skills: loaded: a, b` bedeutet eine leere `missing`-Liste. Diese Kurzform braucht mindestens einen Namen und darf `missing:` nicht enthalten. Namen dürfen ein Plugin-Präfix tragen (`mattpocock-skills:tdd`). Der Abschnitt ist nur erforderlich, wenn `state` `done` ist, und jeder andere Wert lässt die Prüfung fehlschlagen.
 
 ### `emet metrics`
 

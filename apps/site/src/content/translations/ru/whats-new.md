@@ -2,8 +2,16 @@
 title: Что нового
 description: Примечания к выпускам emet: что изменилось в каждой версии.
 seoTitle: "Что нового в emet: примечания к выпускам"
-sourceHash: b4ba81f26c8c8a8f
+sourceHash: 7ae34e3b09c28743
 ---
+
+## 0.28.1
+
+2026-12-31
+
+### Изменено
+
+- `emet handoff --check` принимает `skills: loaded: a, b`: часть `; missing: c` необязательна.
 
 ## 0.28.0
 
