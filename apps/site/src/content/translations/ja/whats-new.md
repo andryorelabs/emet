@@ -2,8 +2,16 @@
 title: 新機能
 description: emet のリリースノート。各バージョンでの変更点をまとめています。
 seoTitle: "emet の新機能: リリースノート"
-sourceHash: b4ba81f26c8c8a8f
+sourceHash: 7ae34e3b09c28743
 ---
+
+## 0.28.1
+
+2026-12-31
+
+### 変更
+
+- `emet handoff --check` が `skills: loaded: a, b` を受け付けます。`; missing: c` は省略できます。
 
 ## 0.28.0
 

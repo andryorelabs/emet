@@ -2,7 +2,7 @@
 title: CLI 레퍼런스
 description: 모든 emet 하위 명령, 게이트와 기록 표, 종료 코드, 환경 변수를 설명합니다.
 seoTitle: emet CLI 레퍼런스
-sourceHash: 43e8c89cea0b9b6f
+sourceHash: b1f9b4f953759774
 ---
 
 모든 `emet` 하위 명령, 게이트와 기록, 종료 코드, 환경 변수입니다. 용어는 [GLOSSARY.md](../../GLOSSARY.md)를 따릅니다. [README](../../README.md)로 돌아가기. 모든 명령은 `--help`로 사용법을 출력합니다.
@@ -342,7 +342,7 @@ spec ID에는 하이픈을 사용할 수 있습니다(`spec-AO-123`). 저장할 
 
 섹션은 `key:` 줄 또는 `## Key` 제목으로 시작하며, `state`는 첫 줄만 읽습니다.
 
-노트에는 `skills:` 섹션을 넣을 수 있으며, `skills: none` 또는 `skills: loaded: a, b; missing: c`로 씁니다. `state`가 `done`일 때만 필수이고, 그 밖의 값은 검사에 실패합니다.
+노트에는 `skills:` 섹션을 넣을 수 있으며, `skills: none` 또는 `skills: loaded: a, b; missing: c`로 씁니다. `; missing: c`는 선택 사항입니다. `skills: loaded: a, b`는 `missing` 목록이 비어 있다는 뜻입니다. 이 짧은 형식에는 이름이 하나 이상 있어야 하며 `missing:`을 포함할 수 없습니다. 이름에는 플러그인 접두사를 붙일 수 있습니다(`mattpocock-skills:tdd`). 이 섹션은 `state`가 `done`일 때만 필수이고, 그 밖의 값은 검사에 실패합니다.
 
 ### `emet metrics`
 

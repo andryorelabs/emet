@@ -2,8 +2,16 @@
 title: 새로운 소식
 description: emet 릴리스 노트. 각 버전에서 무엇이 바뀌었는지 정리합니다.
 seoTitle: "emet 새로운 소식: 릴리스 노트"
-sourceHash: b4ba81f26c8c8a8f
+sourceHash: 7ae34e3b09c28743
 ---
+
+## 0.28.1
+
+2026-12-31
+
+### 변경
+
+- `emet handoff --check`가 `skills: loaded: a, b`를 허용합니다. `; missing: c`는 선택 사항입니다.
 
 ## 0.28.0
 

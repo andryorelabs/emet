@@ -2,8 +2,16 @@
 title: 新功能
 description: emet 的发布说明：每个版本都有哪些变化。
 seoTitle: "emet 新功能：发布说明"
-sourceHash: b4ba81f26c8c8a8f
+sourceHash: 7ae34e3b09c28743
 ---
+
+## 0.28.1
+
+2026-12-31
+
+### 变更
+
+- `emet handoff --check` 接受 `skills: loaded: a, b`：`; missing: c` 为可选。
 
 ## 0.28.0
 

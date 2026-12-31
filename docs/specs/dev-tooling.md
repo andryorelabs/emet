@@ -52,3 +52,13 @@ Source: #1188 S7
 
 - **WHEN** `bun install --frozen-lockfile` runs at the root and in `emet/`
 - **THEN** both exit 0
+
+### Requirement: Renovate decides when to rebase
+
+Source: #1206 S2
+
+`renovate.json5` sets `rebaseWhen` to `auto`, and `tools/renovate-config.test.ts` pins that value.
+
+#### Scenario: The Renovate config is parsed
+
+WHEN the config is parsed THEN `rebaseWhen` is `auto`.

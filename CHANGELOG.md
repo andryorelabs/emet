@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-31
+
+### Changed
+
+- `emet handoff --check` accepts `skills: loaded: a, b`: `; missing: c` is optional.
+
 ## [0.28.0] - 2026-12-31
 
 ### Added
@@ -772,7 +778,8 @@ and this project adheres to
 - Per-repo configuration through `forge.config.json`.
 - `install.sh`, which installs the CLI, command and agents.
 
-[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/andryorelabs/emet/compare/v0.28.1...HEAD
+[0.28.1]: https://github.com/andryorelabs/emet/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/andryorelabs/emet/compare/v0.27.1...v0.28.0
 [0.27.1]: https://github.com/andryorelabs/emet/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/andryorelabs/emet/compare/v0.26.0...v0.27.0
