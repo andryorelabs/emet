@@ -2,7 +2,7 @@
 title: CLI 参考
 description: 每个 emet 子命令、关卡与记录表、退出码和环境变量。
 seoTitle: emet CLI 参考
-sourceHash: 43e8c89cea0b9b6f
+sourceHash: b1f9b4f953759774
 ---
 
 每个 `emet` 子命令、关卡与记录表、退出码和环境变量。术语遵循 [GLOSSARY.md](../../GLOSSARY.md)。返回 [README](../../README.md)。每个命令都可以用 `--help` 打印其用法。
@@ -342,7 +342,7 @@ spec id 可以包含连字符（`spec-AO-123`）。每次保存都会注册自�
 
 一个节以 `key:` 行或 `## Key` 标题开头，`state` 只读取其第一行。
 
-笔记可以带有一个 `skills:` 部分，写作 `skills: none` 或 `skills: loaded: a, b; missing: c`。只有当 `state` 为 `done` 时才必须有它，任何其他值都会让检查失败。
+笔记可以带有一个 `skills:` 部分，写作 `skills: none` 或 `skills: loaded: a, b; missing: c`。`; missing: c` 是可选的：`skills: loaded: a, b` 表示 `missing` 列表为空。这种简写至少需要一个名称，且不能包含 `missing:`。名称可以带插件前缀（`mattpocock-skills:tdd`）。只有当 `state` 为 `done` 时才必须有这个部分，任何其他值都会让检查失败。
 
 ### `emet metrics`
 

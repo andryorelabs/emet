@@ -2,8 +2,16 @@
 title: Novità
 description: Note di rilascio di emet: cosa è cambiato in ogni versione.
 seoTitle: "Novità di emet: note di rilascio"
-sourceHash: b4ba81f26c8c8a8f
+sourceHash: 7ae34e3b09c28743
 ---
+
+## 0.28.1
+
+2026-12-31
+
+### Modificato
+
+- `emet handoff --check` accetta `skills: loaded: a, b`: `; missing: c` è facoltativo.
 
 ## 0.28.0
 

@@ -2,7 +2,7 @@
 title: CLI リファレンス
 description: すべての emet サブコマンド、ゲートと記録の表、終了コード、環境変数を説明します。
 seoTitle: emet CLI リファレンス
-sourceHash: 43e8c89cea0b9b6f
+sourceHash: b1f9b4f953759774
 ---
 
 すべての `emet` サブコマンド、ゲートと記録、終了コード、環境変数です。用語は [GLOSSARY.md](../../GLOSSARY.md) に従います。[README](../../README.md) に戻る。すべてのコマンドは `--help` で使い方を表示します。
@@ -342,7 +342,7 @@ spec の ID にはハイフンを含められます（`spec-AO-123`）。保存�
 
 セクションは `key:` 行または `## Key` 見出しで始まり、`state` は最初の行だけを読みます。
 
-ノートには `skills:` セクションを含めることができ、`skills: none` または `skills: loaded: a, b; missing: c` と書きます。必須なのは `state` が `done` のときだけで、それ以外の値はチェックに失敗します。
+ノートには `skills:` セクションを含めることができ、`skills: none` または `skills: loaded: a, b; missing: c` と書きます。`; missing: c` は省略できます。`skills: loaded: a, b` は `missing` リストが空であることを意味します。この短縮形には名前が少なくとも 1 つ必要で、`missing:` を含めることはできません。名前にはプラグインの接頭辞を付けられます（`mattpocock-skills:tdd`）。このセクションが必須なのは `state` が `done` のときだけで、それ以外の値はチェックに失敗します。
 
 ### `emet metrics`
 

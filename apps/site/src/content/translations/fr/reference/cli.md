@@ -2,7 +2,7 @@
 title: Référence de la CLI
 description: Chaque sous-commande d'emet, le tableau des gates et enregistrements, les codes de sortie et les variables d'environnement.
 seoTitle: Référence de la CLI d'emet
-sourceHash: 43e8c89cea0b9b6f
+sourceHash: b1f9b4f953759774
 ---
 
 Chaque sous-commande d'`emet`, les gates et enregistrements, les codes de sortie et les variables d'environnement. Les termes suivent [GLOSSARY.md](../../GLOSSARY.md). Retour au [README](../../README.md). Chaque commande affiche son usage avec `--help`.
@@ -342,7 +342,7 @@ Indique l'usage de la session. Chaque message d'API compte une seule fois, même
 
 Une section commence par une ligne `key:` ou un titre `## Key`, et `state` ne lit que sa première ligne.
 
-La note peut contenir une section `skills:`, écrite `skills: none` ou `skills: loaded: a, b; missing: c`. Elle n'est requise que lorsque `state` vaut `done`, et toute autre valeur fait échouer la vérification.
+La note peut contenir une section `skills:`, écrite `skills: none` ou `skills: loaded: a, b; missing: c`. `; missing: c` est facultatif : `skills: loaded: a, b` signifie une liste `missing` vide. Cette forme courte exige au moins un nom et ne peut pas contenir `missing:`. Les noms peuvent porter un préfixe de plugin (`mattpocock-skills:tdd`). La section n'est requise que lorsque `state` vaut `done`, et toute autre valeur fait échouer la vérification.
 
 ### `emet metrics`
 
