@@ -2,8 +2,16 @@
 title: Novità
 description: Note di rilascio di emet: cosa è cambiato in ogni versione.
 seoTitle: "Novità di emet: note di rilascio"
-sourceHash: 8c1b5959e0f7013f
+sourceHash: b4ba81f26c8c8a8f
 ---
+
+## 0.28.0
+
+2026-12-31
+
+### Aggiunto
+
+- `/emet:run --polish` accetta piccole modifiche una dopo l'altra, implementate dal coordinatore, e chiede la sua unica approvazione alla chiusura del lotto, con la stessa verifica, revisione, gate e landing.
 
 ## 0.27.1
 
