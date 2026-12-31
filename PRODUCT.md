@@ -15,7 +15,7 @@ emet is a workflow for Claude Code and Codex. It takes a feature from idea to me
 
 ## Principles
 
-- **One approval.** The human reviews the spec and the tickets once; the run then goes unattended.
+- **One approval.** The human reviews the spec and the tickets once; the run then goes unattended. In a Polish run (`/emet:run --polish`) that approval comes when the batch closes, after the requests are implemented.
 - **Nothing merges when flagged.** A wave with anything flagged is never auto-merged.
 - **Local first.** It runs on the user's machine, in the user's repo, with the user's tracker.
 - **Isolation.** Each worker has its own git worktree, and only the coordinator writes the tracker.

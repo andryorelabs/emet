@@ -29,15 +29,18 @@ A **Route** is which way a run takes a request. `/emet:run` proposes one and say
 - **Direct**: the coordinator implements the one ticket itself, and no worker is dispatched.
 - **Quick**: one worker implements the one ticket.
 - **Full**: the spec is split into as many tickets and waves as it needs.
+- **Polish**: the coordinator implements small adjustments one by one, and you approve them at the close. It starts only with `--polish` and is never proposed.
 
 A **Quick run** is the small case: one spec with exactly one ticket, one interview round and one wave that lands on its own, whatever the repository's landing unit. See [ADR-0039](../adr/0039-quick-mode-lands-per-wave.md).
 
 A **Direct run** is a quick run whose one ticket the coordinator implements itself. It goes through the same approval, verify, assess, review, gate and landing as a quick run, and a fresh reviewer does the review. It takes at most `sizing.inlineMaxLines` lines of new surface, and a `high` assess tier is a **Stop**: nothing merges automatically and a person rules. See [ADR-0056](../adr/0056-direct-runs-and-the-proposed-route.md).
 
+A **Polish run** is for small adjustments that arrive one at a time while you try an app. `/emet:run --polish` starts it without an interview: the coordinator implements each request as its own commit and asks for the one approval when you close the batch. You can reject any change, and its commit is reverted. The spec and its one ticket are created after that approval. Verify, assess, review by a fresh reviewer, gate and landing are those of a direct run, and a `high` assess tier is a **Stop**. See [ADR-0057](../adr/0057-polish-runs-approve-at-the-close.md).
+
 ## How they fit together
 
 1. The run interviews you and writes the spec, then derives tickets and groups them into waves.
-2. You approve once. The approval records hashes of the spec and the ticket list, and dispatch refuses if either changed afterwards.
+2. You approve once. The approval records hashes of the spec and the ticket list, and dispatch refuses if either changed afterwards. A Polish run asks for this approval at the close, after the changes exist.
 3. For each wave, workers implement their tickets in parallel worktrees. The coordinator merges their branches into an integration branch, and the wave goes through [review and gates](review-and-gates.md).
 4. A wave that passes is [landed](landing.md), either alone or together with the rest of its spec.
 5. At the end of the run the coordinator saves what it learned as [lessons](memory.md).

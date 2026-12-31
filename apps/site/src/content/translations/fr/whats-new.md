@@ -2,8 +2,16 @@
 title: Nouveautés
 description: Notes de version d'emet : ce qui a changé dans chaque version.
 seoTitle: Nouveautés d'emet : notes de version
-sourceHash: 8c1b5959e0f7013f
+sourceHash: b4ba81f26c8c8a8f
 ---
+
+## 0.28.0
+
+2026-12-31
+
+### Ajouté
+
+- `/emet:run --polish` prend de petits ajustements l'un après l'autre, implémentés par le coordinateur, et demande son unique approbation à la clôture du lot, avec la même vérification, la même revue, le même gate et le même landing.
 
 ## 0.27.1
 
