@@ -40,9 +40,12 @@ const REQUIRED_SECTIONS = [
 
 const SECTION_KEYS = [...REQUIRED_SECTIONS, "skills"] as const;
 
-const SKILLS_FORMAT = "skills: none | skills: loaded: a, b; missing: c";
+const SKILLS_FORMAT =
+  'skills: none | skills: loaded: a, b; missing: c ("; missing: c" is optional)';
 
 const SKILLS_PATTERN = /^loaded:\s*([^;]*?)\s*;\s*missing:\s*(.*)$/is;
+
+const SHORT_SKILLS_PATTERN = /^loaded:(.*)$/is;
 
 const VALID_STATES = ["investigating", "implementing", "blocked", "done"];
 
@@ -85,15 +88,23 @@ function splitNames(value: string): string[] {
   return [...new Set(names)];
 }
 
+function parseShortSkillsValue(flat: string): SkillsLists | undefined {
+  const match = SHORT_SKILLS_PATTERN.exec(flat);
+  if (!match || flat.toLowerCase().includes("missing:")) return undefined;
+  const loaded = splitNames(match[1] ?? "");
+  return loaded.length > 0 ? { loaded, missing: [] } : undefined;
+}
+
 /**
  * Parses a `skills:` value (continuation lines joined) into its two lists;
- * `none` yields empty lists, anything else off-format yields `undefined`.
+ * `none` yields empty lists, `loaded: <names>` alone yields an empty missing
+ * list, anything else off-format yields `undefined`.
  */
 function parseSkillsValue(value: string): SkillsLists | undefined {
   const flat = value.replace(/\s+/g, " ").trim();
   if (flat.toLowerCase() === "none") return { loaded: [], missing: [] };
   const match = SKILLS_PATTERN.exec(flat);
-  if (!match) return undefined;
+  if (!match) return parseShortSkillsValue(flat);
   return { loaded: splitNames(match[1] ?? ""), missing: splitNames(match[2] ?? "") };
 }
 
@@ -188,7 +199,7 @@ function checkHandoff(
   const skills = skillsRaw.length > 0 ? parseSkillsValue(skillsRaw) : undefined;
   if (skillsRaw.length > 0 && !skills) {
     problems.push(
-      `${notePath}: "skills: ${skillsRaw.replace(/\s+/g, " ")}" must be "none" or "loaded: a, b; missing: c"`,
+      `${notePath}: "skills: ${skillsRaw.replace(/\s+/g, " ")}" must be "none" or "loaded: a, b; missing: c" ("; missing: c" is optional)`,
     );
   } else if (state === "done" && !skills) {
     problems.push(
