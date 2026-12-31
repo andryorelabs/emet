@@ -19,7 +19,7 @@
   prHourlyLimit: 2,
 
   rangeStrategy: "bump",
-  rebaseWhen: "behind-base-branch",
+  rebaseWhen: "auto",
   minimumReleaseAge: "3 days",
   labels: ["dependencies"],
 
