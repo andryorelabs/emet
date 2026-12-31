@@ -338,7 +338,7 @@ Reports session usage. Each API message counts once, even when the transcript re
 
 A section starts with a `key:` line or a `## Key` heading, and `state` reads only its first line.
 
-The note may carry a `skills:` section, written `skills: none` or `skills: loaded: a, b; missing: c`. It is required only when `state` is `done`, and any other value fails the check.
+The note may carry a `skills:` section, written `skills: none` or `skills: loaded: a, b; missing: c`. `; missing: c` is optional: `skills: loaded: a, b` means an empty `missing` list. That short form needs at least one name and cannot contain `missing:`. Names may carry a plugin prefix (`mattpocock-skills:tdd`). The section is required only when `state` is `done`, and any other value fails the check.
 
 ### `emet metrics`
 

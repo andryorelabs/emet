@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- `emet handoff --check` accepts `skills: loaded: a, b`: `; missing: c` is optional.
+
 ## [0.28.0] - 2026-12-31
 
 ### Added
